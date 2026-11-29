@@ -728,20 +728,6 @@ def start(api, interaction_id, **body):
     return api.post("/samvaad/start", json=body, headers=AUTH).json()
 
 
-def test_a_call_that_dropped_gets_its_cart_back_on_the_next_call(api, fake):
-    start(api, "call-1")
-    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 2}, {"name": "Butter Naan", "quantity": 4}])
-    tool(api, "set_order_details", order_type="delivery", address="12 MG Road")
-    # The line drops. The same number calls again.
-    body = start(api, "call-2")
-    assert body["resumed_order"] == "2 Paneer Butter Masala, 4 Butter Naan"
-    assert body["cart_summary"] == "2 x Paneer Butter Masala, 4 x Butter Naan"
-    old = next(c for c in fake.tables["carts"] if c["interaction_id"] == "call-1")
-    assert old["status"] == "recovered"  # won back, not counted as a dropped cart
-    # The address came back too, so the next step is the name-and-number question, then one read-back.
-    asked = tool(api, "set_order_details", interaction_id="call-2", order_type="delivery")
-    assert "नाम" in asked["say"]
-
 
 def test_a_new_caller_or_an_old_cart_starts_empty(api, fake):
     assert start(api, "call-1")["resumed_order"] == "none"
@@ -1065,3 +1051,105 @@ def test_an_old_hindi_script_record_greets_by_first_name_and_keeps_the_full_name
     assert body["known_name"] == "Manav" and body["greeting_line"].startswith("नमस्ते Manav जी")
     assert body["saved_address"] == "संत्वानी टावर"
     assert samvaad_session.sessions.get("r9").order.customer_name == "Manav Doshi"
+
+
+# ------------------------------------------------------------ a dropped call's cart: the guest decides --
+# A real call (29 Nov, 13:29): the cart of the call before came back silently, the guest ordered the same dishes
+# again, and the order went out at 4 + 2 instead of 2 + 1. Now it is offered, and nothing changes until they answer.
+
+
+def dropped_then_called_again(api):
+    start(api, "call-1")
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 2}, {"name": "Butter Naan", "quantity": 1}])
+    return start(api, "call-2")  # the same number calls again within the hour
+
+
+
+
+
+
+def test_a_returning_guest_is_offered_their_address_after_the_first_dish(api, fake):
+    known_caller(fake)
+    first = tool(api, "add_to_cart", interaction_id="h1", items=[{"name": "paneer makhani", "quantity": 1}])
+    assert "Santwani Tower वाले पते पर भेज दूँ, या pickup करेंगे?" in first["result"] and "Never ask for their address" in first["result"]
+    second = tool(api, "add_to_cart", interaction_id="h1", items=[{"name": "Butter Naan", "quantity": 1}])
+    assert "Santwani Tower" not in second["result"]  # once is enough
+
+
+def test_a_new_caller_gets_no_address_hint(api, fake):
+    body = tool(api, "add_to_cart", interaction_id="h2", items=[{"name": "paneer makhani", "quantity": 1}])
+    assert "saved address" not in body["result"]
+
+
+def test_a_dropped_cart_is_offered_not_put_back(api, fake):
+    body = dropped_then_called_again(api)
+    assert body["resumed_order"] == "2 Paneer Butter Masala, 1 Butter Naan" and body["cart_summary"] == "empty"
+
+
+def test_dishes_named_before_answering_wait_for_the_answer_and_never_double(api, fake):
+    dropped_then_called_again(api)
+    asked = tool(api, "add_to_cart", interaction_id="call-2",
+                 items=[{"name": "paneer makhani", "quantity": 2}, {"name": "Butter Naan", "quantity": 1}])
+    assert "इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?" in asked["say"] and asked["cart_summary"] == "empty"
+    body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    assert body["cart_summary"] == "2 x Paneer Butter Masala, 1 x Butter Naan" and body["cart_total"] == "₹620"
+    assert body["say"].startswith("ठीक है, पिछले ऑर्डर के साथ आगे बढ़ते हैं")
+
+
+def test_continue_brings_the_order_back_and_new_dishes_add_on(api, fake):
+    dropped_then_called_again(api)
+    tool(api, "resume_order", interaction_id="call-2", choice="haan, isi ke saath")
+    body = tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 2}])
+    assert body["cart_summary"] == "2 x Paneer Butter Masala, 3 x Butter Naan"
+    old = next(c for c in fake.tables["carts"] if c["interaction_id"] == "call-1")
+    assert old["status"] == "recovered"
+
+
+def test_continue_brings_back_the_address_too(api, fake):
+    start(api, "call-1")
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 1}])
+    tool(api, "set_order_details", order_type="delivery", address="12 MG Road")
+    start(api, "call-2")
+    tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    asked = tool(api, "set_order_details", interaction_id="call-2", order_type="delivery")
+    assert "नाम" in asked["say"]  # the address came back: straight to the name-and-number question
+
+
+def test_new_drops_the_old_order_for_good(api, fake):
+    dropped_then_called_again(api)
+    tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Sweet Lassi", "quantity": 1}])
+    body = tool(api, "resume_order", interaction_id="call-2", choice="naya order")
+    assert body["cart_summary"] == "1 x Sweet Lassi" and "नया ऑर्डर" in body["say"]
+    old = next(c for c in fake.tables["carts"] if c["interaction_id"] == "call-1")
+    assert old["status"] == "expired" and "declined" in old["closed_reason"]
+    assert "Paneer" not in start(api, "call-3")["resumed_order"]  # the declined order is never offered again
+
+
+def test_an_unclear_answer_is_asked_again(api, fake):
+    dropped_then_called_again(api)
+    body = tool(api, "resume_order", interaction_id="call-2", choice="hmm")
+    assert "आगे बढ़ें, या नया ऑर्डर" in body["say"] and body["cart_summary"] == "empty"
+
+
+def test_no_order_step_gets_past_the_question(api, fake):
+    dropped_then_called_again(api)
+    for name, extra in (("read_back_order", {}), ("checkout", {}), ("set_order_details", {"order_type": "pickup"}),
+                        ("view_cart", {}), ("remove_from_cart", {"item_name": "Butter Naan"})):
+        assert "आगे बढ़ें, या नया ऑर्डर" in tool(api, name, interaction_id="call-2", **extra)["say"], name
+    assert "orders" not in fake.tables
+
+
+def test_a_dropped_cart_older_than_the_window_is_not_offered(api, fake):
+    start(api, "call-1")
+    tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])
+    next(c for c in fake.tables["carts"] if c["interaction_id"] == "call-1")["last_activity_at"] = (
+        __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        - __import__("datetime").timedelta(minutes=samvaad_session.RESUME_MINUTES + 5)).isoformat()
+    assert start(api, "call-2")["resumed_order"] == "none"
+
+
+def test_answers_in_hindi_and_hinglish_are_understood():
+    choice = samvaad_session.SamvaadSession._choice
+    assert [choice(t) for t in ("हाँ, आगे बढ़ो", "पुराना वाला ही रखो", "ठीक है", "haan wahi", "Yes.")] == ["continue"] * 5
+    assert [choice(t) for t in ("नया ऑर्डर करना है", "नहीं, नया", "नहीं", "haan naya chahiye", "no thanks")] == ["new"] * 5
+    assert choice("hmm") is None

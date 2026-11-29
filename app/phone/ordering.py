@@ -293,11 +293,12 @@ class PhoneOrder:
 
     def _summary(self) -> tuple[str, str, int]:
         """The order in words (Hindi, English) and its total, worked out here so it's never restated wrongly."""
-        items = ", ".join(
-            f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "")
-            + (f" ({line['note']})" if line.get("note") else "")
-            for line in self.cart
-        )
+        def items() -> str:
+            return ", ".join(
+                f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "")
+                + (f" ({line['note']})" if line.get("note") else "")
+                for line in self.cart
+            )
         if self.order_type == "delivery" and self.using_saved and self.saved_short:
             where_hi, where_en = f"{self.saved_short} वाले पते पर डिलीवरी", f"Delivery to your usual address at {self.saved_short}"
         elif self.order_type == "delivery":
@@ -309,8 +310,8 @@ class PhoneOrder:
         extra_hi = f" विशेष अनुरोध: {self.special_text()}।" if self.special_requests else ""
         extra_en = f" Special request: {self.special_text()}." if self.special_requests else ""
         return (
-            f"आपका ऑर्डर: {items}। कुल {total} रुपये। {where_hi}।{extra_hi}",
-            f"Your order: {items}. Total {total} rupees. {where_en}.{extra_en}",
+            f"आपका ऑर्डर: {items()}। कुल {total} रुपये। {where_hi}।{extra_hi}",
+            f"Your order: {items()}. Total {total} rupees. {where_en}.{extra_en}",
             total,
         )
 

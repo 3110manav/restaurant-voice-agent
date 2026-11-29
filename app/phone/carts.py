@@ -69,6 +69,13 @@ def mark_continued(interaction_id: str, new_interaction_id: str) -> None:
     ).eq("interaction_id", interaction_id).execute()
 
 
+def mark_declined(interaction_id: str, new_interaction_id: str) -> None:
+    """The caller chose a new order over their dropped cart: it is closed, and never offered again."""
+    repository._c().table("carts").update(
+        {"status": "expired", "closed_at": repository.now_iso(), "closed_reason": f"declined in call {new_interaction_id}"[:120]}
+    ).eq("interaction_id", interaction_id).execute()
+
+
 def mark_recovered(restaurant_id: str, phone: str, order_id: str) -> None:
     """This customer ordered, so an earlier abandoned cart of theirs at this store counts as won back."""
     repository._c().table("carts").update(
