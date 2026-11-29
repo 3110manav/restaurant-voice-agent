@@ -26,7 +26,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from app.phone import repository
+from app.phone import carts, repository
 from app.samvaad.session import SamvaadSession, StoreNotFound, sessions
 
 logger = logging.getLogger("sarthi.samvaad.router")
@@ -168,9 +168,58 @@ def _unassigned_line(call: ToolCall) -> dict:
     }
 
 
+_PHONE_LIKE = 7  # a value with this many digits or more is treated as a phone number and cut to its last 4
+_capture_failed = False
+
+
+def _masked_value(value):
+    """A start body as it can be kept: phone-like values become '...1234 (10 digits)', long text is cut short."""
+    if isinstance(value, dict):
+        return {str(k): _masked_value(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_masked_value(v) for v in value[:20]]
+    if isinstance(value, str):
+        digits = "".join(ch for ch in value if ch.isdigit())
+        if len(digits) >= _PHONE_LIKE:
+            return f"...{digits[-4:]} ({len(digits)} digits)"
+        return value if len(value) <= 120 else value[:120] + "..."
+    return value
+
+
+def _save_start(row: dict) -> None:
+    global _capture_failed
+    try:
+        repository._c().table("samvaad_starts").insert(row).execute()
+        _capture_failed = False
+    except Exception:
+        if not _capture_failed:  # e.g. migration 016 not run yet; once is enough
+            logger.warning("couldn't save a Samvaad start body", exc_info=True)
+        _capture_failed = True
+
+
+_SECRET_HEADERS = {"authorization", "cookie", "x-api-key", "proxy-authorization"}
+
+
+def _capture(call: ToolCall, store_slug: str | None, headers: dict | None = None) -> None:
+    """Every field Samvaad sent at call start (masked), in the logs and in samvaad_starts, so one test call shows
+    whether the dialled number arrives and under which field name. Off the call's path; never breaks a call."""
+    try:
+        body = _masked_value(call.model_dump(exclude_none=True))
+        # The dialled number might come as a header rather than a field: keep those too, never the token.
+        body["_headers"] = _masked_value({k: v for k, v in (headers or {}).items() if k.lower() not in _SECRET_HEADERS})
+        logger.info("Samvaad start body %s: %s", call.interaction_id, json.dumps(body, ensure_ascii=False, default=str))
+        carts.run_later(_save_start, {
+            "interaction_id": call.interaction_id, "body": body, "store_slug": store_slug,
+            "outcome": "matched" if store_slug else "no_restaurant",
+        })
+    except Exception:
+        logger.warning("couldn't capture a Samvaad start body", exc_info=True)
+
+
 @router.post("/start")
-def start(call: ToolCall, authorization: str | None = Header(default=None)) -> dict:
+def start(call: ToolCall, request: Request, authorization: str | None = Header(default=None)) -> dict:
     _authorize(authorization)
+    headers = dict(request.headers)
     # Only the names of any fields we don't know, never their values: they can be a caller's details. The dialled
     # number is the restaurant's own line, logged by its last digits so a wrong routing can be traced.
     logger.info(
@@ -185,7 +234,9 @@ def start(call: ToolCall, authorization: str | None = Header(default=None)) -> d
             raise
         logger.error("Samvaad start %s: no restaurant owns the dialled number %s", call.interaction_id,
                      _masked(_clean(call.called_number)))
+        _capture(call, None, headers)
         return _unassigned_line(call)
+    _capture(call, session.store["slug"], headers)
     with session.lock:
         session.resume_dropped()  # a call that got cut off: its cart comes back
         return {**session.start_variables(), **session.snapshot()}
