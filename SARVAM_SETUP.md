@@ -77,7 +77,10 @@ New agent, single state, named **Sarthi Restaurants**. Languages: Hindi and Engl
 | `cart_summary` | `empty` | every cart tool (Save reply into variables) |
 | `house_rules` | `none` | start tool: the restaurant's rule book, written by its owner in the dashboard |
 | `resumed_order` | `none` | start tool: the cart of this caller's call that got cut off in the last hour, already back in the cart |
-| `saved_address` | `none` | reserved for returning guests (not filled yet) |
+| `greeting_line` | `नमस्ते! आज क्या order करेंगे?` | start tool: "नमस्ते Manav जी, Kabir बोल रहा हूँ …" for a returning caller, the normal greeting otherwise. The Greeting field is just `@greeting_line` |
+| `known_name` | `none` | start tool: a returning caller's first name (phone calls only, from the caller ID) |
+| `saved_address` | `none` | start tool: the building of their last address ("Santwani Tower"), the only part said aloud |
+| `last_order` | `none` | start tool: their last order ("2 Paneer Biryani, 1 Veg Raita"), for "same as last time" |
 
 On inbound phone calls, map the caller's number into a variable `caller` (telephony metadata), and the
 **dialled** number (often called "to", "DID" or "virtual number") into `called_number`. That is how one agent
