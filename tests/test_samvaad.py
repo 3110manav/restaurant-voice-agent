@@ -933,3 +933,30 @@ def test_the_call_log_shows_each_call_of_the_day_with_its_transcript(api, fake, 
     assert call_log.detail(other, ordered["id"]) is None  # never another restaurant's call
     yesterday = call_log.today().fromordinal(call_log.today().toordinal() - 1)
     assert call_log.list_day(restaurant, yesterday)["totals"]["calls"] == 0
+
+
+# ------------------------------------------------------------ what Samvaad sends at call start --
+
+
+def test_every_start_is_kept_with_phone_numbers_masked(api, fake):
+    body = {"interaction_id": "cap-1", "store_slug": "spice-route", "caller": "+919876542828",
+            "to_number": "07965861786", "note": "x" * 300}
+    api.post("/samvaad/start", json=body, headers={**AUTH, "X-Call-To": "+917965861786"})
+    row = fake.tables["samvaad_starts"][-1]
+    assert row["outcome"] == "matched" and row["store_slug"] == "spice-route" and row["interaction_id"] == "cap-1"
+    assert row["body"]["caller"] == "...2828 (12 digits)" and row["body"]["to_number"] == "...1786 (11 digits)"
+    assert row["body"]["_headers"]["x-call-to"] == "...1786 (12 digits)"
+    assert "authorization" not in row["body"]["_headers"] and len(row["body"]["note"]) < 130
+    assert "9876542828" not in str(row)
+
+
+def test_a_start_that_reached_no_restaurant_is_kept_too(api, fake):
+    api.post("/samvaad/start", json={"interaction_id": "cap-2", "called_number": "+919999999999"}, headers=AUTH)
+    row = fake.tables["samvaad_starts"][-1]
+    assert row["outcome"] == "no_restaurant" and row["store_slug"] is None
+
+
+def test_a_capture_problem_never_breaks_the_call(api, fake, monkeypatch):
+    monkeypatch.setattr(samvaad_router, "_save_start", lambda row: (_ for _ in ()).throw(RuntimeError("db down")))
+    response = api.post("/samvaad/start", json={"interaction_id": "cap-3", "store_slug": "spice-route"}, headers=AUTH)
+    assert response.status_code == 200 and response.json()["store_slug"] == "spice-route"
