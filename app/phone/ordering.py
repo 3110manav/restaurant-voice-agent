@@ -82,6 +82,11 @@ class PhoneOrder:
         self.customer_name = ""
         self.customer_id: str | None = None
         self.caller_verified = bool(caller)
+        # A returning caller's last address (app/customers/returning.py): offered by its building, used when they say
+        # "same", and read back as that building alone.
+        self.saved_address = ""
+        self.saved_short = ""
+        self.using_saved = False
         self.special_requests: list[str] = []  # wishes about the whole order; per-dish changes live on the cart lines
         # Samvaad asks for the guest's name and where the bill goes in ONE question, once, before the read-back,
         # so the read-back that follows is the only confirmation. The LiveKit agent doesn't (collect_contact off).
@@ -174,6 +179,10 @@ class PhoneOrder:
         kind = order_type.strip().lower()
         if kind not in ("delivery", "pickup"):
             return 'Order type must be "delivery" or "pickup". Ask the customer which they want.'
+        if kind == "delivery" and self._means_saved(address):
+            address = ""  # "haan, wahi" / the building name: the address they used last time
+        if kind == "delivery" and not address.strip() and not self.address and self.saved_address:
+            address = self.saved_address
         if kind == "delivery" and not address.strip() and not self.address:
             return "Delivery needs an address. Ask the customer for it."
         if whatsapp_number.strip() and not any(ch.isdigit() for ch in whatsapp_number):
@@ -190,6 +199,7 @@ class PhoneOrder:
             self.customer_name = messages.english(name)  # the dashboard and bills show it in English letters
         if address.strip():
             self.address = address.strip()
+            self.using_saved = bool(self.saved_address) and self.address == self.saved_address
         if chosen:
             self.whatsapp = chosen
             self.bill_number_given = True
@@ -199,6 +209,20 @@ class PhoneOrder:
             return "Saved. The order was already read back and has not changed: do not read it again. Wait for the guest's yes."
         self.read_back = None  # what was read back no longer describes the order
         return self.prepare_read_back()
+
+    _SAME = {"same", "same address", "saved", "saved address", "wahi", "wahi address", "vahi", "usual", "purana",
+             "old address", "last address", "पुराना", "वही", "वहीं", "same jagah"}
+
+    def _means_saved(self, address: str) -> bool:
+        """Whether what the agent passed as the address means "the one you used last time"."""
+        if not self.saved_address:
+            return False
+        said = " ".join((address or "").lower().split())
+        if not said:
+            return False
+        if said in (self.saved_short.lower(), self.saved_address.lower()) or said in self._SAME:
+            return True
+        return not any(ch.isdigit() for ch in said) and bool(self.saved_short) and self.saved_short.lower() in said and len(said) <= len(self.saved_short) + 20
 
     def _details(self) -> tuple:
         return (self.order_type, self.address, self.whatsapp, self.special_text())
@@ -274,7 +298,9 @@ class PhoneOrder:
             + (f" ({line['note']})" if line.get("note") else "")
             for line in self.cart
         )
-        if self.order_type == "delivery":
+        if self.order_type == "delivery" and self.using_saved and self.saved_short:
+            where_hi, where_en = f"{self.saved_short} वाले पते पर डिलीवरी", f"Delivery to your usual address at {self.saved_short}"
+        elif self.order_type == "delivery":
             where = _short_address(self.address)
             where_hi, where_en = f"{where} पर डिलीवरी", f"Delivery to {where}"
         else:

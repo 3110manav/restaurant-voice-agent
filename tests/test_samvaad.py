@@ -960,3 +960,108 @@ def test_a_capture_problem_never_breaks_the_call(api, fake, monkeypatch):
     monkeypatch.setattr(samvaad_router, "_save_start", lambda row: (_ for _ in ()).throw(RuntimeError("db down")))
     response = api.post("/samvaad/start", json={"interaction_id": "cap-3", "store_slug": "spice-route"}, headers=AUTH)
     assert response.status_code == 200 and response.json()["store_slug"] == "spice-route"
+
+
+# ------------------------------------------------------------ returning guests --
+# A caller who ordered before is greeted by name, offered their last address by its building, and not asked for
+# their name or number again.
+
+from app.customers import returning  # noqa: E402
+
+SANTWANI = "Flat 93, Santwani Tower, Borivali West"
+
+
+def known_caller(fake, name="Manav", address=SANTWANI, items=None):
+    fake.tables.setdefault("customers", []).append({"id": "cust-1", "restaurant_id": "rest-1", "phone": f"+{CUSTOMER}", "name": name})
+    fake.rpc_results["customer_context"] = {
+        "customer": {"id": "cust-1", "name": name, "language": "hi", "phone": f"+{CUSTOMER}"},
+        "address": {"id": "a1", "line": address, "area": None} if address else None,
+        "order_count": 3,
+        "last_order": {"items": items if items is not None else [{"name": "Butter Naan", "quantity": 2, "price": 60}]},
+    }
+
+
+def test_a_returning_caller_is_greeted_by_name_and_offered_their_building(api, fake):
+    known_caller(fake)
+    body = api.post("/samvaad/start", json={"interaction_id": "r1", "store_slug": "spice-route", "caller": f"+{CUSTOMER}"}, headers=AUTH).json()
+    assert body["greeting_line"] == "नमस्ते Manav जी, Kabir बोल रहा हूँ Spice Route से। आज क्या order करेंगे?"
+    assert body["known_name"] == "Manav" and body["saved_address"] == "Santwani Tower"
+    assert body["last_order"] == "2 Butter Naan"
+
+
+def test_a_returning_caller_hears_one_short_read_back_and_no_questions(api, fake):
+    known_caller(fake)
+    tool(api, "add_to_cart", interaction_id="r2", items=[{"name": "paneer makhani", "quantity": 1}])
+    said = tool(api, "set_order_details", interaction_id="r2", order_type="delivery")["say"]  # "haan, wahi bhej do"
+    # Straight to the one read-back: no name or number question, the building instead of the whole address.
+    assert said.startswith("Manav जी, आपका ऑर्डर") and "Santwani Tower वाले पते पर डिलीवरी" in said
+    assert "Flat 93" not in said and "नाम" not in said and "भेज दूँ, या" not in said
+    assert "say" not in tool(api, "read_back_order", interaction_id="r2")  # never read twice
+    assert tool(api, "checkout", interaction_id="r2")["order_placed"]
+    order = fake.tables["orders"][0]
+    assert order["address"] == SANTWANI and order["customer_name"] == "Manav" and order["customer_id"] == "cust-1"
+
+
+def test_saying_the_building_name_means_the_saved_address(api, fake):
+    known_caller(fake)
+    tool(api, "add_to_cart", interaction_id="r3", items=[{"name": "paneer makhani", "quantity": 1}])
+    tool(api, "set_order_details", interaction_id="r3", order_type="delivery", address="Santwani Tower")
+    tool(api, "read_back_order", interaction_id="r3")
+    tool(api, "checkout", interaction_id="r3")
+    assert fake.tables["orders"][0]["address"] == SANTWANI
+
+
+def test_a_new_address_is_read_back_and_saved_for_next_time(api, fake):
+    known_caller(fake)
+    tool(api, "add_to_cart", interaction_id="r4", items=[{"name": "paneer makhani", "quantity": 1}])
+    said = tool(api, "set_order_details", interaction_id="r4", order_type="delivery", address="B-12, Gokul Nagar, Kandivali East")["say"]
+    assert "Santwani" not in said and "Gokul Nagar" in said  # a new address, read back as usual
+    tool(api, "checkout", interaction_id="r4")
+    saved = fake.tables["customer_addresses"][-1]
+    assert saved["line"] == "B-12, Gokul Nagar, Kandivali East" and saved["area"] == "Gokul Nagar" and saved["is_default"]
+
+
+def test_a_first_order_by_phone_saves_the_address(api, fake):
+    tool(api, "add_to_cart", interaction_id="r5", items=[{"name": "paneer makhani", "quantity": 1}])
+    tool(api, "set_order_details", interaction_id="r5", order_type="delivery", address=SANTWANI)
+    tool(api, "set_order_details", interaction_id="r5", order_type="delivery", customer_name="Manav")
+    tool(api, "read_back_order", interaction_id="r5")
+    assert tool(api, "checkout", interaction_id="r5")["order_placed"]
+    assert fake.tables["customer_addresses"][-1]["area"] == "Santwani Tower"
+
+
+def test_a_browser_caller_is_never_recognised(api, fake):
+    known_caller(fake)
+    body = api.post("/samvaad/start", json={"interaction_id": "r6", "store_slug": "spice-route", "caller": f"+{CUSTOMER}",
+                                            "channel": "browser"}, headers=AUTH).json()
+    assert body["known_name"] == "none" and body["saved_address"] == "none"
+    assert "Manav" not in body["greeting_line"]
+
+
+def test_a_new_caller_gets_the_normal_greeting(api, fake):
+    body = api.post("/samvaad/start", json={"interaction_id": "r7", "store_slug": "spice-route", "caller": f"+{CUSTOMER}"}, headers=AUTH).json()
+    assert body["greeting_line"].startswith("नमस्ते! Spice Route में आपका स्वागत है") and body["known_name"] == "none"
+
+
+def test_a_caller_without_a_saved_address_gets_the_one_from_their_last_order(api, fake):
+    known_caller(fake, address=None)
+    fake.tables.setdefault("orders", []).append({"id": "o-old", "customer_id": "cust-1", "order_type": "delivery",
+                                                 "address": "Room 4, Shanti Niwas, Malad West", "created_at": "2026-11-01"})
+    body = api.post("/samvaad/start", json={"interaction_id": "r8", "store_slug": "spice-route", "caller": f"+{CUSTOMER}"}, headers=AUTH).json()
+    assert body["saved_address"] == "Shanti Niwas"
+
+
+def test_building_names_come_out_of_everyday_addresses():
+    assert returning.building_name("Flat 93, Santwani Tower, Borivali West") == "Santwani Tower"
+    assert returning.building_name("Flat 93 Santwani Tower Borivali West") == "Santwani Tower"
+    assert returning.building_name("402, Sai Krupa CHS, Link Road, Malad") == "Sai Krupa CHS"
+    assert returning.building_name("Shop 4, Link Road, Andheri West") == "Link Road"
+    assert returning.building_name("B-12, Gokul Nagar, Kandivali East") == "Gokul Nagar"
+
+
+def test_an_old_hindi_script_record_greets_by_first_name_and_keeps_the_full_name(api, fake):
+    known_caller(fake, name="मानव दोषी", address="Flat 93, संत्वानी टावर, बोरीवली")
+    body = api.post("/samvaad/start", json={"interaction_id": "r9", "store_slug": "spice-route", "caller": f"+{CUSTOMER}"}, headers=AUTH).json()
+    assert body["known_name"] == "Manav" and body["greeting_line"].startswith("नमस्ते Manav जी")
+    assert body["saved_address"] == "संत्वानी टावर"
+    assert samvaad_session.sessions.get("r9").order.customer_name == "Manav Doshi"
