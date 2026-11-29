@@ -28,6 +28,7 @@ from app import agent_config
 from app.agent.tools import build_tools
 from app.currency import format_price
 from app.customers import repository as customers
+from app.customers import returning
 from app.customers.phone import normalize_phone
 from app.menu import repository as menu_repository
 from app.menu.snapshot import _norm, _sound
@@ -191,6 +192,7 @@ class SamvaadSession:
         self.order.caller_verified = bool(numbers.canonical(self.caller)) and self.channel == "phone"
         self.order.collect_contact = True  # name and the bill's number in one question, so one read-back is enough
         self.order.tools(self.cart)  # binds the cart: the order and the tools share one list
+        self.returning = self._recognise()
         if self.restore:
             self._restore()
         self._tools = {
@@ -380,9 +382,42 @@ class SamvaadSession:
             logger.warning("couldn't read the rule book for call %s", self.interaction_id, exc_info=True)
             return "none"
 
+    def _recognise(self) -> "returning.Returning | None":
+        """A caller who has ordered here before, by the number the phone network gave us. What we know about them is
+        filled in now, so the agent never asks for it again: their name, where the bill goes (the number they are
+        calling from) and their last address, offered by its building."""
+        phone = normalize_phone(numbers.canonical(self.caller) or "") if self.order.caller_verified else None
+        if not (phone and self.restaurant_id):
+            return None
+        known = returning.lookup(self.restaurant_id, phone)
+        if known is None:
+            return None
+        self.customer_id = self.order.customer_id = known.customer_id
+        if known.name:
+            self.order.customer_name = known.full_name or known.name
+            self.order.contact_asked = True  # their name is known and the bill goes to this number: nothing to ask
+            self.order.bill_number_given = True
+        if known.address:
+            self.order.saved_address, self.order.saved_short = known.address, known.address_short or ""
+        return known
+
+    def _greeting(self) -> str:
+        store, agent = self.store["name"], self.store.get("agent_name") or "Kabir"
+        name = self.returning.name if self.returning else None
+        if self.language == "en":
+            return (f"Hi {name}, {agent} here from {store}. What would you like to order today?" if name
+                    else f"Hello! Welcome to {store}, I'm {agent}. What would you like to order today?")
+        return (f"नमस्ते {name} जी, {agent} बोल रहा हूँ {store} से। आज क्या order करेंगे?" if name
+                else f"नमस्ते! {store} में आपका स्वागत है, मैं {agent}। आज क्या order करेंगे?")
+
     def start_variables(self) -> dict:
         store = self.store
+        known = self.returning
         return {
+            "greeting_line": self._greeting(),
+            "known_name": (known.name if known and known.name else "none"),
+            "saved_address": (known.address_short if known and known.address_short else "none"),
+            "last_order": (known.last_order_text() if known and known.last_items else "none") or "none",
             "line_ready": True,
             "store_slug": store["slug"],
             "store_name": store["name"],
@@ -617,7 +652,16 @@ class SamvaadSession:
             return self._reply(unheard)
         self._ensure_customer()  # so the order is saved with who ordered it
         result = self.order.checkout()
+        self._remember_address()
         return self._reply(result, order_id=self.order.order_id)
+
+    def _remember_address(self) -> None:
+        """After a delivery order, its address becomes the guest's saved one, so their next call offers it in a word.
+        Only for a caller the phone network vouched for; off the call's path."""
+        order = self.order
+        if (order.order_id and order.order_type == "delivery" and order.address and self.customer_id
+                and self.restaurant_id and order.caller_verified and not order.using_saved):
+            carts.run_later(returning.remember_address, self.customer_id, self.restaurant_id, order.address)
 
     def _total_unheard(self, transcript) -> str | None:
         """On a real call Kabir read back a made-up order (₹2,400) and the guest's "haan" placed the real cart
