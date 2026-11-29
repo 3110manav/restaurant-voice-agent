@@ -189,6 +189,7 @@ Create each one as an **API tool → Real integration**. Common settings for all
 | `read_back_order` | During conversation | `/samvaad/tools/read_back_order` | none | Read the full order back before placing it |
 | `checkout` | During conversation | `/samvaad/tools/checkout` | none | Place the order, only after the guest said yes to the read-back |
 | `request_callback` | During conversation | `/samvaad/tools/request_callback` | `reason`, optional `category` (complaint, refund, booking, order_status, order_change, speak_to_person, other) | Opens a support ticket (Support tab) against the caller's number and alerts the owner. Without `category` it is worked out from the reason |
+| `resume_order` | During conversation | `/samvaad/tools/resume_order` | `choice` ("continue" or "new") | The guest's answer about their dropped call's order. Until it is called, every ordering tool asks the question again; dishes named before answering are added after it |
 | `end_call_log` | on_end | `/samvaad/end` | `"transcript": "@Call Transcript"`, `"end_reason"`, `"call_length"` | Closes the call log; a cart left without an order is marked abandoned; the transcript is shown on the ticket and in Conversations. Optional backup: point the deployment's call-completion webhook at the same URL with the `Authorization` header (it sends `interaction_transcript` with Hindi-script text) |
 
 How the agent's choices get into the body depends on Samvaad's tool editor. If it lets a tool declare

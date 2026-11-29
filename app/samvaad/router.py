@@ -63,6 +63,7 @@ class ToolCall(BaseModel):
     address: str | None = None
     whatsapp_number: str | None = None
     reason: str | None = None
+    choice: str | None = None  # resume_order: "continue" or "new", about a dropped call's order
     category: str | None = None  # request_callback: complaint, refund, booking, order_status, … (optional)
     # checkout only: Samvaad's @Call Transcript so far, to check the guest heard the real total before saying yes
     transcript: str | list | dict | None = None
@@ -245,6 +246,7 @@ def start(call: ToolCall, request: Request, authorization: str | None = Header(d
 TOOLS = (
     "search_menu", "get_item_details", "add_to_cart", "remove_from_cart", "view_cart",
     "add_note", "add_special_request", "set_order_details", "read_back_order", "checkout", "request_callback",
+    "resume_order",
 )
 
 
@@ -282,6 +284,8 @@ def run_tool(tool: str, call: ToolCall, authorization: str | None = Header(defau
                 return session.read_back(lang)
             if tool == "checkout":
                 return session.place(lang, transcript=call.transcript)
+            if tool == "resume_order":
+                return session.resume_order(_clean(call.choice) or _clean(call.reason) or "", lang)
             return session.callback(_clean(call.reason) or "the guest asked", lang, _clean(call.category))
         except Exception:
             logger.exception("Samvaad tool %s failed on call %s", tool, call.interaction_id)
