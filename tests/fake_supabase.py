@@ -94,6 +94,19 @@ class _Query:
             row = {**self.db.defaults(self.table), "created_at": f"{next(self.db._clock):012d}", **copy.deepcopy(self.payload)}
             self.db.tables.setdefault(self.table, []).append(row)
             return _Result([copy.deepcopy(row)])
+        if self.action == "upsert" and (isinstance(self.payload, list) or "," in self.conflict):
+            keys = [k.strip() for k in self.conflict.split(",")]
+            table = self.db.tables.setdefault(self.table, [])
+            out = []
+            for item in self.payload if isinstance(self.payload, list) else [self.payload]:
+                match = next((r for r in table if all(r.get(k) == item.get(k) for k in keys)), None)
+                if match is None:
+                    match = {**self.db.defaults(self.table), "id": str(uuid.uuid4()), **copy.deepcopy(item)}
+                    table.append(match)
+                else:
+                    match.update(copy.deepcopy(item))
+                out.append(copy.deepcopy(match))
+            return _Result(out)
         if self.action == "upsert":
             for row in self.db.tables.setdefault(self.table, []):
                 if row.get(self.conflict) == self.payload[self.conflict]:

@@ -9,13 +9,14 @@ import os
 import re
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app import db
 from app.admin_auth import require_admin
 from app.menu import repository as menu_repository
 from app.pos import crypto, repository
+from app.pos.petpooja import jobs as petpooja_jobs
 
 router = APIRouter(prefix="/admin/pos", tags=["admin-pos"], dependencies=[Depends(require_admin)])
 
@@ -100,12 +101,21 @@ class IntegrationPatch(BaseModel):
 
 
 def _webhook_setup(provider: str, token: str | None) -> dict:
-    """What to paste into the POS's webhook configuration. The inbound endpoints themselves arrive in part 2."""
+    """What to paste into the POS's webhook configuration (see app/pos/petpooja/webhooks.py)."""
     base = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
     return {
         "base_url": f"{base}/pos/{provider}/" if base else None,
         "base_url_missing": not base,
         "client_authorization": f"Bearer {token}" if token else None,
+        # Fallback if the POS can't send the header: the token rides in the base URL instead.
+        "base_url_with_token": f"{base}/pos/{provider}/k/{token}/" if base and token else None,
+        "endpoints": {
+            "Menu Sharing Endpoint": "pushmenu",
+            "Item On API Endpoint": "item_stock",
+            "Item Off API Endpoint": "item_stock_off",
+            "Get Store Status API Endpoint": "get_store_status",
+            "Update Store Status API Endpoint": "update_store_status",
+        },
     }
 
 
@@ -233,3 +243,52 @@ def rotate_webhook_token(integration_id: str) -> dict:
 def events(integration_id: str) -> dict:
     _require_db()
     return {"events": repository.list_events(integration_id)}
+
+
+@router.post("/integrations/{integration_id}/sync-menu", status_code=202)
+def sync_menu(integration_id: str, background: BackgroundTasks) -> dict:
+    """Fetch the restaurant's current menu from the POS and import it, after this response."""
+    _require_db()
+    _require_crypto()
+    integration = repository.get_integration(integration_id)
+    if integration is None:
+        raise HTTPException(status_code=404, detail="No such POS integration")
+    if integration.get("menu_sync_state") == "running":
+        raise HTTPException(status_code=409, detail="A menu import is already running")
+    background.add_task(petpooja_jobs.fetch_and_apply, integration_id)
+    return {"started": True}
+
+
+@router.get("/integrations/{integration_id}/menu")
+def menu_summary(integration_id: str) -> dict:
+    """What we hold from the POS: dish counts, add-ons, taxes, and the latest calls Petpooja made to us."""
+    _require_db()
+    integration = repository.get_integration(integration_id)
+    if integration is None:
+        raise HTTPException(status_code=404, detail="No such POS integration")
+    client = db.get_client()
+    rid = integration["restaurant_id"]
+    dishes = client.table("dishes").select("name, price, is_available, pos_item_id").eq("restaurant_id", rid).execute().data
+    linked = [d for d in dishes if d.get("pos_item_id")]
+    groups = (
+        client.table("pos_addon_groups").select("name, is_active, pos_addon_items(name, price, is_available)")
+        .eq("restaurant_id", rid).order("sort_order").execute().data
+    )
+    taxes = client.table("pos_taxes").select("name, rate, is_percentage, is_active").eq("restaurant_id", rid).execute().data
+    log = (
+        client.table("pos_webhook_log").select("kind, outcome, detail, created_at")
+        .eq("integration_id", integration_id).order("created_at", desc=True).limit(25).execute().data
+    )
+    return {
+        "dishes": {
+            "from_pos": len(linked),
+            "available": sum(1 for d in linked if d["is_available"]),
+            "out_of_stock": sorted(d["name"] for d in linked if not d["is_available"]),
+            "not_in_pos": sum(1 for d in dishes if not d.get("pos_item_id")),
+        },
+        "addon_groups": groups,
+        "taxes": taxes,
+        "store_open": integration.get("store_open", True),
+        "store_reopens_at": integration.get("store_reopens_at"),
+        "log": log,
+    }

@@ -212,3 +212,19 @@ def rotate_webhook_token(integration_id: str) -> tuple[dict, str]:
         raise LookupError("No such POS integration")
     _log(integration_id, "webhook_token_rotated")
     return get_integration(integration_id), token
+
+
+def find_for_webhook(provider: str, pos_restaurant_ids: list[str], token: str | None) -> dict | None:
+    """The integration an inbound call belongs to: one of the restaurant ids it names, AND the caller presented
+    that integration's webhook token. (The same restID can exist in sandbox and production; the token decides.)"""
+    wanted = [i.strip() for i in pos_restaurant_ids if i and i.strip()]
+    if not token or not wanted:
+        return None
+    rows = (
+        _c().table("pos_integrations").select("*")
+        .eq("provider", provider).in_("pos_restaurant_id", wanted).execute().data
+    )
+    for row in rows:
+        if crypto.token_matches(token, row["webhook_token_hash"]):
+            return _mask(row)
+    return None
