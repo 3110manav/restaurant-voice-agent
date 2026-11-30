@@ -28,6 +28,7 @@ from app import agent_config
 from app.agent.tools import build_tools
 from app.currency import format_price
 from app.customers import repository as customers
+from app.customers import returning
 from app.customers.phone import normalize_phone
 from app.menu import repository as menu_repository
 from app.menu.snapshot import _norm, _sound
@@ -46,7 +47,13 @@ MIN_CONFIRM_SECONDS = 3.0
 # Samvaad's LLM re-sent the same add or remove: "4 Paneer Tikka" five times in 13 s became 17 on a real call, and a
 # repeated "ek hi karo" removed a whole dish. The same change for a dish already changed this recently is not repeated.
 DUPLICATE_SECONDS = 20.0
-RESUME_MINUTES = 60  # a caller whose call dropped within this long gets their cart back on the next call
+# A caller whose call dropped within this long is offered that cart on their next call (SAMVAAD_RESUME_MINUTES).
+RESUME_MINUTES = int(os.environ.get("SAMVAAD_RESUME_MINUTES", "30") or 30)
+_CONTINUE_WORDS = ("continue", "yes", "haan", "han", "ha", "same", "purana", "old", "previous", "aage", "keep", "wahi",
+                   "vahi", "theek", "thik", "ok", "okay", "chalo", "हाँ", "हां", "आगे", "जारी", "वही", "पुराना", "पिछला", "रखो",
+                   "ठीक", "चलो")
+_NEW_WORDS = ("new", "naya", "nayi", "fresh", "start over", "alag", "नया", "नई", "अलग", "शुरू से")
+_NO_WORDS = ("no", "nahi", "nahin", "cancel", "hata", "नहीं", "हटा")
 _PERSONA = {"restaurant": "waiter", "kirana": "quick_commerce"}
 _NOT_FOUND = re.compile(r"^Couldn't find '(.+)' on the menu\.")
 _COULD_MEAN = re.compile(r"^'(.+)' could mean: (.+)\. Ask the customer which one they want\.$")
@@ -109,19 +116,27 @@ def _language(value: str | None) -> str:
 
 
 def find_store(store: str | None = None, called_number: str | None = None) -> dict:
-    """The phone store this conversation is for: by slug, else by the dialled number, else the default."""
+    """The phone store this conversation is for. In order:
+
+      1. the number the guest dialled, through the number mapper (store_numbers): on a real call this decides,
+         so one agent answers as BBC on BBC's number and as The Fusion Kitchen on theirs, and a slug left in the
+         agent's variables can't send a call to the wrong restaurant
+      2. the slug the call names: test chats and the browser page, which have no dialled number
+      3. SAMVAAD_DEFAULT_STORE, only when the call gave neither. A dialled number nobody owns never falls back to
+         another restaurant: the call hears that the line isn't set up (see the router's /start)
+    """
     row = None
     slug = (store or "").strip()
-    if slug:
+    number = numbers.canonical(called_number) if called_number else None
+    if number:
+        row = repository.store_for_number(number)
+    if row is None and slug:
         row = repository.get_store_by_slug(slug)
-    if row is None and called_number:
-        number = numbers.canonical(called_number)
-        row = repository.store_for_number(number) if number else None
-    if row is None and not slug:
+    if row is None and not slug and not number:
         default = os.environ.get("SAMVAAD_DEFAULT_STORE", "").strip()
         row = repository.get_store_by_slug(default) if default else None
     if row is None:
-        raise StoreNotFound(f"no store for slug={slug!r} number={called_number!r}")
+        raise StoreNotFound(f"no store for slug={slug!r} number={number or called_number!r}")
     if is_database_store(row):
         # Kirana and pharmacy stores in the shop database follow the store agent's flow (prescriptions,
         # saved addresses), which is not wired to Samvaad yet. Restaurants and catalog kiranas are.
@@ -145,6 +160,7 @@ class SamvaadSession:
     restaurant_id: str | None = None
     customer_id: str | None = None
     restore: bool = False  # a tool call arrived with no session (the API restarted): pick the saved cart back up
+    called_number: str | None = None  # the number the guest dialled, +91...: which restaurant this call is for
     last_used: float = field(default_factory=time.monotonic)
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
@@ -160,6 +176,14 @@ class SamvaadSession:
         self._readback_refused = False  # checkout already sent back once because the guest never heard the total
         self._language_heard: str | None = None  # another language reported once; the call switches on the second
         self.resumed_from: str | None = None  # the dropped call whose cart this call picked up
+        # Dishes that came back from a dropped call and the guest hasn't mentioned in this call. Ordering one again
+        # sets its quantity instead of adding to it, so "do Paneer Biryani" is 2, not 2 + 2 (a real call: 13:29).
+        self._carried: set[tuple] = set()
+        self._address_hinted = False
+        # A dropped call's cart, offered and waiting for the guest's answer ("continue" or "new"). Nothing in it is in
+        # the cart until they say continue, and dishes they name before answering wait in _held.
+        self._pending: dict | None = None
+        self._held: list[dict] = []
         self.sales = SalesState(settings=promotions.settings(getattr(self.menu, "restaurant", None)))
         persona = _PERSONA[self.store["business_type"]]
         try:
@@ -168,6 +192,11 @@ class SamvaadSession:
             )
         except Exception:
             logger.warning("couldn't log the start of Samvaad call %s", self.interaction_id, exc_info=True)
+        if self.call_id and self.called_number:
+            try:  # so a call that reached the wrong restaurant can be explained (migration 014)
+                repository.update_call(self.call_id, called_number=self.called_number)
+            except Exception:
+                logger.info("couldn't record the dialled number of call %s", self.interaction_id)
         self.order = PhoneOrder(
             self.store, numbers.canonical(self.caller), persona,
             call_id=self.call_id, restaurant_id=restaurant_id, session_id=f"samvaad:{self.interaction_id}",
@@ -177,6 +206,7 @@ class SamvaadSession:
         self.order.caller_verified = bool(numbers.canonical(self.caller)) and self.channel == "phone"
         self.order.collect_contact = True  # name and the bill's number in one question, so one read-back is enough
         self.order.tools(self.cart)  # binds the cart: the order and the tools share one list
+        self.returning = self._recognise()
         if self.restore:
             self._restore()
         self._tools = {
@@ -326,22 +356,108 @@ class SamvaadSession:
         row = carts.last_dropped(self.restaurant_id, phone, self.interaction_id, since)
         if not row:
             return
-        self.cart[:] = [dict(line) for line in row["items"]]
-        self.order.order_type = row.get("fulfilment")
-        self.order.address = row.get("address") or ""
-        self.order.customer_name = self.order.customer_name or row.get("customer_name") or ""
-        self.order.special_requests = [r for r in (row.get("special_requests") or "").split("; ") if r]
-        self.customer_id = self.order.customer_id = self.customer_id or row.get("customer_id")
+        # Offered, not restored: the guest decides (resume_order). Putting it back silently doubled a real order when
+        # the guest, not knowing, ordered the same dishes again.
+        self._pending = {"row": row, "items": [dict(line) for line in row["items"]]}
+        self._held = []
         self.resumed_from = row["interaction_id"]
-        carts.run_later(carts.mark_continued, row["interaction_id"], self.interaction_id)
-        logger.info("call %s picked up the dropped cart of %s (%d lines)", self.interaction_id, self.resumed_from, len(self.cart))
+        logger.info("call %s found the dropped cart of %s (%d lines), offering it", self.interaction_id, self.resumed_from,
+                    len(row["items"]))
+
+    @staticmethod
+    def _lines_text(lines: list[dict]) -> str:
+        return ", ".join(
+            f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "") for line in lines
+        )
 
     def _resumed_text(self) -> str:
-        if not self.resumed_from:
-            return "none"
-        return ", ".join(
-            f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "") for line in self.cart
+        """The dropped call's order while it waits for the guest's answer, for the resumed_order variable."""
+        return self._lines_text(self._pending["items"]) if self._pending else "none"
+
+    # ------------------------------------------------- a dropped call's cart --
+
+    def _pending_question(self) -> str:
+        text = self._lines_text(self._pending["items"])
+        self.order.spoken = (
+            f"आपकी पिछली कॉल का ऑर्डर अभी भी है: {text}। इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?"
+            if self.language == "hi" else
+            f"Your order from the last call is still here: {text}. Shall we continue with it, or start a new order?"
         )
+        return ("WAIT: this guest's last call dropped with an order in it. Ask the question below, then call resume_order "
+                "with choice \"continue\" or \"new\". Do not add, remove or read back anything until then.")
+
+    def _gate(self, held: list[dict] | None = None) -> dict | None:
+        """While a dropped call's cart waits for an answer, every ordering step asks the question first, so the guest
+        always decides. Dishes they named are kept and added once they answer."""
+        if self._pending is None:
+            return None
+        if held:
+            self._held.extend(held)
+        return self._reply(self._pending_question())
+
+    @staticmethod
+    def _choice(choice: str) -> str | None:
+        said = f" {' '.join(re.sub(r'[,.!?;:।॥\"\'()\-]', ' ', (choice or '').lower()).split())} "
+        if any(f" {w} " in said or w in said and not w.isascii() for w in _NEW_WORDS):
+            return "new"
+        if any(f" {w} " in said or w in said and not w.isascii() for w in _CONTINUE_WORDS):
+            return "continue"
+        if any(f" {w} " in said or w in said and not w.isascii() for w in _NO_WORDS):
+            return "new"
+        return None
+
+    def resume_order(self, choice: str, language: str | None = None) -> dict:
+        """The guest's answer about their dropped call's order: "continue" brings it back (with its address) and adds
+        anything they named on top; "new" drops it. Either way, dishes named before answering are added now."""
+        self._turn(language)
+        if self._pending is None:
+            return self._reply("There is no earlier order waiting. Carry on with the order.")
+        decided = self._choice(choice)
+        if decided is None:
+            return self._reply(self._pending_question())
+        pending, held = self._pending, self._held
+        self._pending, self._held = None, []
+        row = pending["row"]
+        if decided == "continue":
+            self.cart[:] = [dict(line) for line in pending["items"]]
+            self.order.order_type = row.get("fulfilment")
+            self.order.address = row.get("address") or ""
+            self.order.customer_name = self.order.customer_name or row.get("customer_name") or ""
+            self.order.special_requests = [r for r in (row.get("special_requests") or "").split("; ") if r]
+            self.customer_id = self.order.customer_id = self.customer_id or row.get("customer_id")
+            self._carried = {(line.get("id"), line.get("variant")) for line in self.cart}
+            carts.run_later(carts.mark_continued, row["interaction_id"], self.interaction_id)
+        else:
+            self.resumed_from = None
+            carts.run_later(carts.mark_declined, row["interaction_id"], self.interaction_id)
+        result, added = self._replay(held)
+        self._carried = set()
+        if self.order.spoken:  # a dish that wasn't on the menu: its own sentence says what happened
+            return self._reply(result)
+        hi_added = f" {added} भी जोड़ दिया।" if added else ""
+        en_added = f" I've added {added}." if added else ""
+        if decided == "continue":
+            hi = f"ठीक है, पिछले ऑर्डर के साथ आगे बढ़ते हैं।{hi_added} और कुछ?"
+            en = f"Sure, we'll continue with your earlier order.{en_added} Anything else?"
+        else:
+            hi = f"ठीक है, नया ऑर्डर शुरू करते हैं।" + (f"{hi_added} और कुछ?" if added else " बताइए क्या लेंगे?")
+            en = "Sure, a new order." + (f"{en_added} Anything else?" if added else " What would you like?")
+        self.order.spoken = hi if self.language == "hi" else en
+        return self._reply(f"{decided.capitalize()}d. {result}".strip() + self._address_hint())
+
+    def _replay(self, held: list[dict]) -> tuple[str, str]:
+        """Add the dishes the guest named before answering. A dish that was also in the earlier order is what they
+        meant, not more of it (they were re-ordering it), so it isn't added on top."""
+        if not held:
+            return "", ""
+        before = {(line["id"], line.get("variant")): line["quantity"] for line in self.cart}
+        result = self._not_on_menu(self._tool("add_to_cart", {"items": held}), before)
+        self._settle_carried(before)
+        added = self._lines_text([
+            {**line, "quantity": line["quantity"] - before.get((line["id"], line.get("variant")), 0)}
+            for line in self.cart if line["quantity"] > before.get((line["id"], line.get("variant")), 0)
+        ])
+        return result, added
 
     def _reply(self, result: str, **extra) -> dict:
         self._persist()
@@ -366,9 +482,43 @@ class SamvaadSession:
             logger.warning("couldn't read the rule book for call %s", self.interaction_id, exc_info=True)
             return "none"
 
+    def _recognise(self) -> "returning.Returning | None":
+        """A caller who has ordered here before, by the number the phone network gave us. What we know about them is
+        filled in now, so the agent never asks for it again: their name, where the bill goes (the number they are
+        calling from) and their last address, offered by its building."""
+        phone = normalize_phone(numbers.canonical(self.caller) or "") if self.order.caller_verified else None
+        if not (phone and self.restaurant_id):
+            return None
+        known = returning.lookup(self.restaurant_id, phone)
+        if known is None:
+            return None
+        self.customer_id = self.order.customer_id = known.customer_id
+        if known.name:
+            self.order.customer_name = known.full_name or known.name
+            self.order.contact_asked = True  # their name is known and the bill goes to this number: nothing to ask
+            self.order.bill_number_given = True
+        if known.address:
+            self.order.saved_address, self.order.saved_short = known.address, known.address_short or ""
+        return known
+
+    def _greeting(self) -> str:
+        store, agent = self.store["name"], self.store.get("agent_name") or "Kabir"
+        name = self.returning.name if self.returning else None
+        if self.language == "en":
+            return (f"Hi {name}, {agent} here from {store}. What would you like to order today?" if name
+                    else f"Hello! Welcome to {store}, I'm {agent}. What would you like to order today?")
+        return (f"नमस्ते {name} जी, {agent} बोल रहा हूँ {store} से। आज क्या order करेंगे?" if name
+                else f"नमस्ते! {store} में आपका स्वागत है, मैं {agent}। आज क्या order करेंगे?")
+
     def start_variables(self) -> dict:
         store = self.store
+        known = self.returning
         return {
+            "greeting_line": self._greeting(),
+            "known_name": (known.name if known and known.name else "none"),
+            "saved_address": (known.address_short if known and known.address_short else "none"),
+            "last_order": (known.last_order_text() if known and known.last_items else "none") or "none",
+            "line_ready": True,
             "store_slug": store["slug"],
             "store_name": store["name"],
             "agent_name": store.get("agent_name") or "Kabir",
@@ -417,6 +567,9 @@ class SamvaadSession:
         ]
         if not lines:
             return self._reply("No item name was given. Ask the guest what they would like.")
+        gate = self._gate(lines)
+        if gate:
+            return gate
         closed = self._closed()
         if closed:
             return self._reply(closed)
@@ -427,9 +580,35 @@ class SamvaadSession:
             return self._reply(note)
         before = {(line["id"], line.get("variant")): line["quantity"] for line in self.cart}
         result = self._not_on_menu(self._tool("add_to_cart", {"items": lines}), before)
+        self._settle_carried(before)
         for line in lines:
             self._remember("add", line["name"], line["variant"], line["quantity"])
-        return self._reply(f"{note}\n{result}" if note else result)
+        result = f"{note}\n{result}" if note else result
+        return self._reply(result + self._address_hint())
+
+    def _settle_carried(self, before: dict) -> None:
+        """A dish from the dropped call that the guest just ordered again: they meant this many, not this many more.
+        The guest hasn't heard that the old cart came back unless the agent told them, so adding on top doubled the
+        order. Once ordered again (or changed), the dish is theirs from this call and adds up normally."""
+        for line in self.cart:
+            key = (line.get("id"), line.get("variant"))
+            if key in self._carried and line["quantity"] > before.get(key, 0):
+                line["quantity"] -= before.get(key, 0)
+                self._carried.discard(key)
+
+    def _address_hint(self) -> str:
+        """Once, after the first dish: a returning guest's address is offered, never asked for. Sent with the tool
+        reply, so it works even when the agent's saved_address variable didn't get filled at call start."""
+        short = self.order.saved_short
+        if self._address_hinted or not short or self.order.order_type or not self.cart:
+            return ""
+        self._address_hinted = True
+        return (
+            f"\n{HINT_PREFIX}this guest has ordered before; their saved address is {short}. When they finish ordering, "
+            f"ask in ONE question: \"{short} वाले पते पर भेज दूँ, या pickup करेंगे?\" Never ask for their address. "
+            f"\"हाँ\" or \"yes\" means delivery there: call set_order_details with order_type \"delivery\" and leave address "
+            f"empty. If they give a new address, pass it in full.]"
+        )
 
     def _change_key(self, kind: str, name: str, variant: str, quantity: int) -> tuple | None:
         """What identifies one cart change, by the dish it lands on, so "paneer tikka" and "Paneer Tikka" match.
@@ -512,22 +691,28 @@ class SamvaadSession:
         """A change to a dish already in the cart ("biryani without beans"). It is saved on that cart line, so
         it is read back, shown to the owner and printed on the kitchen's WhatsApp ticket."""
         self._turn(language)
-        return self._reply(self._tool("add_note", {"name": name, "note": note, "variant": variant}))
+        return self._gate() or self._reply(self._tool("add_note", {"name": name, "note": note, "variant": variant}))
 
     def remove(self, name: str, quantity: int = 1, variant: str = "", language: str | None = None) -> dict:
         self._turn(language)
+        gate = self._gate()
+        if gate:
+            return gate
         line = {"name": name, "quantity": quantity, "variant": variant}
         if self._repeated("remove", name, variant, quantity):
             return self._reply(self._repeat_note([line], "removed"))
         key = self._change_key("remove", name, variant, quantity)  # before removing: the dish may leave the cart
+        before = {(line.get("id"), line.get("variant")): line["quantity"] for line in self.cart}
         result = self._tool("remove_from_cart", {"name": name, "quantity": quantity, "variant": variant})
+        after = {(line.get("id"), line.get("variant")): line["quantity"] for line in self.cart}
+        self._carried -= {k for k in before if after.get(k, 0) < before[k]}  # the guest has now dealt with it
         if key and not result.endswith("isn't in the cart."):
             self._recent_changes[key] = time.monotonic()
         return self._reply(result)
 
     def view(self, language: str | None = None) -> dict:
         self._turn(language)
-        return self._reply(self._tool("view_cart", {}))
+        return self._gate() or self._reply(self._tool("view_cart", {}))
 
     def _dessert_first(self) -> dict | None:
         """Once, just before the order is read back: a dessert suggestion (decided in code, app/agent/salesflow.py)."""
@@ -553,6 +738,9 @@ class SamvaadSession:
 
     def add_special_request(self, request: str, language: str | None = None) -> dict:
         self._turn(language)
+        gate = self._gate()
+        if gate:
+            return gate
         result = self.order.add_special_request(request)
         self._mark_read_back()
         return self._reply(result)
@@ -562,6 +750,9 @@ class SamvaadSession:
         customer_name: str = "",
     ) -> dict:
         self._turn(language)
+        gate = self._gate()
+        if gate:
+            return gate
         result = self.order.set_details(order_type, address, whatsapp_number, customer_name)
         held = self._dessert_first()
         if held:
@@ -571,6 +762,9 @@ class SamvaadSession:
 
     def read_back(self, language: str | None = None) -> dict:
         self._turn(language)
+        gate = self._gate()
+        if gate:
+            return gate
         if self.order.already_read_back():
             # The order is read back once (a real complaint: the order and address were said two and three times).
             # Samvaad's LLM calls read_back_order again on its own; only a guest who asks hears it again.
@@ -588,6 +782,9 @@ class SamvaadSession:
 
     def place(self, language: str | None = None, transcript=None) -> dict:
         self._turn(language)
+        gate = self._gate()
+        if gate:
+            return gate
         if (
             not self.order.order_id
             and self.read_back_at is not None
@@ -602,7 +799,16 @@ class SamvaadSession:
             return self._reply(unheard)
         self._ensure_customer()  # so the order is saved with who ordered it
         result = self.order.checkout()
+        self._remember_address()
         return self._reply(result, order_id=self.order.order_id)
+
+    def _remember_address(self) -> None:
+        """After a delivery order, its address becomes the guest's saved one, so their next call offers it in a word.
+        Only for a caller the phone network vouched for; off the call's path."""
+        order = self.order
+        if (order.order_id and order.order_type == "delivery" and order.address and self.customer_id
+                and self.restaurant_id and order.caller_verified and not order.using_saved):
+            carts.run_later(returning.remember_address, self.customer_id, self.restaurant_id, order.address)
 
     def _total_unheard(self, transcript) -> str | None:
         """On a real call Kabir read back a made-up order (₹2,400) and the guest's "haan" placed the real cart
@@ -627,9 +833,9 @@ class SamvaadSession:
             "exactly these words and wait for their yes, then call checkout."
         )
 
-    def callback(self, reason: str, language: str | None = None) -> dict:
+    def callback(self, reason: str, language: str | None = None, category: str | None = None) -> dict:
         self._turn(language)
-        return self._reply(self.order.request_callback(reason))
+        return self._reply(self.order.request_callback(reason, category))
 
     def close(self, transcript=None, extra: dict | None = None) -> None:
         if not self.order.order_id:
@@ -640,14 +846,24 @@ class SamvaadSession:
         fields = {"outcome": outcome, "ended_at": repository.now_iso()}
         if extra and extra.get("end_reason"):
             fields["end_reason"] = str(extra["end_reason"])[:100]
-        if transcript:
-            fields["turns"] = transcript if isinstance(transcript, list) else [{"transcript": str(transcript)}]
-        if extra:
-            fields["metrics"] = [extra]
+        save_call_log(self.call_id, self.restaurant_id, self.interaction_id, self.caller, transcript, extra, fields,
+                      self.language)
+
+
+def save_call_log(call_id: str, restaurant_id: str | None, interaction_id: str, caller: str | None, transcript=None,
+                  extra: dict | None = None, fields: dict | None = None, language: str | None = None) -> None:
+    """A finished call's transcript and length on its phone_calls row, where its ticket and Conversations read it."""
+    fields = dict(fields or {})
+    if transcript:
+        fields["turns"] = transcript if isinstance(transcript, list) else [{"transcript": str(transcript)}]
+    if extra:
+        fields["metrics"] = [extra]
+    if fields:
         try:
-            repository.update_call(self.call_id, **fields)
+            repository.update_call(call_id, **fields)
         except Exception:
-            logger.warning("couldn't close the log of Samvaad call %s", self.interaction_id, exc_info=True)
+            logger.warning("couldn't close the log of Samvaad call %s", interaction_id, exc_info=True)
+
 
 
 class SessionRegistry:
@@ -685,7 +901,7 @@ class SessionRegistry:
         row = find_store(store, called_number)
         session = SamvaadSession(
             interaction_id=interaction_id, store=row, caller=caller, language=_language(language), channel=channel,
-            restore=restore,
+            restore=restore, called_number=numbers.canonical(called_number) if called_number else None,
         )
         with self._lock:
             return self._sessions.setdefault(interaction_id, session)

@@ -19,7 +19,7 @@ from langchain_core.tools import tool
 
 from app.currency import format_price
 from app.customers.phone import normalize_phone
-from app.phone import messages, numbers, outbox, repository, upi
+from app.phone import messages, numbers, outbox, repository, tickets, upi
 
 logger = logging.getLogger("sarthi.phone.ordering")
 
@@ -82,6 +82,11 @@ class PhoneOrder:
         self.customer_name = ""
         self.customer_id: str | None = None
         self.caller_verified = bool(caller)
+        # A returning caller's last address (app/customers/returning.py): offered by its building, used when they say
+        # "same", and read back as that building alone.
+        self.saved_address = ""
+        self.saved_short = ""
+        self.using_saved = False
         self.special_requests: list[str] = []  # wishes about the whole order; per-dish changes live on the cart lines
         # Samvaad asks for the guest's name and where the bill goes in ONE question, once, before the read-back,
         # so the read-back that follows is the only confirmation. The LiveKit agent doesn't (collect_contact off).
@@ -174,6 +179,10 @@ class PhoneOrder:
         kind = order_type.strip().lower()
         if kind not in ("delivery", "pickup"):
             return 'Order type must be "delivery" or "pickup". Ask the customer which they want.'
+        if kind == "delivery" and self._means_saved(address):
+            address = ""  # "haan, wahi" / the building name: the address they used last time
+        if kind == "delivery" and not address.strip() and not self.address and self.saved_address:
+            address = self.saved_address
         if kind == "delivery" and not address.strip() and not self.address:
             return "Delivery needs an address. Ask the customer for it."
         if whatsapp_number.strip() and not any(ch.isdigit() for ch in whatsapp_number):
@@ -187,9 +196,10 @@ class PhoneOrder:
         self.order_type = kind
         name = _clean_name(customer_name)
         if name:
-            self.customer_name = name
+            self.customer_name = messages.english(name)  # the dashboard and bills show it in English letters
         if address.strip():
             self.address = address.strip()
+            self.using_saved = bool(self.saved_address) and self.address == self.saved_address
         if chosen:
             self.whatsapp = chosen
             self.bill_number_given = True
@@ -199,6 +209,20 @@ class PhoneOrder:
             return "Saved. The order was already read back and has not changed: do not read it again. Wait for the guest's yes."
         self.read_back = None  # what was read back no longer describes the order
         return self.prepare_read_back()
+
+    _SAME = {"same", "same address", "saved", "saved address", "wahi", "wahi address", "vahi", "usual", "purana",
+             "old address", "last address", "पुराना", "वही", "वहीं", "same jagah"}
+
+    def _means_saved(self, address: str) -> bool:
+        """Whether what the agent passed as the address means "the one you used last time"."""
+        if not self.saved_address:
+            return False
+        said = " ".join((address or "").lower().split())
+        if not said:
+            return False
+        if said in (self.saved_short.lower(), self.saved_address.lower()) or said in self._SAME:
+            return True
+        return not any(ch.isdigit() for ch in said) and bool(self.saved_short) and self.saved_short.lower() in said and len(said) <= len(self.saved_short) + 20
 
     def _details(self) -> tuple:
         return (self.order_type, self.address, self.whatsapp, self.special_text())
@@ -240,13 +264,12 @@ class PhoneOrder:
                         "May I have your name and your WhatsApp number for the bill?")
             return ("बिल व्हाट्सएप पर भेजना है। आपका व्हाट्सएप नंबर बता दीजिए?",
                     "I'll send the bill on WhatsApp. What's your WhatsApp number?")
-        # The number they're calling from, read out in full so they can check it is their WhatsApp number.
-        number = numbers.spoken(self.whatsapp)
+        # The number they're calling from: not read out, the guest knows their own number (28 Nov feedback).
         if name:
-            return (f"आपका नाम बता दीजिए? और बिल व्हाट्सएप पर इसी नंबर, {number}, पर भेज दूँ, या किसी और नंबर पर?",
-                    f"May I have your name? And shall I send the bill on WhatsApp to this number, {number}, or another one?")
-        return (f"बिल व्हाट्सएप पर इसी नंबर, {number}, पर भेज दूँ, या किसी और नंबर पर?",
-                f"Shall I send the bill on WhatsApp to this number, {number}, or another one?")
+            return ("आपका नाम बता दीजिए? और बिल व्हाट्सएप पर इसी नंबर पर भेज दूँ जिससे आप कॉल कर रहे हैं, या किसी और नंबर पर?",
+                    "May I have your name? And shall I send the bill on WhatsApp to the number you're calling from, or another one?")
+        return ("बिल व्हाट्सएप पर इसी नंबर पर भेज दूँ जिससे आप कॉल कर रहे हैं, या किसी और नंबर पर?",
+                "Shall I send the bill on WhatsApp to the number you're calling from, or another one?")
 
     def _ask_contact(self) -> str:
         self._say(*self._contact_question())
@@ -270,12 +293,15 @@ class PhoneOrder:
 
     def _summary(self) -> tuple[str, str, int]:
         """The order in words (Hindi, English) and its total, worked out here so it's never restated wrongly."""
-        items = ", ".join(
-            f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "")
-            + (f" ({line['note']})" if line.get("note") else "")
-            for line in self.cart
-        )
-        if self.order_type == "delivery":
+        def items() -> str:
+            return ", ".join(
+                f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "")
+                + (f" ({line['note']})" if line.get("note") else "")
+                for line in self.cart
+            )
+        if self.order_type == "delivery" and self.using_saved and self.saved_short:
+            where_hi, where_en = f"{self.saved_short} वाले पते पर डिलीवरी", f"Delivery to your usual address at {self.saved_short}"
+        elif self.order_type == "delivery":
             where = _short_address(self.address)
             where_hi, where_en = f"{where} पर डिलीवरी", f"Delivery to {where}"
         else:
@@ -284,8 +310,8 @@ class PhoneOrder:
         extra_hi = f" विशेष अनुरोध: {self.special_text()}।" if self.special_requests else ""
         extra_en = f" Special request: {self.special_text()}." if self.special_requests else ""
         return (
-            f"आपका ऑर्डर: {items}। कुल {total} रुपये। {where_hi}।{extra_hi}",
-            f"Your order: {items}. Total {total} rupees. {where_en}.{extra_en}",
+            f"आपका ऑर्डर: {items()}। कुल {total} रुपये। {where_hi}।{extra_hi}",
+            f"Your order: {items()}. Total {total} rupees. {where_en}.{extra_en}",
             total,
         )
 
@@ -393,7 +419,7 @@ class PhoneOrder:
         else:
             # Never tell a customer an order is placed when it isn't. The store still has to hear about them.
             self.callback_reason = "their order couldn't be saved by the system"
-            self._open_ticket(f"Order couldn't be saved ({format_price(order['total'])}): call them back to take it")
+            self._open_ticket(f"Order couldn't be saved ({format_price(order['total'])}): call them back to take it", "order_failed")
             outbox.send_alert_now(
                 self.store["owner_whatsapp"],
                 f"An order couldn't be saved. Please call {self.whatsapp} right away.",
@@ -417,34 +443,42 @@ class PhoneOrder:
             self._say("ऑर्डर पक्का हो गया, बिल व्हाट्सएप पर भेज दिया है। धन्यवाद!", "Your order is placed, and the bill is on WhatsApp. Thank you!")
         return f"Order placed: {order['payment_ref']}. Total: {format_price(order['total'])}."
 
-    def _open_ticket(self, reason: str) -> None:
-        """A support ticket on the owner's dashboard (Callbacks tab), so a call back isn't lost in WhatsApp."""
+    def _open_ticket(self, reason: str, category: str | None = None) -> dict:
+        """A support ticket on the owner's dashboard (Support tab), so a call back isn't lost in WhatsApp.
+        Returns its category and urgency, for the owner's alert."""
+        fields = tickets.new_ticket_fields(reason, category)
         try:
-            self.ticket_id = repository.open_ticket({
+            self.ticket_id = tickets.insert({
+                **fields,
                 "session_id": self.session_id or (self.call_id or ""),
                 "persona": self.persona,
-                "details": reason,
                 "restaurant_id": self.restaurant_id,
                 "call_id": self.call_id,
                 "customer_id": self.customer_id,
                 "order_id": self.order_id,
-                "customer_phone": normalize_phone(self.whatsapp or self.caller) or self.whatsapp or self.caller,
+                # Against the number the call came from (28 Nov): no name or number needs asking. A number the guest
+                # gave is the fallback, for a call without caller ID (a browser test call).
+                "customer_phone": normalize_phone(self.caller or self.whatsapp) or self.caller or self.whatsapp,
             })
         except Exception:
             logger.exception("couldn't open a support ticket for call %s", self.call_id)
+        return fields
 
-    def request_callback(self, reason: str) -> str:
+    def request_callback(self, reason: str, category: str | None = None) -> str:
         if self.callback_reason:
             self._say("दुकान को बता दिया है, आपको जल्द फ़ोन आएगा।", "I've told the store, and they'll call you soon.")
             return "The store has already been asked to call back."
         self.callback_reason = reason.strip()[:200] or "the customer asked"
-        self._open_ticket(self.callback_reason)
-        body = messages.callback_alert(self.whatsapp or self.caller, self.callback_reason, self.store["name"])
+        ticket = self._open_ticket(self.callback_reason, category)
+        body = messages.callback_alert(self.caller or self.whatsapp, ticket["details"], self.store["name"],
+                                       tickets.CATEGORIES[ticket["category"]], ticket["priority"] == "urgent")
         try:
             repository.queue_message(self.store["owner_whatsapp"], "callback_alert", body, call_id=self.call_id)
             outbox.flush_in_background()
         except Exception:
             logger.exception("couldn't queue the callback alert")
             outbox.send_alert_now(self.store["owner_whatsapp"], body["text"])
-        self._say("ठीक है, दुकान को बता दिया है। आपको जल्द फ़ोन आएगा।", "Okay, I've told the store. They'll call you soon.")
-        return "The store has been asked to call them back."
+        self._say("ठीक है, दुकान को बता दिया है। आपको इसी नंबर पर जल्द फ़ोन आएगा।",
+                  "Okay, I've told the store. They'll call you back on this number soon.")
+        return ("The store has been asked to call them back on the number they are calling from. "
+                "Do not ask for their name or number.")

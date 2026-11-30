@@ -70,7 +70,9 @@ def tool(api, name, **body):
 def order_to_read_back(api) -> dict:
     tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 2}, {"name": "Butter Naan", "quantity": 4}])
     asked = tool(api, "set_order_details", order_type="delivery", address="12 MG Road")
-    assert asked["say"] == f"आपका नाम बता दीजिए? और बिल व्हाट्सएप पर इसी नंबर, {numbers.spoken(CUSTOMER)}, पर भेज दूँ, या किसी और नंबर पर?"
+    # The caller's own number is not read out: they know it (28 Nov feedback).
+    assert asked["say"] == "आपका नाम बता दीजिए? और बिल व्हाट्सएप पर इसी नंबर पर भेज दूँ जिससे आप कॉल कर रहे हैं, या किसी और नंबर पर?"
+    assert not any(ch.isdigit() for ch in asked["say"])
     held = tool(api, "set_order_details", order_type="delivery", customer_name="Priya")  # "Priya, isi pe"
     # The drink suggestion came with the first dishes, so no dessert as well: one suggestion per call.
     assert "dessert" not in held["result"] and held["result"].startswith("Read back")
@@ -122,7 +124,9 @@ def test_the_default_store_answers_when_nothing_names_one(api, monkeypatch):
 
 def test_an_unknown_store_is_refused(api):
     body = {"interaction_id": "c4", "store_slug": "nowhere"}
-    assert api.post("/samvaad/start", json=body, headers=AUTH).status_code == 404
+    started = api.post("/samvaad/start", json=body, headers=AUTH).json()
+    assert started["line_ready"] is False and "not connected" in started["result"]  # said politely, no order taken
+    assert api.post("/samvaad/tools/view_cart", json=body, headers=AUTH).status_code == 404
 
 
 def test_the_tool_editors_send_button_works_without_an_interaction_id(api):
@@ -231,10 +235,11 @@ def test_a_callback_alerts_the_owner(api, fake):
     tool(api, "request_callback", reason="wants to book a party")
     alert = fake.tables["message_outbox"][0]
     assert alert["kind"] == "callback_alert" and alert["recipient"] == OWNER
-    assert "Callbacks" in alert["body"]["text"]
+    assert alert["body"]["text"].startswith("Table booking\n") and "under Support" in alert["body"]["text"]
     # ...and a support ticket on the owner's dashboard, with the number to call back.
     ticket = fake.tables["requests"][0]
     assert ticket["type"] == "callback" and ticket["status"] == "open" and ticket["details"] == "wants to book a party"
+    assert ticket["category"] == "booking" and ticket["priority"] == "normal" and ticket["activity"][0]["kind"] == "opened"
     assert ticket["restaurant_id"] == "rest-1" and ticket["customer_phone"] == f"+{CUSTOMER}" and ticket["call_id"]
     tool(api, "request_callback", reason="again")
     assert len(fake.tables["requests"]) == 1  # asked twice in one call: still one ticket
@@ -723,20 +728,6 @@ def start(api, interaction_id, **body):
     return api.post("/samvaad/start", json=body, headers=AUTH).json()
 
 
-def test_a_call_that_dropped_gets_its_cart_back_on_the_next_call(api, fake):
-    start(api, "call-1")
-    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 2}, {"name": "Butter Naan", "quantity": 4}])
-    tool(api, "set_order_details", order_type="delivery", address="12 MG Road")
-    # The line drops. The same number calls again.
-    body = start(api, "call-2")
-    assert body["resumed_order"] == "2 Paneer Butter Masala, 4 Butter Naan"
-    assert body["cart_summary"] == "2 x Paneer Butter Masala, 4 x Butter Naan"
-    old = next(c for c in fake.tables["carts"] if c["interaction_id"] == "call-1")
-    assert old["status"] == "recovered"  # won back, not counted as a dropped cart
-    # The address came back too, so the next step is the name-and-number question, then one read-back.
-    asked = tool(api, "set_order_details", interaction_id="call-2", order_type="delivery")
-    assert "नाम" in asked["say"]
-
 
 def test_a_new_caller_or_an_old_cart_starts_empty(api, fake):
     assert start(api, "call-1")["resumed_order"] == "none"
@@ -765,3 +756,400 @@ def test_same_kind_alternatives_put_the_owners_picks_first(api, monkeypatch):
         dish.pop("featured", None)  # the owner turned Bestsellers off: nothing is featured, the search's own order
     session._not_on_menu("Couldn't find 'Shahi Paneer' on the menu.", {})
     assert "इसकी जगह Paneer Tikka Masala, Paneer Butter Masala ले सकते हैं" in session.order.spoken
+
+
+# ------------------------------------------------------------ the number mapper --
+# One agent, many restaurants: the number the guest dialled says which restaurant the call is for.
+
+
+@pytest.fixture
+def two_restaurants(store, fake):
+    repository.save_store({
+        "id": "store-2", "slug": "fusion", "name": "The Fusion Kitchen", "business_type": "restaurant",
+        "agent_name": "Aria", "phone_number": None, "owner_whatsapp": OWNER, "restaurant_slug": "fusion",
+    })
+    repository.assign_number("fusion", "+917965861786", "main line")
+    return fake
+
+
+def dial(api, **body):
+    return api.post("/samvaad/start", json={"interaction_id": body.pop("interaction_id", "m1"), **body}, headers=AUTH).json()
+
+
+def test_each_dialled_number_reaches_its_own_restaurant(api, two_restaurants):
+    assert dial(api, interaction_id="a", called_number="+918000000000")["store_name"] == "Spice Route"
+    fusion = dial(api, interaction_id="b", called_number="07965861786")  # the way a landline may arrive
+    assert fusion["store_name"] == "The Fusion Kitchen" and fusion["agent_name"] == "Aria" and fusion["line_ready"] is True
+    assert two_restaurants.tables["phone_calls"][-1]["called_number"] == "+917965861786"
+
+
+def test_the_dialled_number_beats_a_slug_left_in_the_agents_variables(api, two_restaurants):
+    body = dial(api, called_number="+91 79658 61786", store_slug="spice-route")
+    assert body["store_slug"] == "fusion"
+
+
+def test_a_test_chat_without_a_dialled_number_uses_the_slug(api, two_restaurants):
+    assert dial(api, store_slug="fusion")["store_name"] == "The Fusion Kitchen"
+
+
+def test_a_number_nobody_owns_never_borrows_another_restaurant(api, two_restaurants, monkeypatch):
+    monkeypatch.setenv("SAMVAAD_DEFAULT_STORE", "spice-route")
+    body = dial(api, called_number="+919999999999")
+    assert body["line_ready"] is False and body["store_slug"] == "" and "say" in body
+    assert "phone_calls" not in two_restaurants.tables or not any(
+        c.get("called_number") == "+919999999999" for c in two_restaurants.tables["phone_calls"])
+
+
+def test_a_restaurant_can_have_several_numbers_and_a_number_can_move(api, two_restaurants):
+    repository.assign_number("fusion", "+912228000000", "old number, forwarded")
+    assert dial(api, interaction_id="x", called_number="02228000000")["store_slug"] == "fusion"
+    assert repository.numbers_of_store("store-2") == ["+917965861786", "+912228000000"]
+    repository.assign_number("spice-route", "+917965861786")  # moved: it reaches one restaurant only
+    assert dial(api, interaction_id="y", called_number="7965861786")["store_slug"] == "spice-route"
+    repository.unassign_number("+912228000000")
+    assert dial(api, interaction_id="z", called_number="02228000000")["line_ready"] is False
+
+
+def test_later_tool_calls_stay_with_the_restaurant_the_call_started_with(api, two_restaurants):
+    dial(api, interaction_id="t1", called_number="7965861786")
+    body = api.post("/samvaad/tools/view_cart", json={"interaction_id": "t1", "store_slug": "spice-route"}, headers=AUTH)
+    assert body.status_code == 200
+    assert samvaad_session.sessions.get("t1").store["slug"] == "fusion"
+
+
+def test_a_name_heard_in_hindi_is_saved_in_english_letters(api):
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 1}])
+    tool(api, "set_order_details", order_type="pickup", customer_name="ऋत्विक दोषी")
+    assert samvaad_session.sessions.get("call-1").order.customer_name == "Ritvik Doshi"
+
+
+def test_the_board_shows_old_hindi_names_and_addresses_in_english():
+    from app.owner_board import _address, _who
+    assert _who({"name": "मानव"}, "+919000000002", True)["name"] == "Manav"
+    assert _address({"address": "बोरीवली"}).isascii()
+    assert _address({"address": "1902, A Wing, Borivali"}) == "1902, A Wing, Borivali"
+
+
+def test_a_ticket_is_raised_against_the_number_the_call_came_from(api, fake):
+    tool(api, "set_order_details", order_type="pickup", whatsapp_number="9811122233")  # a different bill number
+    reply = tool(api, "request_callback", reason="khana galat aaya, paneer missing hai")
+    ticket = fake.tables["requests"][0]
+    assert ticket["customer_phone"] == f"+{CUSTOMER}"  # the caller, not the number given for the bill
+    assert ticket["category"] == "complaint" and ticket["priority"] == "urgent"
+    assert "Do not ask for their name" in reply["result"]
+    assert fake.tables["message_outbox"][0]["body"]["text"].startswith("URGENT · Complaint")
+
+
+def test_ticket_categories_and_urgency():
+    from app.phone.tickets import classify
+    assert classify("refund chahiye, paise wapas") == ("refund", "normal")
+    assert classify("table book karni hai kal 8 baje") == ("booking", "normal")
+    assert classify("order kab aayega, 1 ghante se wait") == ("order_status", "normal")
+    assert classify("wants to talk to the manager") == ("speak_to_person", "normal")
+    assert classify("allergy hai, galat dish aayi") == ("complaint", "urgent")
+    assert classify("anything", "refund") == ("refund", "normal")  # a category Kabir sent is kept
+
+
+def test_staff_work_a_ticket_from_open_to_resolved(api, fake):
+    from app.phone import tickets
+    tool(api, "request_callback", reason="wants to talk to the owner")
+    tid = fake.tables["requests"][0]["id"]
+    tickets.act("rest-1", tid, "no_answer", notify_customer=True, store_name="Spice Route", by="Staff")
+    tickets.act("rest-1", tid, "note", note="will call after 5", by="Staff")
+    tickets.act("rest-1", tid, "resolve", note="spoke to them, refund given", notify_customer=True,
+                store_name="Spice Route", by="Staff")
+    row = fake.tables["requests"][0]
+    assert row["status"] == "resolved" and row["attempts"] == 1 and row["resolution"] == "spoke to them, refund given"
+    assert [e["kind"] for e in row["activity"]] == ["opened", "no_answer", "note", "resolved"]
+    sent = [m for m in fake.tables["message_outbox"] if m["kind"] == "ticket_update"]
+    assert len(sent) == 2 and sent[0]["recipient"] == f"+{CUSTOMER}"
+    tickets.act("rest-1", tid, "reopen", by="Staff")
+    assert fake.tables["requests"][0]["status"] == "open"
+    with pytest.raises(tickets.TicketError):
+        tickets.act("rest-1", tid, "note", note="")
+
+
+def test_sarvams_webhook_transcript_reaches_the_call_and_conversations(api, fake):
+    tool(api, "view_cart")  # opens the call
+    turns = [{"role": "agent", "en_text": "Namaste, Spice Route", "indic_text": "नमस्ते, स्पाइस रूट"},
+             {"role": "user", "en_text": "I want a refund", "indic_text": None},
+             {"role": "agent", "en_text": "I'll ask the store to call you", "indic_text": None}]
+    api.post("/samvaad/end", json={"interaction_id": "call-1"}, headers=AUTH)  # the end tool first, no transcript
+    body = api.post("/samvaad/end", json={"interaction_id": "call-1", "interaction_transcript": turns, "duration": 42.5},
+                    headers=AUTH).json()
+    assert body["transcript_saved"] is True
+    call = fake.tables["phone_calls"][0]
+    assert call["turns"] == turns and call["metrics"] == [{"duration": 42.5}]
+    from app.transcripts import call_transcript
+    assert call_transcript(call["turns"])[0] == {"role": "agent", "text": "नमस्ते, स्पाइस रूट"}
+
+
+def test_the_call_log_shows_each_call_of_the_day_with_its_transcript(api, fake, monkeypatch):
+    from app import call_log
+    fake.tables.setdefault("restaurants", []).append({"id": "rest-1", "slug": "spice-route", "name": "Spice Route"})
+    restaurant = fake.tables["restaurants"][-1]
+    tool(api, "view_cart")  # a phone call (caller ID) that orders
+    order_to_read_back(api)
+    tool(api, "checkout")
+    turns = [{"role": "agent", "en_text": "Namaste"}, {"role": "user", "en_text": "do paneer makhani"},
+             {"role": "agent", "en_text": "Aur kuch?"}, {"role": "user", "en_text": "bas"}]
+    api.post("/samvaad/end", json={"interaction_id": "call-1", "transcript": turns, "call_length": 61}, headers=AUTH)
+    # a browser test call: no caller ID, asks for a person
+    body = {"interaction_id": "call-2", "store_slug": "spice-route", "caller": "", "reason": "wants the manager"}
+    api.post("/samvaad/tools/request_callback", json=body, headers=AUTH)
+    api.post("/samvaad/end", json={"interaction_id": "call-2"}, headers=AUTH)
+    now = call_log.today().isoformat()
+    for call in fake.tables["phone_calls"]:
+        call["started_at"] = f"{now}T10:00:00+05:30"
+    day = call_log.list_day(restaurant, call_log.today())
+    assert day["totals"]["calls"] == 2 and day["totals"]["ordered"] == 1 and day["totals"]["callback"] == 1
+    assert day["totals"]["test_calls"] == 1
+    ordered = next(c for c in day["calls"] if c["outcome"] == "ordered")
+    assert ordered["seconds"] == 61 and ordered["turns"] == 2 and ordered["preview"] == "do paneer makhani"
+    assert ordered["caller"]["source"] == "caller_id" and "•" in ordered["caller"]["phone"]  # masked in the list
+    assert ordered["order"]["ref"] and ordered["order"]["dishes"] == 6
+    test = next(c for c in day["calls"] if c["outcome"] == "callback")
+    assert test["caller"]["test_call"] and test["ticket"]["category"] == "Wants a person"
+    only = call_log.list_day(restaurant, call_log.today(), "callback")
+    assert [c["id"] for c in only["calls"]] == [test["id"]]
+    full = call_log.detail(restaurant, ordered["id"])
+    assert full["transcript"][1] == {"role": "user", "text": "do paneer makhani"} and full["order"]["items"]
+    assert call_log.caller_phone(restaurant, ordered["id"]) == f"+{CUSTOMER}"  # only on Show number / Call
+    other = {"id": "rest-2", "slug": "someone-else"}
+    assert call_log.detail(other, ordered["id"]) is None  # never another restaurant's call
+    yesterday = call_log.today().fromordinal(call_log.today().toordinal() - 1)
+    assert call_log.list_day(restaurant, yesterday)["totals"]["calls"] == 0
+
+
+# ------------------------------------------------------------ what Samvaad sends at call start --
+
+
+def test_every_start_is_kept_with_phone_numbers_masked(api, fake):
+    body = {"interaction_id": "cap-1", "store_slug": "spice-route", "caller": "+919876542828",
+            "to_number": "07965861786", "note": "x" * 300}
+    api.post("/samvaad/start", json=body, headers={**AUTH, "X-Call-To": "+917965861786"})
+    row = fake.tables["samvaad_starts"][-1]
+    assert row["outcome"] == "matched" and row["store_slug"] == "spice-route" and row["interaction_id"] == "cap-1"
+    assert row["body"]["caller"] == "...2828 (12 digits)" and row["body"]["to_number"] == "...1786 (11 digits)"
+    assert row["body"]["_headers"]["x-call-to"] == "...1786 (12 digits)"
+    assert "authorization" not in row["body"]["_headers"] and len(row["body"]["note"]) < 130
+    assert "9876542828" not in str(row)
+
+
+def test_a_start_that_reached_no_restaurant_is_kept_too(api, fake):
+    api.post("/samvaad/start", json={"interaction_id": "cap-2", "called_number": "+919999999999"}, headers=AUTH)
+    row = fake.tables["samvaad_starts"][-1]
+    assert row["outcome"] == "no_restaurant" and row["store_slug"] is None
+
+
+def test_a_capture_problem_never_breaks_the_call(api, fake, monkeypatch):
+    monkeypatch.setattr(samvaad_router, "_save_start", lambda row: (_ for _ in ()).throw(RuntimeError("db down")))
+    response = api.post("/samvaad/start", json={"interaction_id": "cap-3", "store_slug": "spice-route"}, headers=AUTH)
+    assert response.status_code == 200 and response.json()["store_slug"] == "spice-route"
+
+
+# ------------------------------------------------------------ returning guests --
+# A caller who ordered before is greeted by name, offered their last address by its building, and not asked for
+# their name or number again.
+
+from app.customers import returning  # noqa: E402
+
+SANTWANI = "Flat 93, Santwani Tower, Borivali West"
+
+
+def known_caller(fake, name="Manav", address=SANTWANI, items=None):
+    fake.tables.setdefault("customers", []).append({"id": "cust-1", "restaurant_id": "rest-1", "phone": f"+{CUSTOMER}", "name": name})
+    fake.rpc_results["customer_context"] = {
+        "customer": {"id": "cust-1", "name": name, "language": "hi", "phone": f"+{CUSTOMER}"},
+        "address": {"id": "a1", "line": address, "area": None} if address else None,
+        "order_count": 3,
+        "last_order": {"items": items if items is not None else [{"name": "Butter Naan", "quantity": 2, "price": 60}]},
+    }
+
+
+def test_a_returning_caller_is_greeted_by_name_and_offered_their_building(api, fake):
+    known_caller(fake)
+    body = api.post("/samvaad/start", json={"interaction_id": "r1", "store_slug": "spice-route", "caller": f"+{CUSTOMER}"}, headers=AUTH).json()
+    assert body["greeting_line"] == "नमस्ते Manav जी, Kabir बोल रहा हूँ Spice Route से। आज क्या order करेंगे?"
+    assert body["known_name"] == "Manav" and body["saved_address"] == "Santwani Tower"
+    assert body["last_order"] == "2 Butter Naan"
+
+
+def test_a_returning_caller_hears_one_short_read_back_and_no_questions(api, fake):
+    known_caller(fake)
+    tool(api, "add_to_cart", interaction_id="r2", items=[{"name": "paneer makhani", "quantity": 1}])
+    said = tool(api, "set_order_details", interaction_id="r2", order_type="delivery")["say"]  # "haan, wahi bhej do"
+    # Straight to the one read-back: no name or number question, the building instead of the whole address.
+    assert said.startswith("Manav जी, आपका ऑर्डर") and "Santwani Tower वाले पते पर डिलीवरी" in said
+    assert "Flat 93" not in said and "नाम" not in said and "भेज दूँ, या" not in said
+    assert "say" not in tool(api, "read_back_order", interaction_id="r2")  # never read twice
+    assert tool(api, "checkout", interaction_id="r2")["order_placed"]
+    order = fake.tables["orders"][0]
+    assert order["address"] == SANTWANI and order["customer_name"] == "Manav" and order["customer_id"] == "cust-1"
+
+
+def test_saying_the_building_name_means_the_saved_address(api, fake):
+    known_caller(fake)
+    tool(api, "add_to_cart", interaction_id="r3", items=[{"name": "paneer makhani", "quantity": 1}])
+    tool(api, "set_order_details", interaction_id="r3", order_type="delivery", address="Santwani Tower")
+    tool(api, "read_back_order", interaction_id="r3")
+    tool(api, "checkout", interaction_id="r3")
+    assert fake.tables["orders"][0]["address"] == SANTWANI
+
+
+def test_a_new_address_is_read_back_and_saved_for_next_time(api, fake):
+    known_caller(fake)
+    tool(api, "add_to_cart", interaction_id="r4", items=[{"name": "paneer makhani", "quantity": 1}])
+    said = tool(api, "set_order_details", interaction_id="r4", order_type="delivery", address="B-12, Gokul Nagar, Kandivali East")["say"]
+    assert "Santwani" not in said and "Gokul Nagar" in said  # a new address, read back as usual
+    tool(api, "checkout", interaction_id="r4")
+    saved = fake.tables["customer_addresses"][-1]
+    assert saved["line"] == "B-12, Gokul Nagar, Kandivali East" and saved["area"] == "Gokul Nagar" and saved["is_default"]
+
+
+def test_a_first_order_by_phone_saves_the_address(api, fake):
+    tool(api, "add_to_cart", interaction_id="r5", items=[{"name": "paneer makhani", "quantity": 1}])
+    tool(api, "set_order_details", interaction_id="r5", order_type="delivery", address=SANTWANI)
+    tool(api, "set_order_details", interaction_id="r5", order_type="delivery", customer_name="Manav")
+    tool(api, "read_back_order", interaction_id="r5")
+    assert tool(api, "checkout", interaction_id="r5")["order_placed"]
+    assert fake.tables["customer_addresses"][-1]["area"] == "Santwani Tower"
+
+
+def test_a_browser_caller_is_never_recognised(api, fake):
+    known_caller(fake)
+    body = api.post("/samvaad/start", json={"interaction_id": "r6", "store_slug": "spice-route", "caller": f"+{CUSTOMER}",
+                                            "channel": "browser"}, headers=AUTH).json()
+    assert body["known_name"] == "none" and body["saved_address"] == "none"
+    assert "Manav" not in body["greeting_line"]
+
+
+def test_a_new_caller_gets_the_normal_greeting(api, fake):
+    body = api.post("/samvaad/start", json={"interaction_id": "r7", "store_slug": "spice-route", "caller": f"+{CUSTOMER}"}, headers=AUTH).json()
+    assert body["greeting_line"].startswith("नमस्ते! Spice Route में आपका स्वागत है") and body["known_name"] == "none"
+
+
+def test_a_caller_without_a_saved_address_gets_the_one_from_their_last_order(api, fake):
+    known_caller(fake, address=None)
+    fake.tables.setdefault("orders", []).append({"id": "o-old", "customer_id": "cust-1", "order_type": "delivery",
+                                                 "address": "Room 4, Shanti Niwas, Malad West", "created_at": "2026-11-01"})
+    body = api.post("/samvaad/start", json={"interaction_id": "r8", "store_slug": "spice-route", "caller": f"+{CUSTOMER}"}, headers=AUTH).json()
+    assert body["saved_address"] == "Shanti Niwas"
+
+
+def test_building_names_come_out_of_everyday_addresses():
+    assert returning.building_name("Flat 93, Santwani Tower, Borivali West") == "Santwani Tower"
+    assert returning.building_name("Flat 93 Santwani Tower Borivali West") == "Santwani Tower"
+    assert returning.building_name("402, Sai Krupa CHS, Link Road, Malad") == "Sai Krupa CHS"
+    assert returning.building_name("Shop 4, Link Road, Andheri West") == "Link Road"
+    assert returning.building_name("B-12, Gokul Nagar, Kandivali East") == "Gokul Nagar"
+
+
+def test_an_old_hindi_script_record_greets_by_first_name_and_keeps_the_full_name(api, fake):
+    known_caller(fake, name="मानव दोषी", address="Flat 93, संत्वानी टावर, बोरीवली")
+    body = api.post("/samvaad/start", json={"interaction_id": "r9", "store_slug": "spice-route", "caller": f"+{CUSTOMER}"}, headers=AUTH).json()
+    assert body["known_name"] == "Manav" and body["greeting_line"].startswith("नमस्ते Manav जी")
+    assert body["saved_address"] == "संत्वानी टावर"
+    assert samvaad_session.sessions.get("r9").order.customer_name == "Manav Doshi"
+
+
+# ------------------------------------------------------------ a dropped call's cart: the guest decides --
+# A real call (29 Nov, 13:29): the cart of the call before came back silently, the guest ordered the same dishes
+# again, and the order went out at 4 + 2 instead of 2 + 1. Now it is offered, and nothing changes until they answer.
+
+
+def dropped_then_called_again(api):
+    start(api, "call-1")
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 2}, {"name": "Butter Naan", "quantity": 1}])
+    return start(api, "call-2")  # the same number calls again within the hour
+
+
+
+
+
+
+def test_a_returning_guest_is_offered_their_address_after_the_first_dish(api, fake):
+    known_caller(fake)
+    first = tool(api, "add_to_cart", interaction_id="h1", items=[{"name": "paneer makhani", "quantity": 1}])
+    assert "Santwani Tower वाले पते पर भेज दूँ, या pickup करेंगे?" in first["result"] and "Never ask for their address" in first["result"]
+    second = tool(api, "add_to_cart", interaction_id="h1", items=[{"name": "Butter Naan", "quantity": 1}])
+    assert "Santwani Tower" not in second["result"]  # once is enough
+
+
+def test_a_new_caller_gets_no_address_hint(api, fake):
+    body = tool(api, "add_to_cart", interaction_id="h2", items=[{"name": "paneer makhani", "quantity": 1}])
+    assert "saved address" not in body["result"]
+
+
+def test_a_dropped_cart_is_offered_not_put_back(api, fake):
+    body = dropped_then_called_again(api)
+    assert body["resumed_order"] == "2 Paneer Butter Masala, 1 Butter Naan" and body["cart_summary"] == "empty"
+
+
+def test_dishes_named_before_answering_wait_for_the_answer_and_never_double(api, fake):
+    dropped_then_called_again(api)
+    asked = tool(api, "add_to_cart", interaction_id="call-2",
+                 items=[{"name": "paneer makhani", "quantity": 2}, {"name": "Butter Naan", "quantity": 1}])
+    assert "इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?" in asked["say"] and asked["cart_summary"] == "empty"
+    body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    assert body["cart_summary"] == "2 x Paneer Butter Masala, 1 x Butter Naan" and body["cart_total"] == "₹620"
+    assert body["say"].startswith("ठीक है, पिछले ऑर्डर के साथ आगे बढ़ते हैं")
+
+
+def test_continue_brings_the_order_back_and_new_dishes_add_on(api, fake):
+    dropped_then_called_again(api)
+    tool(api, "resume_order", interaction_id="call-2", choice="haan, isi ke saath")
+    body = tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 2}])
+    assert body["cart_summary"] == "2 x Paneer Butter Masala, 3 x Butter Naan"
+    old = next(c for c in fake.tables["carts"] if c["interaction_id"] == "call-1")
+    assert old["status"] == "recovered"
+
+
+def test_continue_brings_back_the_address_too(api, fake):
+    start(api, "call-1")
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 1}])
+    tool(api, "set_order_details", order_type="delivery", address="12 MG Road")
+    start(api, "call-2")
+    tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    asked = tool(api, "set_order_details", interaction_id="call-2", order_type="delivery")
+    assert "नाम" in asked["say"]  # the address came back: straight to the name-and-number question
+
+
+def test_new_drops_the_old_order_for_good(api, fake):
+    dropped_then_called_again(api)
+    tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Sweet Lassi", "quantity": 1}])
+    body = tool(api, "resume_order", interaction_id="call-2", choice="naya order")
+    assert body["cart_summary"] == "1 x Sweet Lassi" and "नया ऑर्डर" in body["say"]
+    old = next(c for c in fake.tables["carts"] if c["interaction_id"] == "call-1")
+    assert old["status"] == "expired" and "declined" in old["closed_reason"]
+    assert "Paneer" not in start(api, "call-3")["resumed_order"]  # the declined order is never offered again
+
+
+def test_an_unclear_answer_is_asked_again(api, fake):
+    dropped_then_called_again(api)
+    body = tool(api, "resume_order", interaction_id="call-2", choice="hmm")
+    assert "आगे बढ़ें, या नया ऑर्डर" in body["say"] and body["cart_summary"] == "empty"
+
+
+def test_no_order_step_gets_past_the_question(api, fake):
+    dropped_then_called_again(api)
+    for name, extra in (("read_back_order", {}), ("checkout", {}), ("set_order_details", {"order_type": "pickup"}),
+                        ("view_cart", {}), ("remove_from_cart", {"item_name": "Butter Naan"})):
+        assert "आगे बढ़ें, या नया ऑर्डर" in tool(api, name, interaction_id="call-2", **extra)["say"], name
+    assert "orders" not in fake.tables
+
+
+def test_a_dropped_cart_older_than_the_window_is_not_offered(api, fake):
+    start(api, "call-1")
+    tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])
+    next(c for c in fake.tables["carts"] if c["interaction_id"] == "call-1")["last_activity_at"] = (
+        __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
+        - __import__("datetime").timedelta(minutes=samvaad_session.RESUME_MINUTES + 5)).isoformat()
+    assert start(api, "call-2")["resumed_order"] == "none"
+
+
+def test_answers_in_hindi_and_hinglish_are_understood():
+    choice = samvaad_session.SamvaadSession._choice
+    assert [choice(t) for t in ("हाँ, आगे बढ़ो", "पुराना वाला ही रखो", "ठीक है", "haan wahi", "Yes.")] == ["continue"] * 5
+    assert [choice(t) for t in ("नया ऑर्डर करना है", "नहीं, नया", "नहीं", "haan naya chahiye", "no thanks")] == ["new"] * 5
+    assert choice("hmm") is None
