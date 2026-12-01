@@ -55,3 +55,41 @@ def fetch_menu(creds: Credentials) -> dict:
     if response.status_code >= 400 or str(data.get("success", "1")) == "0":
         raise PetpoojaError(f"Petpooja said: {data.get('message') or response.status_code}")
     return data
+
+
+def _post(environment: str, name: str, payload: dict) -> dict:
+    try:
+        response = httpx.post(url(environment, name), json=payload, timeout=TIMEOUT)
+    except httpx.HTTPError as exc:
+        raise PetpoojaError(f"couldn't reach Petpooja: {exc.__class__.__name__}") from exc
+    try:
+        data = response.json()
+    except ValueError as exc:
+        raise PetpoojaError(f"Petpooja answered {response.status_code} with a non-JSON body") from exc
+    if response.status_code >= 400 or str(data.get("success", "0")) != "1":
+        errors = data.get("validation_errors")
+        detail = f"{data.get('errorCode') or response.status_code}: {data.get('message') or 'failed'}"
+        raise PetpoojaError(f"{detail} {errors}" if errors else detail)
+    return data
+
+
+def save_order(environment: str, payload: dict) -> dict:
+    """{"success": "1", "orderID": <Petpooja's id>, "clientOrderID": ..., "restID": ...} or PetpoojaError."""
+    return _post(environment, "save_order", payload)
+
+
+def cancel_order(creds: Credentials, client_order_id: str, reason: str) -> dict:
+    return _post(
+        creds.environment,
+        "update_order_status",
+        {
+            "app_key": creds.app_key,
+            "app_secret": creds.app_secret,
+            "access_token": creds.access_token,
+            "restID": creds.pos_restaurant_id,
+            "orderID": "",
+            "clientorderID": client_order_id,
+            "cancelReason": reason or "Cancelled by the restaurant",
+            "status": "-1",
+        },
+    )

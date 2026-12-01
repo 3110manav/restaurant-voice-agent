@@ -19,7 +19,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 
 from app.pos import repository
-from app.pos.petpooja import jobs, sync
+from app.pos.petpooja import jobs, orders, sync
 from app.pos.petpooja.parse import MenuParseError, parse_menu
 
 logger = logging.getLogger("sarthi.pos.petpooja")
@@ -148,6 +148,29 @@ def sync_flag(value, default: bool) -> bool:
     if value is None or value == "":
         return default
     return str(value).strip().lower() in {"true", "1", "yes"}
+
+
+async def _callback(request: Request, signature: str | None):
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError
+    except Exception:
+        return JSONResponse({"success": "0", "message": "Body must be a JSON object"}, status_code=400)
+    code, reply = await run_in_threadpool(orders.apply_callback, body, signature, _token(request, None))
+    return JSONResponse(reply, status_code=code)
+
+
+@router.post("/cb/{signature}")
+async def order_callback_signed(signature: str, request: Request):
+    """The callback_url we send with every order: signed for that order id, so no header is needed."""
+    return await _callback(request, signature)
+
+
+@router.post("/callback")
+async def order_callback(request: Request):
+    """Same, authorised by the restaurant's token in the Authorization header instead."""
+    return await _callback(request, None)
 
 
 @router.post("/k/{token}/{endpoint}")

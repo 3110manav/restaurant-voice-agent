@@ -37,7 +37,31 @@ def test_the_number_of_values_the_code_sends_matches_the_template(monkeypatch):
     notify.prescription_arrived(channels.Channel("c", "r1", "P", None, "T", (), ("+919822222222",)), store, {"short_code": "K7M2P"}, "M", "Ravi")
     notify.tell_customer_update(channels.Channel("c", "r1", "P", None, "T", (), ()), store, {"caller_phone": "+919876543210", "short_code": "K7M2P"}, "ok")
     for key, name in notify.TEMPLATES.items():
+        if key in JOURNEY:
+            continue  # sent by app/phone/journey.py: checked below
         assert sent[name] == len(set(template_defs.variables(template_defs.DEFINITIONS[key]["body"]))), key
+
+
+JOURNEY = {"order_receipt", "order_accepted", "order_ready", "order_dispatched", "order_delivered", "order_cancelled"}
+
+
+def test_journey_messages_fill_every_variable(monkeypatch):
+    from app.phone import journey
+
+    monkeypatch.setenv("WHATSAPP_JOURNEY_TEMPLATES", "1")
+    order = {"id": "o1", "payment_ref": "K7M2PQ", "customer_name": "Ravi Kumar", "order_type": "pickup", "total": 523.95,
+             "items": [{"name": "Paneer Tikka", "quantity": 2}], "bill": {"tax": 24.95}, "address": None}
+    meta = {"minimum_prep_time": 25, "rider_name": "Suresh", "cancel_reason": "Out of paneer"}
+    bodies = [journey.status_message(order, s, meta, "Fusion")[1] for s in ("accepted", "food_ready", "dispatched", "delivered", "cancelled")]
+    bodies.append(journey.receipt_body(order, "Fusion", {"type": "text", "text": "x"}, "Pay on delivery."))
+    seen = set()
+    for b in bodies:
+        assert b["type"] == "template"
+        expected = len(set(template_defs.variables(template_defs.DEFINITIONS[b["key"]]["body"])))
+        assert len(b["params"]) == expected and all(p and "\n" not in p for p in b["params"]), b["key"]
+        seen.add(b["key"])
+    assert seen == JOURNEY
+    assert all(template_defs.DEFINITIONS[k]["footer"] == "Powered by Sarthi AI" for k in JOURNEY)
 
 
 def test_submit_creates_only_the_missing_templates(monkeypatch):
@@ -53,7 +77,7 @@ def test_submit_creates_only_the_missing_templates(monkeypatch):
 
     results = whatsapp_templates.submit("WABA1", httpx.Client(transport=httpx.MockTransport(handler)))
     assert results["sarthi_order_alert"] == "exists"
-    assert len(created) == 5 and all(r == "created" for n, r in results.items() if n != "sarthi_order_alert")
+    assert len(created) == len(notify.TEMPLATES) - 1 and all(r == "created" for n, r in results.items() if n != "sarthi_order_alert")
     sample = created[0]
     assert sample["category"] == "UTILITY" and sample["language"] == "en"
     assert sample["components"][0]["example"]["body_text"] == [template_defs.DEFINITIONS[next(k for k, v in notify.TEMPLATES.items() if v == sample["name"])]["samples"]]

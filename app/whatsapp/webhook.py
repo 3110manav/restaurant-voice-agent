@@ -24,7 +24,7 @@ from app.menu import repository
 from app.phone import actions as phone_actions
 from app.phone import repository as phone_repository
 from app.phone import whatsapp as phone_whatsapp
-from app.whatsapp import channels, client, inbound
+from app.whatsapp import concierge, channels, client, inbound
 
 logger = logging.getLogger("sarthi.whatsapp")
 router = APIRouter(prefix="/whatsapp")
@@ -97,6 +97,9 @@ def process_payload(payload: dict) -> None:
 def process_message(phone_number_id: str | None, message: dict) -> None:
     channel = channels.channel_by_phone_number_id(phone_number_id) if phone_number_id else None
     if channel is None:
+        if concierge.is_sarthi_number(phone_number_id):
+            concierge.handle(message)  # Sarthi's own number: the go-between for every restaurant
+            return
         logger.warning("message for an unknown whatsapp number id %s", phone_number_id)
         return
     store = repository.get_restaurant(channel.restaurant_id)

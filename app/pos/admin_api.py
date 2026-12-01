@@ -17,6 +17,8 @@ from app.admin_auth import require_admin
 from app.menu import repository as menu_repository
 from app.pos import crypto, repository
 from app.pos.petpooja import jobs as petpooja_jobs
+from app.pos.petpooja import order_payload as petpooja_payload
+from app.pos.petpooja import orders as petpooja_orders
 
 router = APIRouter(prefix="/admin/pos", tags=["admin-pos"], dependencies=[Depends(require_admin)])
 
@@ -222,6 +224,7 @@ def update(integration_id: str, body: IntegrationPatch) -> dict:
         _require_crypto()
     try:
         integration = repository.update_integration(integration_id, data, secrets_in)
+        petpooja_orders.forget_live_cache()  # a status change decides whether real orders are relayed
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except repository.DuplicateError as exc:
@@ -292,3 +295,40 @@ def menu_summary(integration_id: str) -> dict:
         "store_reopens_at": integration.get("store_reopens_at"),
         "log": log,
     }
+
+
+class TestOrderIn(BaseModel):
+    case: int = Field(ge=1, le=5)
+    order_type: Literal["delivery", "pickup"] = "delivery"
+
+
+@router.get("/integrations/{integration_id}/test-orders")
+def test_orders(integration_id: str) -> dict:
+    """Petpooja's certification cases and the test orders sent so far (their Petpooja order ids go back by mail)."""
+    _require_db()
+    return {"cases": petpooja_orders.CASES, "orders": petpooja_orders.list_test_orders(integration_id)}
+
+
+@router.post("/integrations/{integration_id}/test-orders")
+def send_test_order(integration_id: str, body: TestOrderIn) -> dict:
+    _require_db()
+    _require_crypto()
+    try:
+        return petpooja_orders.send_test_order(integration_id, body.case, body.order_type)
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except petpooja_payload.PayloadError as exc:
+        raise HTTPException(status_code=422, detail=f"Can't build this case from the menu: {exc}") from exc
+
+
+class CancelIn(BaseModel):
+    reason: str = Field(default="Cancelled by the restaurant", max_length=200)
+
+
+@router.post("/orders/{order_id}/pos-cancel")
+def cancel_order(order_id: str, body: CancelIn) -> dict:
+    _require_db()
+    result = petpooja_orders.cancel(order_id, body.reason)
+    if not result["ok"]:
+        raise HTTPException(status_code=409, detail=result["error"])
+    return result

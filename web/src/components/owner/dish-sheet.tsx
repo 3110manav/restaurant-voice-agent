@@ -99,6 +99,8 @@ export function DishSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
+  // A dish from the POS: its name, category, price and sizes change in the POS, never here.
+  const fromPos = Boolean(dish?.pos_item_id);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -117,7 +119,10 @@ export function DishSheet({
       is_new: form.is_new,
       promo_note: form.promo_note.trim(),
     };
-    if (form.hasSizes) {
+    if (fromPos) {
+      delete payload.name;
+      delete payload.category;
+    } else if (form.hasSizes) {
       const variants = form.variants.map((v) => ({ name: v.name.trim(), price: Number(v.price) }));
       if (variants.length < 2 || variants.some((v) => !v.name || !Number.isFinite(v.price) || v.price < 0)) {
         setError("Give every size a name and a price, and add at least two sizes.");
@@ -162,14 +167,21 @@ export function DishSheet({
 
         <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4">
+            {fromPos && (
+              <p className="rounded-lg border border-sky-500/30 bg-sky-500/5 p-3 text-xs text-muted-foreground">
+                This dish comes from your POS. Change its name, category, price and sizes there; they update here by
+                themselves. Below you can describe it and choose what the waiter recommends.
+              </p>
+            )}
             <Field label="Name">
-              <Input required value={form.name} onChange={(e) => set("name", e.target.value)} />
+              <Input required disabled={fromPos} value={form.name} onChange={(e) => set("name", e.target.value)} />
             </Field>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Category">
                 <Input
                   list="dish-categories"
                   required
+                  disabled={fromPos}
                   value={form.category}
                   onChange={(e) => set("category", e.target.value)}
                 />
@@ -203,7 +215,7 @@ export function DishSheet({
               </label>
             </div>
 
-            <div className="flex flex-col gap-2">
+            <fieldset disabled={fromPos} className="flex flex-col gap-2 disabled:opacity-60">
               <label className="flex items-center gap-2 text-sm font-medium">
                 <input type="checkbox" checked={form.hasSizes} onChange={(e) => set("hasSizes", e.target.checked)} />
                 Comes in sizes or portions (Regular / Large, Half / Full)
@@ -261,7 +273,7 @@ export function DishSheet({
                   onChange={(e) => set("price", e.target.value)}
                 />
               )}
-            </div>
+            </fieldset>
 
             <Field label="Short description" hint="One line shown on the menu card and used while ordering.">
               <Input value={form.short_description} onChange={(e) => set("short_description", e.target.value)} />

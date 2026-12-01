@@ -65,6 +65,10 @@ def _send(message: dict) -> str:
         return whatsapp.send_text(to, body["text"], sender)
     if body["type"] == "buttons":
         return whatsapp.send_buttons(to, body["text"], body["buttons"], sender)
+    if body["type"] == "template":  # `text` is kept alongside, for the dashboard and logs
+        from app.whatsapp.notify import TEMPLATES
+
+        return whatsapp.send_template(to, TEMPLATES[body["key"]], body["params"], sender)
     if body.get("text_first"):
         whatsapp.send_text(to, body["text_first"], sender)
     return whatsapp.send_image(to, upi.qr_png(body["upi_uri"]), body["caption"], sender)

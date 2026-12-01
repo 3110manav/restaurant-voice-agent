@@ -100,6 +100,23 @@ def needs_reencrypt(token: str) -> bool:
     return token.split(".", 2)[1] != kid
 
 
+def sign(text: str) -> str:
+    """A short signature of `text` with the current key: callback URLs carry it, so a callback can be checked
+    without storing a secret per order."""
+    (_, key), _ = _keys()
+    return hmac.new(key, f"sarthi-pos-sig:{text}".encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def verify_sig(text: str, signature: str) -> bool:
+    """True if `signature` was made by sign(text) with the current or the previous key."""
+    _, by_id = _keys()
+    for key in by_id.values():
+        expected = hmac.new(key, f"sarthi-pos-sig:{text}".encode(), hashlib.sha256).hexdigest()[:32]
+        if hmac.compare_digest(expected, signature or ""):
+            return True
+    return False
+
+
 def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 

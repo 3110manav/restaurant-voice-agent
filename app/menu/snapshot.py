@@ -81,6 +81,8 @@ def dish_from_row(row: dict, category_names: dict[str, str]) -> dict:
         "promo_note": row.get("promo_note") or "",
         "image_url": row.get("image_url"),
         "knowledge_status": row.get("knowledge_status", "missing"),
+        # Set when the dish comes from the restaurant's POS: its name, price, sizes and stock are the POS's to change.
+        "pos_item_id": row.get("pos_item_id"),
         "sort_order": row.get("sort_order", 0),
     }
     if row["is_veg"] is None:

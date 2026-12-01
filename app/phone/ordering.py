@@ -20,6 +20,8 @@ from langchain_core.tools import tool
 from app.currency import format_price
 from app.customers.phone import normalize_phone
 from app.phone import messages, numbers, outbox, repository, tickets, upi
+from app.pos import bill as pos_bill
+from app.pos.petpooja import orders as pos_orders
 
 logger = logging.getLogger("sarthi.phone.ordering")
 
@@ -232,8 +234,13 @@ class PhoneOrder:
         return (self.read_back is not None and not self.order_id and self.read_back == self.cart
                 and self.read_back_details == self._details() and self.read_back_words is not None)
 
+    def _bill(self) -> dict | None:
+        """GST and charges as the restaurant's POS will bill them, if it is live on one (else None)."""
+        return pos_bill.for_cart(self.restaurant_id, self.cart, self.order_type)
+
     def _total(self) -> float:
-        return sum(line["price"] * line["quantity"] for line in self.cart)
+        bill = self._bill()
+        return bill["total"] if bill else sum(line["price"] * line["quantity"] for line in self.cart)
 
     def _blocker(self) -> str | None:
         if not self.cart:
@@ -306,12 +313,18 @@ class PhoneOrder:
             where_hi, where_en = f"{where} पर डिलीवरी", f"Delivery to {where}"
         else:
             where_hi, where_en = "दुकान से पिकअप", "Pickup from the store"
-        total = round(self._total())
+        bill = self._bill()
+        total = round(bill["total"]) if bill else round(self._total())
         extra_hi = f" विशेष अनुरोध: {self.special_text()}।" if self.special_requests else ""
         extra_en = f" Special request: {self.special_text()}." if self.special_requests else ""
+        if bill and bill["tax"]:  # GST said out loud, so the bill on WhatsApp holds no surprise
+            gst = round(bill["tax"])
+            total_hi, total_en = f"GST {gst} रुपये मिलाकर कुल {total} रुपये", f"Total {total} rupees including {gst} rupees GST"
+        else:
+            total_hi, total_en = f"कुल {total} रुपये", f"Total {total} rupees"
         return (
-            f"आपका ऑर्डर: {items()}। कुल {total} रुपये। {where_hi}।{extra_hi}",
-            f"Your order: {items()}. Total {total} rupees. {where_en}.{extra_en}",
+            f"आपका ऑर्डर: {items()}। {total_hi}। {where_hi}।{extra_hi}",
+            f"Your order: {items()}. {total_en}. {where_en}.{extra_en}",
             total,
         )
 
@@ -377,6 +390,7 @@ class PhoneOrder:
             "persona": self.persona,
             "items": copy.deepcopy(self.cart),
             "total": self._total(),
+            "bill": self._bill(),  # GST and charges, for the messages below; not a column
             "restaurant_id": self.restaurant_id,
             "store_id": self.store["id"],
             "call_id": self.call_id,
@@ -431,6 +445,7 @@ class PhoneOrder:
             return "The order could NOT be saved because of a system problem. The store will call them back."
         self.order_id = order["id"]
         outbox.flush_in_background()
+        pos_orders.after_order_placed(order)  # to the restaurant's POS, if it is connected and live
         if not self.whatsapp:
             self._say("ऑर्डर पक्का हो गया। दुकान आपका ऑर्डर तैयार करेगी। धन्यवाद!", "Your order is placed, and the store will prepare it. Thank you!")
         elif self.takes_upi:

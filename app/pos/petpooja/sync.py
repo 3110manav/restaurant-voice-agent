@@ -446,14 +446,17 @@ def run_forever(stop: threading.Event, every_seconds: int = 60) -> None:
         if not db.is_configured():
             continue
         try:
+            from app.pos.petpooja import orders  # imported here: orders imports this module
+
             reopen_due()
+            orders.retry_due()
         except httpx.HTTPError as exc:  # a dropped connection to Supabase; the next run, a minute later, retries
-            logger.warning("POS reopen job: %s (%s), retrying next minute", exc.__class__.__name__, exc)
+            logger.warning("POS jobs: %s (%s), retrying next minute", exc.__class__.__name__, exc)
         except Exception:
-            logger.warning("POS reopen job failed", exc_info=True)
+            logger.warning("POS jobs failed", exc_info=True)
 
 
 def start() -> threading.Event:
     stop = threading.Event()
-    threading.Thread(target=run_forever, args=(stop,), daemon=True, name="pos-reopen").start()
+    threading.Thread(target=run_forever, args=(stop,), daemon=True, name="pos-jobs").start()
     return stop

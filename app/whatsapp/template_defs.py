@@ -32,6 +32,38 @@ DEFINITIONS: dict[str, dict] = {
         "body": "Hi {{1}}, an update on your order {{2}}: {{3}} Reply here if you need help.",
         "samples": ["Ravi", "K7M2P", "Good news: your order K7M2P at Care Plus Medicals is confirmed."],
     },
+    # ---- The phone-order journey, sent from Sarthi's number on the restaurant's behalf (app/phone/journey.py).
+    # Templates, because by the time the food moves the guest's 24-hour window is usually closed.
+    "order_receipt": {
+        "body": "Hi {{1}}, this is Team Sarthi. We take phone orders for {{2}}, and here is your order {{3}}: {{4}}. {{5}}. {{6}} We will keep you updated here.",
+        "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "2 x Paneer Tikka, 1 x Butter Naan", "Total Rs 523.95 incl. Rs 24.95 GST", "Delivery to 15 Shanti Nagar. Pay on delivery."],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_accepted": {
+        "body": "Good news, {{1}}! {{2}} has accepted your order {{3}} and it should be ready in about {{4}} minutes. We will keep you posted here.",
+        "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "30"],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_ready": {
+        "body": "Hi {{1}}, your order {{2}} is ready for pickup at {{3}}. See you soon!",
+        "samples": ["Ravi", "K7M2PQ", "The Fusion Kitchen"],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_dispatched": {
+        "body": "Hi {{1}}, your order {{2}} from {{3}} is on its way to you. {{4}} Thank you for your patience.",
+        "samples": ["Ravi", "K7M2PQ", "The Fusion Kitchen", "Your delivery partner is Suresh (98765 43210)."],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_delivered": {
+        "body": "Your order {{1}} from {{2}} has been delivered. Enjoy your meal, {{3}}! Thank you for ordering with us, and see you again soon.",
+        "samples": ["K7M2PQ", "The Fusion Kitchen", "Ravi"],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_cancelled": {
+        "body": "Sorry {{1}}, {{2}} could not take your order {{3}}. Reason: {{4}}. Reply here and Team Sarthi will help you.",
+        "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "an item ran out"],
+        "footer": "Powered by Sarthi AI",
+    },
 }
 
 LANGUAGE = "en"
@@ -46,4 +78,7 @@ def variables(body: str) -> list[int]:
 def components(key: str) -> list[dict]:
     """The `components` Meta wants for creating this template."""
     d = DEFINITIONS[key]
-    return [{"type": "BODY", "text": d["body"], "example": {"body_text": [d["samples"]]}}]
+    parts = [{"type": "BODY", "text": d["body"], "example": {"body_text": [d["samples"]]}}]
+    if d.get("footer"):  # fixed text under the message: our small branding line
+        parts.append({"type": "FOOTER", "text": d["footer"]})
+    return parts

@@ -1,6 +1,6 @@
 "use client";
 
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { DishSheet } from "@/components/owner/dish-sheet";
@@ -17,7 +17,19 @@ function priceLabel(dish: MenuItem): string {
 
 const STORY_BADGE: Record<string, string> = { approved: "Story ✓", ai_draft: "Story: draft", missing: "No story" };
 
-export function MenuEditor({ menu, onChanged }: { menu: OwnerMenu; onChanged: () => Promise<void> }) {
+export function MenuEditor({
+  menu,
+  onChanged,
+  readOnly = false,
+  posName = null,
+}: {
+  menu: OwnerMenu;
+  onChanged: () => Promise<void>;
+  /** Sarthi HQ looking in: everything visible, nothing changeable. */
+  readOnly?: boolean;
+  /** The POS the menu comes from ("Petpooja"): its dishes' names, prices, sizes and stock are changed there. */
+  posName?: string | null;
+}) {
   const { restaurant, categories, dishes } = menu;
   const [editing, setEditing] = useState<MenuItem | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -84,8 +96,22 @@ export function MenuEditor({ menu, onChanged }: { menu: OwnerMenu; onChanged: ()
     }
   }
 
+  const fromPos = dishes.filter((d) => d.pos_item_id).length;
+
   return (
     <div className="flex flex-col gap-4">
+      {posName && fromPos > 0 && (
+        <div className="flex items-start gap-3 rounded-xl border border-sky-500/30 bg-sky-500/5 p-3 text-sm">
+          <RefreshCw className="mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-400" aria-hidden />
+          <p>
+            <span className="font-medium">{fromPos} dishes come from {posName}.</span>{" "}
+            <span className="text-muted-foreground">
+              Their names, prices, sizes and stock update by themselves when you change them in {posName}. Here you choose
+              what the waiter recommends (bestseller, new, promo note) and how each dish is described.
+            </span>
+          </p>
+        </div>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
           {dishes.length} dishes · {withStory} with a story · {unavailable} unavailable · {bestsellers} bestsellers · {fresh} new
@@ -97,9 +123,11 @@ export function MenuEditor({ menu, onChanged }: { menu: OwnerMenu; onChanged: ()
             onChange={(e) => setFilter(e.target.value)}
             className="h-8 w-44 rounded-lg border border-input bg-transparent px-2.5 text-sm"
           />
-          <Button size="sm" onClick={() => openSheet(null)}>
-            <Plus className="size-3.5" /> Add dish
-          </Button>
+          {!readOnly && !(posName && fromPos > 0) && (
+            <Button size="sm" onClick={() => openSheet(null)}>
+              <Plus className="size-3.5" /> Add dish
+            </Button>
+          )}
         </div>
       </div>
 
@@ -131,6 +159,7 @@ export function MenuEditor({ menu, onChanged }: { menu: OwnerMenu; onChanged: ()
                 <label className="flex items-center gap-1.5 text-xs">
                   <input
                     type="checkbox"
+                    disabled={readOnly}
                     checked={Boolean(dish.is_bestseller)}
                     onChange={() => toggleFlag(dish, "is_bestseller")}
                     aria-label={`${dish.name} bestseller`}
@@ -140,27 +169,48 @@ export function MenuEditor({ menu, onChanged }: { menu: OwnerMenu; onChanged: ()
                 <label className="flex items-center gap-1.5 text-xs">
                   <input
                     type="checkbox"
+                    disabled={readOnly}
                     checked={Boolean(dish.is_new)}
                     onChange={() => toggleFlag(dish, "is_new")}
                     aria-label={`${dish.name} new`}
                   />
                   New
                 </label>
-                <label className="flex items-center gap-1.5 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={dish.is_available !== false}
-                    onChange={() => toggleAvailable(dish)}
-                    aria-label={`${dish.name} available`}
-                  />
-                  Available
-                </label>
-                <Button size="icon" variant="ghost" onClick={() => openSheet(dish)} aria-label={`Edit ${dish.name}`}>
-                  <Pencil className="size-4" />
-                </Button>
-                <Button size="icon" variant="ghost" onClick={() => remove(dish)} aria-label={`Delete ${dish.name}`}>
-                  <Trash2 className="size-4" />
-                </Button>
+                {dish.pos_item_id ? (
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                      dish.is_available === false
+                        ? "bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                        : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                    )}
+                    title={`Stock comes from ${posName ?? "your POS"}`}
+                  >
+                    <span className={cn("size-1.5 rounded-full", dish.is_available === false ? "bg-rose-500" : "bg-emerald-500")} />
+                    {dish.is_available === false ? "Off" : "In stock"}
+                  </span>
+                ) : (
+                  <label className="flex items-center gap-1.5 text-xs">
+                    <input
+                      type="checkbox"
+                      disabled={readOnly}
+                      checked={dish.is_available !== false}
+                      onChange={() => toggleAvailable(dish)}
+                      aria-label={`${dish.name} available`}
+                    />
+                    Available
+                  </label>
+                )}
+                {!readOnly && (
+                  <Button size="icon" variant="ghost" onClick={() => openSheet(dish)} aria-label={`Edit ${dish.name}`}>
+                    <Pencil className="size-4" />
+                  </Button>
+                )}
+                {!readOnly && !dish.pos_item_id && (
+                  <Button size="icon" variant="ghost" onClick={() => remove(dish)} aria-label={`Delete ${dish.name}`}>
+                    <Trash2 className="size-4" />
+                  </Button>
+                )}
               </div>
             ))}
           </div>
