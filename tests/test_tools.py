@@ -107,3 +107,47 @@ def test_remove_item_from_cart_by_id_unknown_item():
     cart: list = []
     result = remove_item_from_cart_by_id(cart, "nope", 1)
     assert "isn't in the cart" in result
+
+
+def _borivali():
+    """The 2 Dec Borivali call: 2 x Chote Aloo Mushroom Biryani and a Big Paneer Tikka Biryani in the cart."""
+    cart = [
+        {"id": "aloo", "name": "Chote Aloo Mushroom Biryani", "price": 400, "quantity": 2},
+        {"id": "paneer", "name": "Paneer Tikka Biryani", "price": 400, "variant": "Big", "quantity": 1},
+    ]
+    tools = {t.name: t for t in build_tools(cart, FakeMenuStore([]))}  # the menu search finds nothing by "small"
+    return cart, tools
+
+
+def test_small_means_chote_when_removing():
+    cart, tools = _borivali()
+    result = tools["remove_from_cart"].invoke({"name": "Small Aloo Mushroom Biryani", "quantity": 1})
+    assert result == "Updated Chote Aloo Mushroom Biryani to 1 in the cart."
+    assert cart[0]["quantity"] == 1 and cart[1]["quantity"] == 1
+
+
+def test_a_name_not_in_the_cart_lists_what_is():
+    cart, tools = _borivali()
+    result = tools["remove_from_cart"].invoke({"name": "Veg Biryani", "quantity": 1})
+    assert "isn't in the cart" in result and "2 x Chote Aloo Mushroom Biryani" in result
+    assert cart[0]["quantity"] == 2  # nothing removed by guesswork
+
+
+def test_an_ambiguous_name_asks_which_one():
+    cart, tools = _borivali()
+    cart.append({"id": "aloo-big", "name": "Bade Aloo Mushroom Biryani", "price": 600, "quantity": 1})
+    result = tools["remove_from_cart"].invoke({"name": "Aloo Mushroom Biryani", "quantity": 1})
+    assert "could be any of" in result and [l["quantity"] for l in cart] == [2, 1, 1]
+
+
+def test_a_size_word_picks_between_sizes_of_one_dish():
+    cart, tools = _borivali()
+    cart.append({"id": "paneer", "name": "Paneer Tikka Biryani", "price": 300, "variant": "Small", "quantity": 1})
+    result = tools["remove_from_cart"].invoke({"name": "big paneer tikka", "quantity": 1})
+    assert result == "Removed Paneer Tikka Biryani (Big) from the cart."
+
+
+def test_notes_find_the_dish_the_same_way():
+    cart, tools = _borivali()
+    result = tools["add_note"].invoke({"name": "small aloo mushroom biryani", "note": "less spicy"})
+    assert "Noted for the kitchen" in result and cart[0]["note"] == "less spicy"

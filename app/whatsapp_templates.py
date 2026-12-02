@@ -65,10 +65,13 @@ def submit(waba_id: str, http: httpx.Client) -> dict[str, str]:
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--waba-id", required=True)
+    p.add_argument("--waba-id", default=os.environ.get("WHATSAPP_WABA_ID"),
+                   help="WhatsApp Business Account ID (default: WHATSAPP_WABA_ID from .env)")
     p.add_argument("--submit", action="store_true")
     p.add_argument("--status", action="store_true")
     args = p.parse_args()
+    if not args.waba_id:
+        p.error("set WHATSAPP_WABA_ID in .env or pass --waba-id")
     if not os.environ.get("WHATSAPP_ACCESS_TOKEN"):
         print("WHATSAPP_ACCESS_TOKEN is not set in .env")
         return 1

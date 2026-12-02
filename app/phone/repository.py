@@ -208,6 +208,10 @@ def place_order(order: dict, messages: list[dict]) -> str:
     return _c().rpc("place_phone_order", {"p_order": order, "p_messages": messages}).execute().data
 
 
+def set_order_fields(order_id: str, fields: dict) -> None:
+    _c().table("orders").update(fields).eq("id", order_id).execute()
+
+
 def get_order(order_id: str) -> dict | None:
     return _first(_c().table("orders").select("*").eq("id", order_id).limit(1).execute())
 

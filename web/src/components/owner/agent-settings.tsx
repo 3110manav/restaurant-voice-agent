@@ -151,10 +151,14 @@ function WhatsAppNumbers({
   const [alertNumber, setAlertNumber] = useState(calls?.alert_whatsapp ?? "");
   const [upiId, setUpiId] = useState(calls?.upi_id ?? "");
   const [payee, setPayee] = useState(calls?.upi_payee_name ?? "");
-  const [saving, setSaving] = useState<"alert" | "upi" | null>(null);
-  const [message, setMessage] = useState<{ on: "alert" | "upi"; text: string } | null>(null);
+  const [saving, setSaving] = useState<"alert" | "upi" | "cod" | null>(null);
+  const [message, setMessage] = useState<{ on: "alert" | "upi" | "cod"; text: string } | null>(null);
+  const cod = calls?.cod_available !== false;
 
-  async function save(on: "alert" | "upi", patch: { alert_whatsapp?: string; upi_id?: string; upi_payee_name?: string }) {
+  async function save(
+    on: "alert" | "upi" | "cod",
+    patch: { alert_whatsapp?: string; upi_id?: string; upi_payee_name?: string; cod_available?: boolean }
+  ) {
     setSaving(on);
     setMessage(null);
     try {
@@ -168,7 +172,11 @@ function WhatsAppNumbers({
         text:
           on === "alert"
             ? "Saved. New orders go to this number."
-            : next.calls?.upi_id
+            : on === "cod"
+              ? next.calls?.cod_available === false
+                ? "Saved. Guests now pay by UPI first and reply DONE; you accept once the money is in."
+                : "Saved. Guests can pay on delivery again."
+              : next.calls?.upi_id
               ? "Saved. New bills show this UPI ID."
               : "UPI removed. Bills now say pay on delivery or at pickup.",
       });
@@ -186,6 +194,15 @@ function WhatsAppNumbers({
         <CardDescription>Where calls come in, where you hear about orders, and how guests pay.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 text-sm">
+        {!calls && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3">
+            <p className="font-medium">Start here: where should order alerts go?</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Save the WhatsApp number below first. That sets up phone ordering for this restaurant, and then you can add
+              your UPI ID and choose how guests pay.
+            </p>
+          </div>
+        )}
         {calls && (
           <div className="flex flex-col gap-1">
             <span className={label}>Calls answered on</span>
@@ -263,6 +280,35 @@ function WhatsAppNumbers({
           </span>
           {message?.on === "upi" && <span className="text-xs">{message.text}</span>}
         </form>
+        <div className="flex flex-col gap-2">
+          <span className={label}>How guests pay</span>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(
+              [
+                [true, "Cash on delivery", "Guests pay when the food arrives (or at pickup). Your UPI ID is offered as an option."],
+                [false, "Pay first by UPI", "The bill asks guests to pay by UPI and reply DONE. You check the payment, then accept the order."],
+              ] as const
+            ).map(([value, title, hint]) => (
+              <button
+                key={title}
+                type="button"
+                disabled={!calls || saving !== null || (!value && !calls?.upi_id)}
+                aria-pressed={cod === value}
+                onClick={() => cod !== value && void save("cod", { cod_available: value })}
+                className={`rounded-xl border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                  cod === value ? "border-foreground bg-foreground/[0.04]" : "hover:bg-muted/60"
+                }`}
+              >
+                <span className="font-medium">{title}</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span>
+              </button>
+            ))}
+          </div>
+          {calls && !calls.upi_id && (
+            <span className="text-xs text-muted-foreground">Save a UPI ID above to let guests pay first.</span>
+          )}
+          {message?.on === "cod" && <span className="text-xs">{message.text}</span>}
+        </div>
         <div className="flex flex-col gap-1">
           <span className={label}>Bills are sent from</span>
           <div className="flex flex-wrap items-center gap-2">

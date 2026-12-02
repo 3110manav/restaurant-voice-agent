@@ -11,7 +11,8 @@ export interface OwnerRestaurant {
   agent_name: string;
   accent_color: string | null;
   status: "draft" | "live";
-  role?: "owner" | "manager" | "staff";
+  /** "hq": a Sarthi HQ admin looking at a client's restaurant, read-only. */
+  role?: "owner" | "manager" | "staff" | "hq";
   // Table QR pilot (supabase/migrations/003_table_pilot.sql); absent until that migration runs.
   logo_url?: string | null;
   theme_mode?: ThemeMode | null;
@@ -81,6 +82,80 @@ async function ownerFetch<T>(path: string, init: { method?: string; body?: unkno
 export const listRestaurants = () =>
   ownerFetch<{ restaurants: OwnerRestaurant[] }>("restaurants").then((r) => r.restaurants);
 
+export const listRestaurantsWithAccess = () =>
+  ownerFetch<{ restaurants: OwnerRestaurant[]; hq: boolean }>("restaurants");
+
+export interface Kpi {
+  value: number | null;
+  /** % change against the previous period of the same length (points, for conversion); null with nothing to compare. */
+  change: number | null;
+  amount?: number;
+}
+
+export interface OwnerOverview {
+  days: number;
+  from: string;
+  to: string;
+  kpis: {
+    orders: Kpi;
+    revenue: Kpi;
+    avg_order: Kpi;
+    calls: Kpi;
+    conversion: Kpi;
+    time_saved_minutes: Kpi;
+    dropped_carts: Kpi;
+    open_tickets: Kpi;
+  };
+  series: { day: string; orders: number; revenue: number; calls: number }[];
+  hours: { hour: number; orders: number }[];
+  top_dishes: { name: string; quantity: number; revenue: number }[];
+  channels: Record<string, number>;
+  fulfilment: Record<string, number>;
+  pos: {
+    connected: boolean;
+    sent: number;
+    failed: number;
+    cancelled: number;
+    delivered: number;
+    avg_accept_minutes: number | null;
+  };
+}
+
+export const fetchOverview = (restaurantId: string, days: number) =>
+  ownerFetch<OwnerOverview>(`restaurants/${restaurantId}/overview?days=${days}`);
+
+export interface PosInfo {
+  provider: string;
+  environment: "sandbox" | "production";
+  status: "draft" | "menu_synced" | "live" | "paused";
+  last_menu_sync_at: string | null;
+  menu_sync_state: string | null;
+  store_open: boolean | null;
+  store_reopens_at: string | null;
+  last_error: string | null;
+}
+
+export const fetchPosInfo = (restaurantId: string) =>
+  ownerFetch<{ integration: PosInfo | null }>(`restaurants/${restaurantId}/pos`).then((r) => r.integration);
+
+export interface HqRestaurant {
+  id: string;
+  name: string;
+  slug: string;
+  status: string;
+  orders_today: number;
+  revenue_today: number;
+  orders_7d: number;
+  revenue_7d: number;
+  calls_today: number;
+  open_tickets: number;
+  pos_failed: number;
+  pos: { provider: string; environment: string; status: string; last_menu_sync_at: string | null; last_error: string | null; store_open: boolean | null }[];
+}
+
+export const fetchHqOverview = () =>
+  ownerFetch<{ restaurants: HqRestaurant[] }>("hq/overview").then((r) => r.restaurants);
+
 export const createRestaurant = (input: { name: string; cuisine?: string; starter_menu: boolean }) =>
   ownerFetch<{ restaurant: OwnerRestaurant; imported: { written: number; embedded: number } | null }>(
     "restaurants",
@@ -89,6 +164,11 @@ export const createRestaurant = (input: { name: string; cuisine?: string; starte
 
 export const updateRestaurant = (id: string, patch: Partial<OwnerRestaurant>) =>
   ownerFetch<{ restaurant: OwnerRestaurant }>(`restaurants/${id}`, { method: "PATCH", body: patch });
+
+export const retryPosOrder = (restaurantId: string, orderId: string) =>
+  ownerFetch<{ state: string; pos_order_id?: string }>(`restaurants/${restaurantId}/orders/${orderId}/pos-retry`, {
+    method: "POST",
+  });
 
 export const fetchOwnerMenu = (id: string) => ownerFetch<OwnerMenu>(`restaurants/${id}/menu`);
 
@@ -144,6 +224,12 @@ export interface BoardOrder {
   customer: BoardCustomer;
   /** The call the order came from; its transcript loads on demand (fetchCallDetail). */
   call: { id: string; outcome: string | null; started_at: string | null; ended_at: string | null } | null;
+  /** The restaurant's POS (Petpooja): absent for restaurants that aren't connected. */
+  pos_relay_state?: "pending" | "sending" | "sent" | "failed" | "skipped" | null;
+  pos_status?: string | null;
+  pos_order_id?: string | null;
+  pos_error?: string | null;
+  pos_meta?: { minimum_prep_time?: number; rider_name?: string; cancel_reason?: string; test_label?: string } | null;
 }
 
 export interface DroppedCart {
@@ -400,6 +486,8 @@ export type AgentSettings = {
     alert_whatsapp: string | null;
     upi_id: string | null;
     upi_payee_name: string | null;
+    /** false (with a UPI ID): guests pay by UPI first and reply DONE; the restaurant accepts once paid. */
+    cod_available?: boolean;
   } | null;
   whatsapp_sender: { own_number: boolean; number: string | null };
 };
@@ -407,7 +495,10 @@ export type AgentSettings = {
 export const fetchAgentSettings = (restaurantId: string) =>
   ownerFetch<AgentSettings>(`restaurants/${restaurantId}/agent`);
 
-export const saveAgentSettings = (restaurantId: string, patch: { rules?: string; alert_whatsapp?: string; upi_id?: string; upi_payee_name?: string }) =>
+export const saveAgentSettings = (
+  restaurantId: string,
+  patch: { rules?: string; alert_whatsapp?: string; upi_id?: string; upi_payee_name?: string; cod_available?: boolean }
+) =>
   ownerFetch<AgentSettings>(`restaurants/${restaurantId}/agent`, { method: "PUT", body: patch });
 
 // ------------------------------------------------------------------- call log --

@@ -59,6 +59,8 @@ export interface MenuItem {
   promo_note?: string;
   image_url?: string | null;
   knowledge_status?: "missing" | "ai_draft" | "approved";
+  /** Set when the dish comes from the restaurant's POS: name, price, sizes and stock change there, not here. */
+  pos_item_id?: string | null;
 }
 
 export interface CartMutationResponse {

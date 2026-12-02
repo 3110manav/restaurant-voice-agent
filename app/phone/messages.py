@@ -46,12 +46,32 @@ def _fulfilment(order: dict) -> str:
     return f"Deliver to: {english(order['address'])}"
 
 
+def _money(amount: float) -> str:
+    """₹1,166 for whole rupees; ₹1,165.50 when there are paise (a GST bill), so the lines add up."""
+    return format_price(amount) if float(amount).is_integer() else f"₹{amount:,.2f}"
+
+
+def _totals(order: dict) -> str:
+    """Total, with the food, GST and charges above it when the restaurant's POS bills them."""
+    bill = order.get("bill")
+    if not bill or not (bill.get("tax") or bill.get("packing") or bill.get("delivery") or bill.get("service")):
+        return f"Total: {_money(float(order['total']))}"
+    lines = [f"Food: {_money(bill['core'] + bill.get('discount', 0))}"]
+    if bill.get("discount"):
+        lines.append(f"Discount: -{_money(bill['discount'])}")
+    for label, key in (("GST", "tax"), ("Packing", "packing"), ("Delivery", "delivery"), ("Service charge", "service")):
+        if bill.get(key):
+            lines.append(f"{label}: {_money(bill[key])}")
+    lines.append(f"Total: {_money(float(order['total']))}")
+    return "\n".join(lines)
+
+
 def owner_order(order: dict) -> dict:
     name = f"Name: {english(order['customer_name'])}\n" if order.get("customer_name") else ""
     text = (
         f"Order {order['payment_ref']}\n\n"
         f"{_item_lines(order)}\n\n"
-        f"Total: {format_price(float(order['total']))}\n"
+        f"{_totals(order)}\n"
         f"{_fulfilment(order)}\n"
         f"{name}Mobile: {mobile(order.get('customer_phone'))}"
     )
@@ -67,14 +87,32 @@ def owner_order(order: dict) -> dict:
 
 
 def customer_bill(order: dict, store: dict, upi_uri: str | None, pay_link: str | None) -> dict:
-    total = format_price(float(order["total"]))
-    text = f"{store['name']}\nOrder {order['payment_ref']}\n\n{_item_lines(order)}\n\nTotal: {total}\n{_fulfilment(order)}"
+    from app.phone import journey
+
+    total = _money(float(order["total"]))
+    # Sarthi's number sends on the restaurant's behalf, so it says who it is before the bill.
+    first = english(order.get("customer_name") or "").split()
+    hello = f"Hi {first[0] if first else 'there'}, this is Team Sarthi. We take phone orders for {store['name']}. Here is your order:"
+    text = f"{hello}\n\n{store['name']}\nOrder {order['payment_ref']}\n\n{_item_lines(order)}\n\n{_totals(order)}\n{_fulfilment(order)}"
     if not upi_uri:  # a store without UPI set up: the bill is paid on delivery or at pickup
-        return {"type": "text", "text": f"{text}\n\nPay on delivery or at pickup."}
+        plain = {"type": "text", "text": f"{text}\n\nPay on delivery or at pickup.\n\nPowered by Sarthi AI"}
+        return journey.receipt_body(order, store["name"], plain, "Pay on delivery or at pickup.")
     # The UPI ID as text, not a QR image: a guest pays from any UPI app by pasting it, and a text bill is what a
     # WhatsApp template can carry once the guest's 24-hour window has closed.
     upi_id, payee = store.get("upi_id"), store.get("upi_payee_name") or store["name"]
-    return {"type": "text", "text": f"{text}\n\nPay {total} by UPI to {upi_id} ({payee})\nPut order {order['payment_ref']} in the note."}
+    ref = order["payment_ref"]
+    if order.get("payment_mode") == "upi_first":
+        # No cash on delivery here: the guest pays first, says DONE, and the restaurant accepts once it sees the money.
+        plain = {"type": "text", "text": (
+            f"{text}\n\nTo confirm your order, please pay {total} by UPI to {upi_id} ({payee}) with {ref} in the "
+            f"note, then reply DONE here.\nThe restaurant will check the payment and accept your order.\n\n"
+            f"Powered by Sarthi AI")}
+        return journey.receipt_body(order, store["name"], plain, "", upi=f"{upi_id} ({payee})")
+    plain = {"type": "text", "text": (
+        f"{text}\n\nPay on delivery, or by UPI: {total} to {upi_id} ({payee}) with {ref} in the note.\n\n"
+        f"Powered by Sarthi AI")}
+    return journey.receipt_body(order, store["name"], plain,
+                                f"Pay on delivery, or by UPI to {upi_id} ({payee}) with {ref} in the note.")
 
 
 def callback_alert(caller: str | None, reason: str, store_name: str, category: str = "", urgent: bool = False) -> dict:

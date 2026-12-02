@@ -5,6 +5,9 @@
 Times are Indian time. A closing time earlier than the opening time runs past midnight ("19:00"-"01:00"). A day not
 listed uses "daily"; an empty list means shut that day. A store without hours is always open, so nothing changes
 until an owner sets them.
+
+A restaurant connected to a POS can also be switched off from the POS ("store off" in Petpooja, see
+app/pos/store_gate.py). That closes the line on top of the hours, until the POS turns it back on.
 """
 from datetime import datetime, time, timedelta, timezone
 
@@ -34,7 +37,15 @@ def _sittings(hours: dict, day: datetime) -> list[tuple[datetime, datetime]]:
     return periods
 
 
+def _pos_closed(store: dict, now: datetime | None) -> tuple[bool, datetime | None]:
+    from app.pos import store_gate
+
+    return store_gate.closed_until(store.get("restaurant_slug"), now)
+
+
 def is_open(store: dict, now: datetime | None = None) -> bool:
+    if _pos_closed(store, now)[0]:
+        return False
     hours = store.get("opening_hours")
     if not hours:
         return True
@@ -44,6 +55,9 @@ def is_open(store: dict, now: datetime | None = None) -> bool:
 
 
 def next_opening(store: dict, now: datetime | None = None) -> datetime | None:
+    closed, reopens = _pos_closed(store, now)
+    if closed:
+        return reopens.astimezone(IST) if reopens else None
     hours = store.get("opening_hours")
     if not hours:
         return None

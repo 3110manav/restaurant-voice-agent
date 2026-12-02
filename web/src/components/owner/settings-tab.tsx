@@ -1,7 +1,6 @@
 "use client";
 
-import { QRCodeSVG } from "qrcode.react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,12 +8,96 @@ import { Input } from "@/components/ui/input";
 import { BrandSettings } from "@/components/owner/brand-settings";
 import { syncEmbeddings, updateRestaurant, type OwnerRestaurant } from "@/lib/owner-api";
 
-export function SettingsTab({
+/** Draft or Live: whether guests can order. The owner's own switch, with a confirmation before going live. */
+function StatusCard({
   restaurant,
   onChanged,
+  readOnly,
 }: {
   restaurant: OwnerRestaurant;
   onChanged: () => Promise<void>;
+  readOnly: boolean;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const live = restaurant.status === "live";
+
+  async function setStatus(next: "draft" | "live") {
+    if (next === restaurant.status) return;
+    const question =
+      next === "live"
+        ? `Make ${restaurant.name} live? Guests can then order from it, and ${restaurant.agent_name} takes their calls.`
+        : `Take ${restaurant.name} offline? Guests won't be able to order until you make it live again.`;
+    if (!window.confirm(question)) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      await updateRestaurant(restaurant.id, { status: next });
+      setMessage(next === "live" ? "You're live." : "Back to draft: hidden from guests.");
+      await onChanged();
+    } catch (err) {
+      setMessage((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const options = [
+    { value: "draft" as const, title: "Draft", hint: "Hidden from guests. Nobody can order yet." },
+    { value: "live" as const, title: "Live", hint: `Guests can order, and ${restaurant.agent_name} takes their calls.` },
+  ];
+  return (
+    <Card className="lg:col-span-2">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          Restaurant status
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium ${
+              live
+                ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                : "bg-muted text-muted-foreground"
+            }`}
+          >
+            <span className={`size-1.5 rounded-full ${live ? "bg-emerald-500" : "bg-muted-foreground/50"}`} />
+            {live ? "Live" : "Draft"}
+          </span>
+        </CardTitle>
+        <CardDescription>Whether guests can order from {restaurant.name}.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-3">
+        <div className="grid gap-2 sm:grid-cols-2">
+          {options.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              disabled={busy || readOnly}
+              onClick={() => setStatus(o.value)}
+              aria-pressed={restaurant.status === o.value}
+              className={`rounded-xl border px-4 py-3 text-left text-sm transition-colors disabled:cursor-not-allowed ${
+                restaurant.status === o.value ? "border-foreground bg-foreground/[0.04]" : "hover:bg-muted/60"
+              }`}
+            >
+              <span className="font-medium">{o.title}</span>
+              <span className="mt-0.5 block text-xs text-muted-foreground">{o.hint}</span>
+            </button>
+          ))}
+        </div>
+        {readOnly && <p className="text-xs text-muted-foreground">Sarthi HQ view: read-only.</p>}
+        {message && <p className="text-sm text-muted-foreground">{message}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
+export function SettingsTab({
+  restaurant,
+  onChanged,
+  readOnly = false,
+}: {
+  restaurant: OwnerRestaurant;
+  onChanged: () => Promise<void>;
+  /** Sarthi HQ looking in. */
+  readOnly?: boolean;
 }) {
   const [form, setForm] = useState({
     name: restaurant.name,
@@ -26,11 +109,7 @@ export function SettingsTab({
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
-  const [table, setTable] = useState("1");
-  const [origin, setOrigin] = useState("");
   const set = (key: keyof typeof form, value: string) => setForm((f) => ({ ...f, [key]: value }));
-
-  useEffect(() => setOrigin(window.location.origin), []);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
@@ -78,10 +157,9 @@ export function SettingsTab({
     }
   }
 
-  const link = `${origin}/r/${restaurant.slug}${table.trim() ? `?table=${encodeURIComponent(table.trim())}` : ""}`;
-
   return (
     <div className="grid gap-4 lg:grid-cols-2">
+      <StatusCard restaurant={restaurant} onChanged={onChanged} readOnly={readOnly} />
       <BrandSettings restaurant={restaurant} onChanged={onChanged} />
       <Card>
         <CardHeader>
@@ -119,32 +197,6 @@ export function SettingsTab({
       </Card>
 
       <div className="flex flex-col gap-4">
-        <Card>
-          <CardHeader>
-            <CardTitle>Table QR codes</CardTitle>
-            <CardDescription>Guests scan it, the menu opens, and orders arrive tagged with the table.</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
-            <label className="flex items-center gap-2 text-sm">
-              Table
-              <Input className="w-24" value={table} onChange={(e) => setTable(e.target.value)} />
-            </label>
-            {origin && (
-              <div className="flex items-center gap-4">
-                <div className="rounded-lg border bg-white p-2">
-                  <QRCodeSVG value={link} size={140} />
-                </div>
-                <div className="flex flex-col gap-2 text-xs break-all text-muted-foreground">
-                  {link}
-                  <Button size="sm" variant="outline" className="w-fit" onClick={() => navigator.clipboard.writeText(link)}>
-                    Copy link
-                  </Button>
-                </div>
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
         <Card>
           <CardHeader>
             <CardTitle>Suggestions</CardTitle>

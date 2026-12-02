@@ -97,6 +97,39 @@ def send_buttons(to: str, text: str, buttons: list[dict], sender: Sender | None 
     )
 
 
+def send_template(to: str, name: str, params: list[str], sender: Sender | None = None, language: str = "en") -> str:
+    """An approved template: reaches the guest even when their 24-hour window is closed. Values must be one line."""
+    clean = [" ".join(str(p).split()) or "-" for p in params]
+    return _post_message(
+        {
+            "to": to,
+            "type": "template",
+            "template": {
+                "name": name,
+                "language": {"code": language},
+                "components": [{"type": "body", "parameters": [{"type": "text", "text": p} for p in clean]}],
+            },
+        },
+        sender,
+    )
+
+
+def send_list(to: str, text: str, button: str, rows: list[dict], sender: Sender | None = None) -> str:
+    """A tap-to-choose list (up to 10 rows, each {"id", "title" <= 24 chars, "description"? <= 72})."""
+    return _post_message(
+        {
+            "to": to,
+            "type": "interactive",
+            "interactive": {
+                "type": "list",
+                "body": {"text": text},
+                "action": {"button": button[:20], "sections": [{"title": "Restaurants", "rows": rows[:10]}]},
+            },
+        },
+        sender,
+    )
+
+
 def send_image(to: str, png: bytes, caption: str, sender: Sender | None = None) -> str:
     try:
         upload = httpx.post(

@@ -74,6 +74,9 @@ from app.phone import upi  # noqa: E402
 from app.phone.router import router as phone_router  # noqa: E402
 from app.rag.menu_store import GROCERY_PATH, MenuStore  # noqa: E402
 from app.samvaad.router import router as samvaad_router  # noqa: E402
+from app.pos.admin_api import router as pos_admin_router  # noqa: E402
+from app.pos.petpooja import sync as petpooja_sync  # noqa: E402
+from app.pos.petpooja.webhooks import router as petpooja_router  # noqa: E402
 from app.table.service import unplaced  # noqa: E402
 from app.table.state import TableState  # noqa: E402
 from app.table.suggest import next_suggestion  # noqa: E402
@@ -107,9 +110,11 @@ async def lifespan(_app: FastAPI):
     threading.Thread(target=_warm_menus, daemon=True).start()  # never delays the server becoming ready
     stop_outbox = outbox.start()  # retries phone orders' WhatsApp messages
     stop_carts = carts.start()  # turns carts of callers who left into "abandoned", then "expired"
+    stop_pos = petpooja_sync.start()  # switches POS items/stores back on at their "back at" time
     yield
     stop_outbox.set()
     stop_carts.set()
+    stop_pos.set()
 
 
 app = FastAPI(title="Voice Ordering Agent", lifespan=lifespan)
@@ -118,6 +123,8 @@ app.include_router(owner_router)
 app.include_router(phone_router)
 app.include_router(whatsapp_router)
 app.include_router(samvaad_router)
+app.include_router(pos_admin_router)
+app.include_router(petpooja_router)
 
 # Two catalogs: the food menu (waiter) and a separate grocery catalog for
 # quick_commerce (shampoo, batteries, snacks, etc.) — see
