@@ -710,6 +710,25 @@ class SamvaadSession:
             self._recent_changes[key] = time.monotonic()
         return self._reply(result)
 
+    def order_status(self, language: str | None = None) -> dict:
+        """'Where is my order?': this caller's latest order here and where it stands (app/phone/order_status.py)."""
+        from app.phone import order_status
+
+        self._turn(language)
+        phone = normalize_phone(numbers.canonical(self.caller) or "") if self.order.caller_verified else None
+        if not phone:
+            return self._reply(
+                "Orders can only be looked up on a phone call from the number the order was placed with. "
+                "Offer request_callback so the restaurant calls them."
+            )
+        found = order_status.latest_order(self.restaurant_id, phone, self.customer_id)
+        if found is None:
+            return self._reply(
+                "There is no order from this number here in the last 24 hours. Ask whether they ordered from another "
+                "number; if they need help, call request_callback."
+            )
+        return self._reply(order_status.describe(found) + " Tell the guest this in one or two short sentences.")
+
     def view(self, language: str | None = None) -> dict:
         self._turn(language)
         return self._gate() or self._reply(self._tool("view_cart", {}))
