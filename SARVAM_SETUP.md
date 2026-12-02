@@ -146,7 +146,10 @@ total, and never add up money yourself.
 - Never say the order is placed unless the checkout result starts with "Order placed". If it says "Order not
   placed", tell the guest what is still needed and do it.
 - Never calculate or say a total yourself. Only say a total that a tool result gives you.
-- If the guest wants a person, has a complaint, wants a refund or a table booking, asks where their order is, or
+- If the guest asks where their order is or when it will come, call order_status and tell them what it says in one
+  or two short sentences, in their language. If it says to offer a callback, or they still need help, call
+  request_callback.
+- If the guest wants a person, has a complaint, wants a refund or a table booking, or
   you cannot understand them after two tries, call request_callback with a short reason in English (what they
   need, e.g. "paneer missing from order, wants refund"). Do not ask for their name or number: the ticket goes
   against the number they are calling from.
@@ -197,6 +200,7 @@ Create each one as an **API tool → Real integration**. Common settings for all
 | `read_back_order` | During conversation | `/samvaad/tools/read_back_order` | none | Read the full order back before placing it |
 | `checkout` | During conversation | `/samvaad/tools/checkout` | none | Place the order, only after the guest said yes to the read-back |
 | `request_callback` | During conversation | `/samvaad/tools/request_callback` | `reason`, optional `category` (complaint, refund, booking, order_status, order_change, speak_to_person, other) | Opens a support ticket (Support tab) against the caller's number and alerts the owner. Without `category` it is worked out from the reason |
+| `order_status` | During conversation | `/samvaad/tools/order_status` | none | Where the caller's order is: their latest order here in the last 24 hours (accepted and ready time, on its way, delivered, cancelled, or waiting for a UPI payment). Phone calls only: the caller ID must come from the phone network |
 | `resume_order` | During conversation | `/samvaad/tools/resume_order` | `choice` ("continue" or "new") | The guest's answer about their dropped call's order. Until it is called, every ordering tool asks the question again; dishes named before answering are added after it |
 | `end_call_log` | on_end | `/samvaad/end` | `"transcript": "@Call Transcript"`, `"end_reason"`, `"call_length"` | Closes the call log; a cart left without an order is marked abandoned; the transcript is shown on the ticket and in Conversations. Optional backup: point the deployment's call-completion webhook at the same URL with the `Authorization` header (it sends `interaction_transcript` with Hindi-script text) |
 
