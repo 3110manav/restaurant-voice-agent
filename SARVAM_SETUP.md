@@ -81,6 +81,8 @@ New agent, single state, named **Sarthi Restaurants**. Languages: Hindi and Engl
 | `known_name` | `none` | start tool: a returning caller's first name (phone calls only, from the caller ID) |
 | `saved_address` | `none` | start tool: the building of their last address ("Santwani Tower"), the only part said aloud |
 | `last_order` | `none` | start tool: their last order ("2 Paneer Biryani, 1 Veg Raita"), for "same as last time" |
+| `store_open` | `true` | start tool: `false` when the restaurant is shut right now (opening hours, "store off" in its POS, or set to Draft by its owner) |
+| `closed_message` | empty | start tool: the sentence to say when it is shut ("Sorry, X isn't taking orders right now…") |
 
 On inbound phone calls, map the caller's number into a variable `caller` (telephony metadata), and the
 **dialled** number (often called "to", "DID" or "virtual number") into `called_number`. That is how one agent
@@ -120,7 +122,10 @@ total, and never add up money yourself.
   question right away, in one short sentence, and wait for their answer. Never move on to the address, read-back
   or checkout while the cart is empty or a question is still open.
 - To reduce or remove a dish ("ek hi karo", "hata do"), call remove_from_cart with how many to take away. Do not
-  call add_to_cart for it.
+  call add_to_cart for it. Use the dish's name as @cart_summary spells it. If the result lists what is in the cart,
+  call remove_from_cart again with the right name from that list.
+- If a tool says a dish isn't available right now, tell the guest in one short sentence and offer something similar
+  with search_menu. Stock changes during the day, straight from the restaurant's POS.
 - A tool result may contain a line starting "[HINT FOR YOU ONLY". Follow it, and never read it out.
 - When they are done, ask whether it is delivery or pickup (and the address for delivery), then call
   set_order_details. Do not ask for their name or WhatsApp number yourself: the tool asks both in one question.
@@ -150,6 +155,9 @@ total, and never add up money yourself.
   once, at the right moment. Confirm new dishes in one short sentence.
 - After the order is placed, say the order-placed sentence and end the call straight away.
 
+RESTAURANT CLOSED
+If @store_open is false, do not take an order: say @closed_message and end the call.
+
 A CALL THAT GOT CUT OFF
 If @resumed_order is not "none", this guest's last call dropped and their order is already back in the cart. Greet
 them, say in one sentence that you still have their order (@resumed_order), and ask whether to continue with it. If
@@ -177,7 +185,7 @@ Create each one as an **API tool → Real integration**. Common settings for all
 
 | Tool name | When | URL | Extra body fields the agent fills | Description for the agent |
 |---|---|---|---|---|
-| `start_call` | on_start | `/samvaad/start` | none | Loads the restaurant. Save reply into variables: `store_slug`, `store_name`, `agent_name`, `house_rules`, `resumed_order` |
+| `start_call` | on_start | `/samvaad/start` | none | Loads the restaurant. Save reply into variables: `store_slug`, `store_name`, `agent_name`, `house_rules`, `resumed_order`, `store_open`, `closed_message` |
 | `search_menu` | During conversation | `/samvaad/tools/search_menu` | `query` | Find dishes by name, ingredient, taste or diet |
 | `get_item_details` | During conversation | `/samvaad/tools/get_item_details` | `name` | Price, sizes, spice level and ingredients of one dish |
 | `add_to_cart` | During conversation | `/samvaad/tools/add_to_cart` | `item_name`, `quantity`, `variant`, `note` (or `items`: a list of `{name, quantity, variant, note}`) | Add dishes the guest asked for. `note` is a change to that dish in the guest's words ("without beans") |
