@@ -34,3 +34,20 @@ def test_hours_are_written_the_way_an_owner_says_them():
     assert hours.parse("11:00-23:30") == [["11:00", "23:30"]]
     assert hours.parse("12:00-15:30, 19:00-01:00") == [["12:00", "15:30"], ["19:00", "01:00"]]
     assert hours.parse("closed") == []
+
+
+def test_a_draft_restaurant_takes_no_calls(monkeypatch):
+    from app import db
+    from app.pos import store_gate
+    from tests.fake_supabase import FakeSupabase
+
+    fake = FakeSupabase()
+    fake.tables["restaurants"] = [{"slug": "new-place", "status": "draft"}, {"slug": "open-place", "status": "live"}]
+    fake.tables["pos_integrations"] = []
+    monkeypatch.setattr(db, "get_client", lambda: fake)
+    store_gate.forget()
+    try:
+        assert hours.is_open({"name": "New", "restaurant_slug": "new-place"}) is False
+        assert hours.is_open({"name": "Open", "restaurant_slug": "open-place"}) is True
+    finally:
+        store_gate.forget()

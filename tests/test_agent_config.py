@@ -117,6 +117,17 @@ def test_the_owner_sets_and_clears_their_upi_id(api, fake):
     assert cleared["calls"]["upi_id"] is None  # bills then say pay on delivery or at pickup
 
 
+def test_pay_first_needs_a_upi_id(api, fake):
+    response = api.put("/owner/restaurants/r1/agent", json={"cod_available": False})
+    assert response.status_code == 422 and "UPI ID first" in response.json()["detail"]
+    api.put("/owner/restaurants/r1/agent", json={"upi_id": "tfk@okhdfcbank"})
+    saved = api.put("/owner/restaurants/r1/agent", json={"cod_available": False}).json()
+    assert saved["calls"]["cod_available"] is False
+    # Clearing the UPI ID while guests must pay first would leave them no way to pay.
+    assert api.put("/owner/restaurants/r1/agent", json={"upi_id": ""}).status_code == 422
+    assert api.put("/owner/restaurants/r1/agent", json={"cod_available": True}).json()["calls"]["cod_available"] is True
+
+
 # ------------------------------------------------------- which number sends --
 
 

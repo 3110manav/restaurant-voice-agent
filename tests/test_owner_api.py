@@ -36,6 +36,7 @@ def client(monkeypatch):
     monkeypatch.setattr(repository, "user_role", lambda uid, rid: roles.get((uid, rid)))
     monkeypatch.setattr(repository, "get_restaurant", lambda rid: ROW if rid == "r1" else None)
     monkeypatch.setattr(service, "menu_for_owner", lambda rid: {"categories": ["Starters"], "dishes": []})
+    monkeypatch.setattr(owner_api, "_pos_item_id", lambda rid, did: "101" if did == "pos-dish" else None)
     app = FastAPI()
     app.include_router(owner_api.router)
     c = TestClient(app)
@@ -58,6 +59,8 @@ def test_invalid_token_is_401(client):
 def test_member_can_read_the_menu(client):
     r = client.get("/owner/restaurants/r1/menu", headers=bearer("good-owner"))
     assert r.status_code == 200 and r.json()["restaurant"]["slug"] == "demo"
+    assert r.json()["restaurant"]["role"] == "owner"  # the console shows the menu and agent by role
+    assert client.get("/owner/restaurants/r1/menu", headers=bearer("good-staff")).json()["restaurant"]["role"] == "staff"
 
 
 def test_stranger_gets_404_not_403(client):
@@ -126,3 +129,47 @@ def test_customer_visits_are_for_owners_and_scoped_to_the_restaurant(client, mon
                                    "bill_total": 693, "rating": 5}]
     assert client.get("/owner/restaurants/r1/customers/c1/visits", headers=bearer("good-staff")).status_code == 404
     assert client.get("/owner/restaurants/r1/customers/zz/visits", headers=bearer("good-owner")).status_code == 404
+
+
+# ------------------------------------------------------------- Sarthi HQ --
+
+
+@pytest.fixture
+def hq_admin(monkeypatch, client):
+    from app import hq
+
+    logged = []
+    monkeypatch.setattr(hq, "is_platform_admin", lambda uid: uid == "u-stranger")
+    monkeypatch.setattr(hq, "_log", lambda *args: logged.append(args))
+    client.hq_log = logged
+    return client
+
+
+def test_hq_admin_reads_any_restaurant_and_is_logged(hq_admin):
+    r = hq_admin.get("/owner/restaurants/r1/menu", headers=bearer("good-stranger"))
+    assert r.status_code == 200 and r.json()["restaurant"]["role"] == "hq"
+    assert hq_admin.hq_log and hq_admin.hq_log[0][:3] == ("u-stranger", "r1", "GET")
+
+
+def test_hq_admin_is_read_only(hq_admin):
+    r = hq_admin.post("/owner/restaurants/r1/dishes", json={"name": "X", "price": 1}, headers=bearer("good-stranger"))
+    assert r.status_code == 403 and "read-only" in r.json()["detail"]
+    r = hq_admin.post("/owner/restaurants/r1/requests/q1/resolve", headers=bearer("good-stranger"))
+    assert r.status_code == 403
+
+
+def test_non_admin_stranger_still_gets_404(hq_admin):
+    assert hq_admin.get("/owner/restaurants/r1/menu", headers=bearer("good-staff")).status_code == 200
+    assert hq_admin.get("/owner/hq/overview", headers=bearer("good-owner")).status_code == 404
+
+
+def test_pos_dishes_keep_their_pos_fields(client, monkeypatch):
+    saved = []
+    monkeypatch.setattr(service, "save_dish", lambda rest, did, payload: saved.append(payload) or {"ok": 1})
+    for body in ({"price": 99}, {"is_available": False}, {"name": "Renamed"}):
+        r = client.patch("/owner/restaurants/r1/dishes/pos-dish", json=body, headers=bearer("good-owner"))
+        assert r.status_code == 409 and "POS" in r.json()["detail"]
+    ok = client.patch("/owner/restaurants/r1/dishes/pos-dish", json={"is_bestseller": True, "long_description": "Smoky"},
+                      headers=bearer("good-owner"))
+    assert ok.status_code == 200 and saved == [{"is_bestseller": True, "long_description": "Smoky"}]
+    assert client.delete("/owner/restaurants/r1/dishes/pos-dish", headers=bearer("good-owner")).status_code == 409

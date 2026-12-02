@@ -76,6 +76,8 @@ def view(restaurant: dict) -> dict:
                 "alert_whatsapp": _pretty(store.get("owner_whatsapp")),
                 "upi_id": store.get("upi_id"),
                 "upi_payee_name": store.get("upi_payee_name"),
+                # False with a UPI ID: guests pay by UPI first, then the restaurant accepts (migration 020)
+                "cod_available": store.get("cod_available") is not False,
             }
             if store else None
         ),
@@ -109,7 +111,7 @@ def _new_store(restaurant: dict, owner_whatsapp: str) -> dict:
 
 def update(
     restaurant: dict, rules: str | None = None, alert_whatsapp: str | None = None,
-    upi_id: str | None = None, upi_payee_name: str | None = None,
+    upi_id: str | None = None, upi_payee_name: str | None = None, cod_available: bool | None = None,
 ) -> dict:
     """Saves what was sent (None = leave it as it is) and returns the new view."""
     store = phone_repository.store_for_restaurant(restaurant["slug"])
@@ -121,6 +123,13 @@ def update(
         fields["owner_whatsapp"] = number
     if upi_id is not None:
         fields.update(_upi_fields(upi_id, upi_payee_name, restaurant))
+    if cod_available is not None:
+        fields["cod_available"] = bool(cod_available)
+    # Without cash on delivery, guests must be able to pay first: that needs a UPI ID.
+    has_upi = fields["upi_id"] if "upi_id" in fields else (store or {}).get("upi_id")
+    cod = fields["cod_available"] if "cod_available" in fields else (store or {}).get("cod_available") is not False
+    if not cod and not has_upi:
+        raise ConfigError("Add your UPI ID first: without cash on delivery, guests pay by UPI before the order is accepted.")
     if fields:
         if store is not None:
             phone_repository.update_store(store["id"], fields)

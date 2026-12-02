@@ -10,7 +10,14 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { AuthRequiredError, createRestaurant, listRestaurants, type OwnerRestaurant } from "@/lib/owner-api";
+import {
+  AuthRequiredError,
+  createRestaurant,
+  fetchHqOverview,
+  listRestaurantsWithAccess,
+  type HqRestaurant,
+  type OwnerRestaurant,
+} from "@/lib/owner-api";
 import { getSupabase } from "@/lib/supabase";
 
 export function OwnerHome() {
@@ -29,13 +36,87 @@ export function OwnerHome() {
   return <Dashboard email={session.user.email ?? ""} />;
 }
 
+function HqTable({ rows }: { rows: HqRestaurant[] }) {
+  const money = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
+  return (
+    <section className="overflow-hidden rounded-2xl border bg-background shadow-xs">
+      <header className="flex items-center justify-between gap-2 border-b px-4 py-3">
+        <div>
+          <h2 className="text-sm font-semibold">Sarthi HQ · all clients</h2>
+          <p className="text-xs text-muted-foreground">Today, India time. Open any restaurant to see its dashboard (read-only).</p>
+        </div>
+      </header>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm">
+          <thead className="bg-muted/50 text-left text-xs text-muted-foreground">
+            <tr>
+              <th className="px-4 py-2 font-medium">Restaurant</th>
+              <th className="px-4 py-2 text-right font-medium">Orders today</th>
+              <th className="px-4 py-2 text-right font-medium">Revenue today</th>
+              <th className="px-4 py-2 text-right font-medium">Calls today</th>
+              <th className="px-4 py-2 text-right font-medium">7 days</th>
+              <th className="px-4 py-2 font-medium">POS</th>
+              <th className="px-4 py-2 text-right font-medium">Needs you</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y">
+            {rows.map((r) => {
+              const pos = r.pos.find((p) => p.status === "live") ?? r.pos[0];
+              const issues = r.open_tickets + r.pos_failed + (pos?.last_error ? 1 : 0);
+              return (
+                <tr key={r.id} className="hover:bg-muted/40">
+                  <td className="px-4 py-2.5">
+                    <Link href={`/owner/${r.id}`} className="font-medium underline-offset-4 hover:underline">
+                      {r.name}
+                    </Link>
+                    <span className="ml-2 text-xs text-muted-foreground">{r.status}</span>
+                  </td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{r.orders_today}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{money(r.revenue_today)}</td>
+                  <td className="px-4 py-2.5 text-right tabular-nums">{r.calls_today}</td>
+                  <td className="px-4 py-2.5 text-right text-muted-foreground tabular-nums">
+                    {r.orders_7d} · {money(r.revenue_7d)}
+                  </td>
+                  <td className="px-4 py-2.5 text-xs">
+                    {pos ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className={pos.last_error ? "size-1.5 rounded-full bg-amber-500" : "size-1.5 rounded-full bg-emerald-500"} />
+                        {pos.provider} · {pos.status}
+                        {pos.store_open === false ? " · closed" : ""}
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </td>
+                  <td className="px-4 py-2.5 text-right">
+                    {issues ? (
+                      <Badge variant="destructive" title={`${r.open_tickets} open tickets, ${r.pos_failed} orders not sent to the POS`}>
+                        {issues}
+                      </Badge>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">all good</span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 function Dashboard({ email }: { email: string }) {
   const [restaurants, setRestaurants] = useState<OwnerRestaurant[] | null>(null);
+  const [hqRows, setHqRows] = useState<HqRestaurant[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      setRestaurants(await listRestaurants());
+      const data = await listRestaurantsWithAccess();
+      setRestaurants(data.restaurants.filter((r) => r.role !== "hq"));
+      setHqRows(data.hq ? await fetchHqOverview() : null);
       setError(null);
     } catch (err) {
       if (!(err instanceof AuthRequiredError)) setError((err as Error).message);
@@ -43,14 +124,27 @@ function Dashboard({ email }: { email: string }) {
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    let cancelled = false;
+    listRestaurantsWithAccess()
+      .then(async (data) => {
+        if (cancelled) return;
+        setRestaurants(data.restaurants.filter((r) => r.role !== "hq"));
+        if (data.hq) {
+          const rows = await fetchHqOverview();
+          if (!cancelled) setHqRows(rows);
+        }
+      })
+      .catch((err: Error) => !cancelled && !(err instanceof AuthRequiredError) && setError(err.message));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
-    <div className="mx-auto flex min-h-screen max-w-3xl flex-col gap-6 p-6">
+    <div className={`mx-auto flex min-h-screen flex-col gap-6 p-6 ${hqRows ? "max-w-6xl" : "max-w-3xl"}`}>
       <div className="flex items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Your restaurants</h1>
+          <h1 className="text-xl font-semibold">{hqRows ? "Sarthi" : "Your restaurants"}</h1>
           <p className="text-sm text-muted-foreground">{email}</p>
         </div>
         <Button variant="outline" size="sm" onClick={() => getSupabase().auth.signOut()}>
@@ -59,6 +153,8 @@ function Dashboard({ email }: { email: string }) {
       </div>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
+      {hqRows && <HqTable rows={hqRows} />}
+      {hqRows && <h2 className="text-sm font-semibold text-muted-foreground">Restaurants you belong to</h2>}
 
       {restaurants === null ? (
         <Skeleton className="h-24" />

@@ -17,10 +17,12 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+import contextvars
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 
-from app import agent_config, call_log, db, owner_board, support, transcripts
+from app import agent_config, call_log, db, hq, owner_board, support, transcripts
 from app.menu import repository, service
 from app.menu.snapshot import menu_cache
 from app.phone import tickets
@@ -28,7 +30,15 @@ from app.table import repository as table_repository, service as table_service
 
 logger = logging.getLogger("sarthi.owner_api")
 
-router = APIRouter(prefix="/owner", tags=["owner"])
+_request = contextvars.ContextVar("owner_request", default=("GET", ""))
+
+
+async def _remember_request(request: Request) -> None:
+    """Every owner route records its method and path, so the HQ read-only check below sees them."""
+    _request.set((request.method, request.url.path))
+
+
+router = APIRouter(prefix="/owner", tags=["owner"], dependencies=[Depends(_remember_request)])
 
 _TOKEN_TTL_SECONDS = 60
 _tokens: dict[str, tuple[str, float]] = {}
@@ -66,12 +76,18 @@ def current_user_id(authorization: str | None = Header(default=None)) -> str:
 def _restaurant_for(user_id: str, restaurant_id: str, editor: bool = False) -> dict:
     """The restaurant row, if `user_id` belongs to it (404 otherwise — don't reveal which ids exist)."""
     role = repository.user_role(user_id, restaurant_id)
-    if role is None or (editor and role not in EDITOR_ROLES):
+    if role is None:
+        method, path = _request.get()
+        # Sarthi HQ reads every restaurant; hq.access refuses anything but reading (403).
+        if not hq.access(user_id, restaurant_id, method, path):
+            raise HTTPException(status_code=404, detail="Restaurant not found")
+    elif editor and role not in EDITOR_ROLES:
         raise HTTPException(status_code=404, detail="Restaurant not found")
     restaurant = repository.get_restaurant(restaurant_id)
     if restaurant is None:
         raise HTTPException(status_code=404, detail="Restaurant not found")
-    return restaurant
+    # The console decides what to show from this: owner/manager see everything, staff less, "hq" all of it read-only.
+    return {**restaurant, "role": role or "hq"}
 
 
 # ------------------------------------------------------------------ payloads --
@@ -175,7 +191,27 @@ def _payload(dish: DishIn) -> dict:
 
 @router.get("/restaurants")
 def my_restaurants(user_id: str = Depends(current_user_id)) -> dict:
-    return {"restaurants": repository.list_restaurants_for_user(user_id)}
+    mine = repository.list_restaurants_for_user(user_id)
+    if not hq.is_platform_admin(user_id):
+        return {"restaurants": mine, "hq": False}
+    # Sarthi HQ: every restaurant, the ones they don't belong to marked read-only.
+    member_of = {r["id"] for r in mine}
+    rows = db.get_client().table("restaurants").select("*").order("name").execute().data
+    others = [{**r, "role": "hq"} for r in rows if r["id"] not in member_of]
+    return {"restaurants": mine + others, "hq": True}
+
+
+@router.get("/me")
+def me(user_id: str = Depends(current_user_id)) -> dict:
+    return {"user_id": user_id, "hq": hq.is_platform_admin(user_id)}
+
+
+@router.get("/hq/overview")
+def hq_overview(user_id: str = Depends(current_user_id)) -> dict:
+    """All client restaurants at a glance, for Sarthi HQ only."""
+    if not hq.is_platform_admin(user_id):
+        raise HTTPException(status_code=404, detail="Not found")
+    return {"restaurants": hq.overview()}
 
 
 @router.post("/restaurants")
@@ -212,6 +248,10 @@ def update_restaurant(restaurant_id: str, body: RestaurantPatch, user_id: str = 
             fields[key] = fields[key].strip() or None  # an emptied field clears it
     _check_restaurant_fields(fields)
     updated = repository.update_restaurant(restaurant_id, fields)
+    if "status" in fields:  # Draft closes the phone line: drop the cached answer now
+        from app.pos import store_gate
+
+        store_gate.forget(restaurant["slug"])
     repository.bump_menu_version(restaurant_id)
     menu_cache.invalidate(restaurant["slug"])
     return {"restaurant": updated}
@@ -232,11 +272,34 @@ def create_dish(restaurant_id: str, body: DishIn, user_id: str = Depends(current
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+# What the restaurant's POS owns on a dish it sent: changed in the POS, mirrored here on the next sync or webhook.
+POS_OWNED_FIELDS = {"name", "price", "variants", "is_available", "category", "pos_item_id"}
+
+
+def _pos_item_id(restaurant_id: str, dish_id: str) -> str | None:
+    rows = (
+        db.get_client().table("dishes").select("pos_item_id").eq("restaurant_id", restaurant_id).eq("id", dish_id)
+        .limit(1).execute().data
+    )
+    return rows[0].get("pos_item_id") if rows else None
+
+
+def _refuse_pos_fields(restaurant_id: str, dish_id: str, payload: dict) -> None:
+    touched = sorted(POS_OWNED_FIELDS & payload.keys())
+    if touched and _pos_item_id(restaurant_id, dish_id):
+        raise HTTPException(
+            status_code=409,
+            detail=f"{', '.join(touched)} of this dish come from your POS (Petpooja): change them there",
+        )
+
+
 @router.patch("/restaurants/{restaurant_id}/dishes/{dish_id}")
 def update_dish(restaurant_id: str, dish_id: str, body: DishIn, user_id: str = Depends(current_user_id)) -> dict:
     restaurant = _restaurant_for(user_id, restaurant_id, editor=True)
+    payload = _payload(body)
+    _refuse_pos_fields(restaurant_id, dish_id, payload)
     try:
-        return service.save_dish(restaurant, dish_id, _payload(body))
+        return service.save_dish(restaurant, dish_id, payload)
     except service.MenuValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     except LookupError as exc:
@@ -246,6 +309,8 @@ def update_dish(restaurant_id: str, dish_id: str, body: DishIn, user_id: str = D
 @router.delete("/restaurants/{restaurant_id}/dishes/{dish_id}")
 def delete_dish(restaurant_id: str, dish_id: str, user_id: str = Depends(current_user_id)) -> dict:
     restaurant = _restaurant_for(user_id, restaurant_id, editor=True)
+    if _pos_item_id(restaurant_id, dish_id):
+        raise HTTPException(status_code=409, detail="This dish comes from your POS: remove it there and it disappears here")
     service.delete_dish(restaurant, dish_id)
     return {"deleted": dish_id}
 
@@ -263,6 +328,45 @@ def list_orders(restaurant_id: str, user_id: str = Depends(current_user_id)) -> 
     return {"orders": [owner_board.owner_order(o) for o in repository.list_orders(restaurant_id)]}
 
 
+@router.post("/restaurants/{restaurant_id}/orders/{order_id}/pos-retry")
+def retry_pos_order(restaurant_id: str, order_id: str, user_id: str = Depends(current_user_id)) -> dict:
+    """Send an order to the restaurant's POS (Petpooja) again, after it failed."""
+    _restaurant_for(user_id, restaurant_id)
+    from app.pos.petpooja import orders as pos_orders
+
+    rows = db.get_client().table("orders").select("id, restaurant_id, pos_relay_state").eq("id", order_id).limit(1).execute().data
+    if not rows or rows[0]["restaurant_id"] != restaurant_id:
+        raise HTTPException(status_code=404, detail="No such order")
+    if rows[0].get("pos_relay_state") == "sent":
+        return {"state": "sent"}
+    result = pos_orders.retry(order_id)
+    if result.get("state") != "sent":
+        raise HTTPException(status_code=502, detail=f"Petpooja didn't take it: {result.get('error') or result.get('state')}")
+    return result
+
+
+@router.get("/restaurants/{restaurant_id}/overview")
+def overview(restaurant_id: str, days: int = 30, user_id: str = Depends(current_user_id)) -> dict:
+    """The Overview tab: what Sarthi did for the restaurant over `days`, against the period before."""
+    from app import owner_overview
+
+    restaurant = _restaurant_for(user_id, restaurant_id)
+    return owner_overview.build(restaurant, days=min(max(days, 1), 90))
+
+
+@router.get("/restaurants/{restaurant_id}/pos")
+def pos_status(restaurant_id: str, user_id: str = Depends(current_user_id)) -> dict:
+    """Is the restaurant on a POS, and is it in sync? Never the credentials."""
+    _restaurant_for(user_id, restaurant_id)
+    rows = (
+        db.get_client().table("pos_integrations")
+        .select("provider, environment, status, last_menu_sync_at, menu_sync_state, store_open, store_reopens_at, last_error")
+        .eq("restaurant_id", restaurant_id).execute().data
+    )
+    rows.sort(key=lambda r: (r["environment"] != "production", r["status"] != "live"))
+    return {"integration": rows[0] if rows else None}
+
+
 @router.get("/restaurants/{restaurant_id}/board")
 def calls_board(restaurant_id: str, user_id: str = Depends(current_user_id)) -> dict:
     """Orders with who placed them, their requests and the call; carts callers left; drop-off numbers."""
@@ -274,6 +378,7 @@ class AgentSettingsIn(BaseModel):
     alert_whatsapp: str | None = None
     upi_id: str | None = None
     upi_payee_name: str | None = None
+    cod_available: bool | None = None
 
 
 @router.get("/restaurants/{restaurant_id}/agent")
@@ -289,7 +394,7 @@ def save_agent_settings(restaurant_id: str, body: AgentSettingsIn, user_id: str 
     try:
         return agent_config.update(
             restaurant, rules=body.rules, alert_whatsapp=body.alert_whatsapp,
-            upi_id=body.upi_id, upi_payee_name=body.upi_payee_name,
+            upi_id=body.upi_id, upi_payee_name=body.upi_payee_name, cod_available=body.cod_available,
         )
     except agent_config.ConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

@@ -13,6 +13,7 @@ import type { CartLine } from "@/lib/api";
 import {
   fetchCallDetail,
   fetchCallsBoard,
+  retryPosOrder,
   type BoardCustomer,
   type BoardOrder,
   type CallsBoard,
@@ -104,6 +105,75 @@ function Summary({ funnel }: { funnel: FunnelDay[] }) {
         value={String(sum(funnel, "dropped_carts"))}
         hint={`${formatPrice(sum(funnel, "dropped_value"))} in their carts, last 30 days`}
       />
+    </div>
+  );
+}
+
+const POS_STATUS: Record<string, string> = {
+  placed: "Waiting for the kitchen",
+  accepted: "Accepted",
+  food_ready: "Food ready",
+  dispatched: "Out for delivery",
+  delivered: "Delivered",
+  cancelled: "Cancelled",
+};
+
+/** Where the order stands in the restaurant's POS (Petpooja), with a Retry when sending it failed. */
+function PosStatus({ order, restaurantId }: { order: BoardOrder; restaurantId?: string }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const state = order.pos_relay_state;
+  if (!state || state === "skipped") return null;
+
+  let label: string;
+  let tone = "text-muted-foreground";
+  if (state === "sent") {
+    label = POS_STATUS[order.pos_status ?? "placed"] ?? (order.pos_status ?? "Sent").replace(/_/g, " ");
+    if (order.pos_status === "cancelled") tone = "text-destructive";
+    else if (order.pos_status && order.pos_status !== "placed") tone = "text-emerald-600 dark:text-emerald-400";
+  } else if (state === "failed") {
+    label = "Not sent";
+    tone = "text-destructive";
+  } else {
+    label = "Sending…";
+  }
+  const prep = order.pos_meta?.minimum_prep_time;
+  const cancelReason = order.pos_meta?.cancel_reason;
+
+  return (
+    <div className="mt-1 rounded-md border px-2 py-1 text-xs">
+      <span className="font-medium">Petpooja:</span> <span className={tone}>{label}</span>
+      {state === "sent" && order.pos_order_id && (
+        <span className="text-muted-foreground"> · #{order.pos_order_id}</span>
+      )}
+      {prep ? <span className="block text-muted-foreground">Ready in ~{prep} min</span> : null}
+      {cancelReason && <span className="block text-muted-foreground">{cancelReason}</span>}
+      {state === "failed" && order.pos_error && (
+        <span className="block max-w-56 text-muted-foreground">{order.pos_error}</span>
+      )}
+      {state === "failed" && restaurantId && (
+        <Button
+          size="sm"
+          variant="outline"
+          className="mt-1 h-6 text-xs"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setNote(null);
+            try {
+              await retryPosOrder(restaurantId, order.id);
+              setNote("Sent. It updates in a few seconds.");
+            } catch (err) {
+              setNote((err as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Sending…" : "Retry"}
+        </Button>
+      )}
+      {note && <span className="block text-muted-foreground">{note}</span>}
     </div>
   );
 }
@@ -205,6 +275,7 @@ export function CallsBoardView({
                       {o.payment_status && (
                         <span className="text-xs text-muted-foreground capitalize">{o.payment_status}</span>
                       )}
+                      <PosStatus order={o} restaurantId={restaurantId} />
                       {o.call?.outcome && (
                         <span className="text-xs text-muted-foreground">Call: {CALL_OUTCOME[o.call.outcome] ?? o.call.outcome}</span>
                       )}

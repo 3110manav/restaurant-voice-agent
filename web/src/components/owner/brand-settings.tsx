@@ -43,7 +43,11 @@ function Choice<T extends string>({
   );
 }
 
-/** The guest page's look, payment and review settings, with a live preview of the welcome card. */
+// The table-QR pilot is parked: its payment, GST and table-time fields come back with NEXT_PUBLIC_TABLE_PILOT=1.
+// UPI and how guests pay for phone orders live in one place only: AI agent > Phone, WhatsApp & payment.
+const TABLE_PILOT = process.env.NEXT_PUBLIC_TABLE_PILOT === "1";
+
+/** The guest page's look and the Google review link, with a live preview of the welcome card. */
 export function BrandSettings({ restaurant, onChanged }: { restaurant: OwnerRestaurant; onChanged: () => Promise<void> }) {
   const [form, setForm] = useState({
     logo_url: restaurant.logo_url ?? "",
@@ -71,12 +75,21 @@ export function BrandSettings({ restaurant, onChanged }: { restaurant: OwnerRest
     setSaving(true);
     setMessage(null);
     try {
-      await updateRestaurant(restaurant.id, {
-        ...form,
-        gst_rate: Number(form.gst_rate),
-        baseline_turn_minutes: form.baseline_turn_minutes ? Number(form.baseline_turn_minutes) : undefined,
-      });
-      setMessage("Saved. Guests see it on their next scan.");
+      const { upi_id, upi_payee_name, upi_is_merchant, gst_rate, baseline_turn_minutes, ...shared } = form;
+      await updateRestaurant(
+        restaurant.id,
+        TABLE_PILOT
+          ? {
+              ...shared,
+              upi_id,
+              upi_payee_name,
+              upi_is_merchant,
+              gst_rate: Number(gst_rate),
+              baseline_turn_minutes: baseline_turn_minutes ? Number(baseline_turn_minutes) : undefined,
+            }
+          : shared
+      );
+      setMessage("Saved.");
       await onChanged();
     } catch (err) {
       setMessage((err as Error).message);
@@ -88,8 +101,8 @@ export function BrandSettings({ restaurant, onChanged }: { restaurant: OwnerRest
   return (
     <Card className="lg:col-span-2">
       <CardHeader>
-        <CardTitle>Guest page look, payments and reviews</CardTitle>
-        <CardDescription>Guests see your name and look. Sarthi stays in the background.</CardDescription>
+        <CardTitle>{TABLE_PILOT ? "Guest page look, payments and reviews" : "Look and reviews"}</CardTitle>
+        <CardDescription>Your guest page&apos;s look, and the Google review link guests get after delivery.</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={save} className="grid gap-6 lg:grid-cols-[1fr_280px]">
@@ -120,6 +133,8 @@ export function BrandSettings({ restaurant, onChanged }: { restaurant: OwnerRest
               options={[{ value: "modern", label: "Modern" }, { value: "classic", label: "Classic" }, { value: "bold", label: "Bold" }]}
               onChange={(v) => set("heading_style", v)}
             />
+            {TABLE_PILOT && (
+              <>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1 text-sm">
                 <span className="font-medium">Business UPI ID</span>
@@ -137,10 +152,17 @@ export function BrandSettings({ restaurant, onChanged }: { restaurant: OwnerRest
             <p className="-mt-2 text-xs text-muted-foreground">
               Without a UPI ID, guests are asked to pay at the counter. Staff confirm each payment on the Tonight screen.
             </p>
+              </>
+            )}
             <label className="flex flex-col gap-1 text-sm">
               <span className="font-medium">Google review link</span>
               <Input value={form.google_review_url} placeholder="https://g.page/r/…" onChange={(e) => set("google_review_url", e.target.value)} />
             </label>
+            <p className="-mt-2 text-xs text-muted-foreground">
+              After delivery, the guest&apos;s last WhatsApp message thanks them and asks for a quick review here. Leave it
+              empty and the message just thanks them.
+            </p>
+            {TABLE_PILOT && (
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="flex flex-col gap-1 text-sm">
                 <span className="font-medium">GST on the bill (%)</span>
@@ -158,9 +180,10 @@ export function BrandSettings({ restaurant, onChanged }: { restaurant: OwnerRest
                 />
               </label>
             </div>
+            )}
             <div className="flex items-center gap-3">
               <Button type="submit" disabled={saving}>
-                {saving ? "Saving…" : "Save look and payments"}
+                {saving ? "Saving…" : "Save"}
               </Button>
               {message && <span className="text-sm text-muted-foreground">{message}</span>}
             </div>
