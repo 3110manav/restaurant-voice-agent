@@ -108,6 +108,11 @@ class PhoneOrder:
         """Whether the bill carries a UPI QR. A store without a UPI ID is paid on delivery or at pickup."""
         return bool(self.store.get("upi_id") and self.store.get("upi_payee_name"))
 
+    @property
+    def pay_first(self) -> bool:
+        """The restaurant takes no cash on delivery: the guest pays by UPI, replies DONE, then it accepts."""
+        return self.takes_upi and self.store.get("cod_available") is False
+
     def start_turn(self, language: str) -> None:
         self.language = language
         self.turn += 1
@@ -405,6 +410,7 @@ class PhoneOrder:
             "address": self.address if self.order_type == "delivery" else None,
             "language": self.language,
             "payment_ref": _payment_ref(),
+            "payment_mode": "upi_first" if self.pay_first else "cod",
             "pay_token": secrets.token_urlsafe(16),
         }
         uri = upi.payment_uri(self.store, order["total"], order["payment_ref"]) if self.takes_upi else None
@@ -444,9 +450,19 @@ class PhoneOrder:
             )
             return "The order could NOT be saved because of a system problem. The store will call them back."
         self.order_id = order["id"]
+        try:  # not in place_phone_order's columns: saved right after it
+            repository.set_order_fields(order["id"], {"payment_mode": order["payment_mode"]})
+        except Exception:
+            logger.exception("couldn't record the payment mode of order %s", order["id"])
         outbox.flush_in_background()
         pos_orders.after_order_placed(order)  # to the restaurant's POS, if it is connected and live
-        if not self.whatsapp:
+        if self.whatsapp and self.pay_first:
+            self._say(
+                "ऑर्डर नोट हो गया। व्हाट्सएप पर UPI ID भेजी है: पेमेंट करके DONE लिख दीजिए, फिर रेस्टोरेंट ऑर्डर कन्फ़र्म करेगा। धन्यवाद!",
+                "Your order is noted. The UPI ID is on WhatsApp: please pay and reply DONE, and the restaurant will "
+                "confirm your order. Thank you!",
+            )
+        elif not self.whatsapp:
             self._say("ऑर्डर पक्का हो गया। दुकान आपका ऑर्डर तैयार करेगी। धन्यवाद!", "Your order is placed, and the store will prepare it. Thank you!")
         elif self.takes_upi:
             self._say(

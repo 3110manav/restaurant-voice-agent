@@ -76,3 +76,20 @@ def test_an_order_in_progress_keeps_the_chat_with_its_restaurant(fake):
 def test_after_delivery_or_a_day_sarthi_takes_over_again(fake, extra):
     _order(fake, **extra)
     assert concierge.reply(GUEST, text("hi"))["type"] == "list"
+
+
+def test_a_pay_first_guest_saying_done_is_thanked_and_the_owner_asked_to_check(fake):
+    order = _order(fake, payment_mode="upi_first", pos_status="placed", total=523.95, pos_meta={})
+    answer = concierge.reply(GUEST, text("Done ✅"))
+    assert "Thank you" in answer["text"] and "check the payment and accept" in answer["text"]
+    assert order["pos_meta"]["payment_claimed_at"]
+    alert = fake.tables["message_outbox"][0]
+    assert alert["recipient"] == "919800000000" and "says they've paid Rs 523.95" in alert["body"]["text"]
+    concierge.reply(GUEST, text("done"))  # said twice: the owner is asked once
+    assert len(fake.tables["message_outbox"]) == 1 and "requests" not in fake.tables  # no support ticket for it
+
+
+def test_done_after_acceptance_is_just_a_message(fake):
+    _order(fake, payment_mode="upi_first", pos_status="accepted", pos_meta={})
+    answer = concierge.reply(GUEST, text("done"))
+    assert "being prepared" in answer["text"]

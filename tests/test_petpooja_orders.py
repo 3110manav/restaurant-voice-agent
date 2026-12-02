@@ -307,3 +307,26 @@ def test_paid_orders_have_no_cash_to_collect_and_addon_groups_are_numbers():
     assert details["payment_type"] == "ONLINE" and "collect_cash" not in details
     addon = payload["orderinfo"]["OrderInfo"]["OrderItem"]["details"][0]["AddonItem"]["details"][0]
     assert addon["group_id"] == 135699
+
+
+def test_pay_first_orders_go_to_petpooja_as_online():
+    payload, _ = order_payload.build(
+        order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 220, "quantity": 1}], payment_mode="upi_first"),
+        ctx(), Creds, "https://cb", NOW)
+    details = payload["orderinfo"]["OrderInfo"]["Order"]["details"]
+    assert details["payment_type"] == "ONLINE" and "collect_cash" not in details
+
+
+def test_pay_first_bill_and_review_message(monkeypatch):
+    from app.phone import journey, messages
+
+    monkeypatch.delenv("WHATSAPP_JOURNEY_TEMPLATES", raising=False)
+    order_row = {"payment_ref": "QWERTY", "items": [{"name": "Paneer Tikka", "price": 220, "quantity": 1}], "total": 231,
+                 "order_type": "pickup", "customer_name": "Asha", "payment_mode": "upi_first"}
+    store = {"name": "Fusion", "upi_id": "fusion@okhdfcbank", "upi_payee_name": "Fusion Kitchen"}
+    bill = messages.customer_bill(order_row, store, "upi://pay", None)["text"]
+    assert "please pay ₹231 by UPI to fusion@okhdfcbank (Fusion Kitchen) with QWERTY in the note, then reply DONE" in bill
+    cod = messages.customer_bill({**order_row, "payment_mode": "cod"}, store, "upi://pay", None)["text"]
+    assert "Pay on delivery, or by UPI" in cod and "DONE" not in cod
+    kind, body = journey.status_message(order_row, "delivered", {"google_review_url": "https://g.page/r/fusion/review"}, "Fusion")
+    assert "Thanks for having us, Asha" in body["text"] and "https://g.page/r/fusion/review" in body["text"]

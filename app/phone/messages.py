@@ -100,9 +100,19 @@ def customer_bill(order: dict, store: dict, upi_uri: str | None, pay_link: str |
     # The UPI ID as text, not a QR image: a guest pays from any UPI app by pasting it, and a text bill is what a
     # WhatsApp template can carry once the guest's 24-hour window has closed.
     upi_id, payee = store.get("upi_id"), store.get("upi_payee_name") or store["name"]
-    plain = {"type": "text", "text": f"{text}\n\nPay {total} by UPI to {upi_id} ({payee})\nPut order {order['payment_ref']} in the note.\n\nPowered by Sarthi AI"}
+    ref = order["payment_ref"]
+    if order.get("payment_mode") == "upi_first":
+        # No cash on delivery here: the guest pays first, says DONE, and the restaurant accepts once it sees the money.
+        plain = {"type": "text", "text": (
+            f"{text}\n\nTo confirm your order, please pay {total} by UPI to {upi_id} ({payee}) with {ref} in the "
+            f"note, then reply DONE here.\nThe restaurant will check the payment and accept your order.\n\n"
+            f"Powered by Sarthi AI")}
+        return journey.receipt_body(order, store["name"], plain, "", upi=f"{upi_id} ({payee})")
+    plain = {"type": "text", "text": (
+        f"{text}\n\nPay on delivery, or by UPI: {total} to {upi_id} ({payee}) with {ref} in the note.\n\n"
+        f"Powered by Sarthi AI")}
     return journey.receipt_body(order, store["name"], plain,
-                                f"Pay by UPI to {upi_id} ({payee}) with {order['payment_ref']} in the note.")
+                                f"Pay on delivery, or by UPI to {upi_id} ({payee}) with {ref} in the note.")
 
 
 def callback_alert(caller: str | None, reason: str, store_name: str, category: str = "", urgent: bool = False) -> dict:
