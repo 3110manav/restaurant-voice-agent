@@ -194,6 +194,15 @@ function WhatsAppNumbers({
         <CardDescription>Where calls come in, where you hear about orders, and how guests pay.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 text-sm">
+        {!calls && (
+          <div className="rounded-xl border border-amber-500/40 bg-amber-500/5 p-3">
+            <p className="font-medium">Start here: where should order alerts go?</p>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              Save the WhatsApp number below first. That sets up phone ordering for this restaurant, and then you can add
+              your UPI ID and choose how guests pay.
+            </p>
+          </div>
+        )}
         {calls && (
           <div className="flex flex-col gap-1">
             <span className={label}>Calls answered on</span>
