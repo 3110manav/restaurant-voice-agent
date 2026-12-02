@@ -706,7 +706,7 @@ class SamvaadSession:
         result = self._tool("remove_from_cart", {"name": name, "quantity": quantity, "variant": variant})
         after = {(line.get("id"), line.get("variant")): line["quantity"] for line in self.cart}
         self._carried -= {k for k in before if after.get(k, 0) < before[k]}  # the guest has now dealt with it
-        if key and not result.endswith("isn't in the cart."):
+        if key and "isn't in the cart" not in result and "could be any of" not in result:
             self._recent_changes[key] = time.monotonic()
         return self._reply(result)
 

@@ -106,8 +106,9 @@ export function MenuEditor({
           <p>
             <span className="font-medium">{fromPos} dishes come from {posName}.</span>{" "}
             <span className="text-muted-foreground">
-              Their names, prices, sizes and stock update by themselves when you change them in {posName}. Here you choose
-              what the waiter recommends (bestseller, new, promo note) and how each dish is described.
+              Their names, prices, sizes and stock update by themselves when you change them in {posName} (this page
+              refreshes every 15 seconds). Here you choose what the waiter recommends (bestseller, new, promo note) and how
+              each dish is described.
             </span>
           </p>
         </div>

@@ -248,6 +248,10 @@ def update_restaurant(restaurant_id: str, body: RestaurantPatch, user_id: str = 
             fields[key] = fields[key].strip() or None  # an emptied field clears it
     _check_restaurant_fields(fields)
     updated = repository.update_restaurant(restaurant_id, fields)
+    if "status" in fields:  # Draft closes the phone line: drop the cached answer now
+        from app.pos import store_gate
+
+        store_gate.forget(restaurant["slug"])
     repository.bump_menu_version(restaurant_id)
     menu_cache.invalidate(restaurant["slug"])
     return {"restaurant": updated}

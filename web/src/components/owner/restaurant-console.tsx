@@ -67,7 +67,7 @@ const ALL_SECTIONS: Section[] = [
   { key: "requests", label: "Table requests", icon: Table2, group: "Insights", table: true },
   { key: "menu", label: "Menu", icon: UtensilsCrossed, group: "Restaurant", managers: true },
   { key: "agent", label: "AI agent", icon: Bot, group: "Restaurant", managers: true },
-  { key: "settings", label: "Settings & QR", icon: Settings2, group: "Restaurant", managers: true },
+  { key: "settings", label: "Settings", icon: Settings2, group: "Restaurant", managers: true },
 ];
 
 // The table-QR pilot is parked while the product is phone ordering; build with NEXT_PUBLIC_TABLE_PILOT=1 to bring its tabs back.
@@ -186,6 +186,16 @@ function Console({ id, email }: { id: string; email: string }) {
       cancelled = true;
     };
   }, [id]);
+
+  // Stock and prices change from the POS at any time: while the menu is open, look again every 15 seconds.
+  useEffect(() => {
+    if (section !== "menu") return;
+    const timer = setInterval(() => {
+      fetchOwnerMenu(id).then(setMenu).catch(() => undefined);
+      fetchPosInfo(id).then(setPos).catch(() => undefined);
+    }, 15000);
+    return () => clearInterval(timer);
+  }, [section, id]);
 
   if (error) {
     return (
@@ -363,7 +373,7 @@ function Console({ id, email }: { id: string; email: string }) {
               {current.key === "customers" && <CustomersTab restaurant={restaurant} />}
               {current.key === "conversations" && <ConversationsTab restaurant={restaurant} />}
               {current.key === "report" && <ReportTab restaurant={restaurant} />}
-              {current.key === "settings" && <SettingsTab restaurant={restaurant} onChanged={reload} />}
+              {current.key === "settings" && <SettingsTab restaurant={restaurant} onChanged={reload} readOnly={hq} />}
             </>
           )}
         </main>

@@ -1,5 +1,5 @@
-"""Is a restaurant switched off from its POS ("store off" in Petpooja)? Read by app/phone/hours.py, so a POS
-closure closes the phone line exactly like the opening hours do.
+"""Is a restaurant switched off: from its POS ("store off" in Petpooja), or set to Draft by its owner? Read by
+app/phone/hours.py, so either closes the phone line exactly like the opening hours do.
 
 Cached for a short while per restaurant: the agent asks on every turn and the answer rarely changes. A database
 hiccup counts as open — the POS gate must never take a working line down by itself.
@@ -22,6 +22,9 @@ def _lookup(restaurant_slug: str) -> tuple[bool, datetime | None]:
     client = db.get_client()
     if client is None:
         return False, None
+    restaurant = client.table("restaurants").select("status").eq("slug", restaurant_slug).limit(1).execute().data
+    if restaurant and restaurant[0].get("status") == "draft":
+        return True, None  # the owner hasn't made it live (Settings > Restaurant status)
     rows = (
         client.table("pos_integrations")
         .select("store_open, store_reopens_at, restaurants!inner(slug)")
