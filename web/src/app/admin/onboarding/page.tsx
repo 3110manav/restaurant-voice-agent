@@ -862,7 +862,6 @@ function IntegrationDetail({
 }) {
   const [tab, setTab] = useState<Tab>("Overview");
   const [summary, setSummary] = useState<MenuSummary | null>(null);
-  const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadSummary = useCallback(async () => {
@@ -883,24 +882,6 @@ function IntegrationDetail({
     };
   }, [api, integration.id]);
 
-  async function syncMenu() {
-    setSyncing(true);
-    setError(null);
-    try {
-      await api(`integrations/${integration.id}/sync-menu`, "POST");
-      // The import runs after the reply: look again a few times.
-      for (const delay of [4000, 8000, 15000]) {
-        await new Promise((r) => setTimeout(r, delay));
-        onChanged();
-        await loadSummary();
-      }
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setSyncing(false);
-    }
-  }
-
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -918,9 +899,10 @@ function IntegrationDetail({
           <Button variant="outline" size="sm" onClick={() => { onChanged(); loadSummary(); }}>
             Refresh
           </Button>
-          <Button size="sm" disabled={syncing || integration.menu_sync_state === "running"} onClick={syncMenu}>
-            {syncing || integration.menu_sync_state === "running" ? "Syncing…" : "Sync menu now"}
-          </Button>
+          {/* Petpooja deprecated Fetch Menu (2 Dec): the menu arrives when "Menu Trigger" is pressed in Petpooja. */}
+          <span className="self-center text-xs text-muted-foreground">
+            {integration.menu_sync_state === "running" ? "Importing the menu…" : "Menu updates come from Petpooja's Menu Trigger"}
+          </span>
         </div>
       </div>
 

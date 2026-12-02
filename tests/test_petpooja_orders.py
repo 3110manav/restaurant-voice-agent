@@ -62,6 +62,7 @@ def test_items_and_tax():
     assert [t["amount"] for t in item["item_tax"]] == ["11.00", "11.00"]  # 440 x 2.5%
     details = info["Order"]["details"]
     assert details["order_type"] == "H" and details["payment_type"] == "COD"
+    assert details["collect_cash"] == "462.00"  # Petpooja review: COD carries the cash to collect = total
     assert details["tax_total"] == "22.00" and details["total"] == "462.00"
     assert details["preorder_date"] == "2026-12-01" and details["preorder_time"] == "14:00:00"
     assert info["Customer"]["details"]["phone"] == "9876543210"
@@ -294,3 +295,15 @@ def test_status_updates_message_the_guest_once_per_step(live, monkeypatch):
     orders.relay(test_row["id"])
     orders.apply_callback({"restID": "f871uxkp", "orderID": "TESTX1", "status": "1"}, crypto.sign("TESTX1"), None)
     assert queued == []  # certification orders never message anyone
+
+
+def test_paid_orders_have_no_cash_to_collect_and_addon_groups_are_numbers():
+    c = ctx()
+    c["addons"]["a1"]["pos_group_id"] = "135699"
+    payload, _ = order_payload.build(
+        order([{"id": "d-pizza", "name": "Pizza", "price": 450, "quantity": 1, "variant": "Large",
+                "addons": [{"pos_addon_id": "a1"}]}], payment_status="paid"), c, Creds, "https://cb", NOW)
+    details = payload["orderinfo"]["OrderInfo"]["Order"]["details"]
+    assert details["payment_type"] == "ONLINE" and "collect_cash" not in details
+    addon = payload["orderinfo"]["OrderInfo"]["OrderItem"]["details"][0]["AddonItem"]["details"][0]
+    assert addon["group_id"] == 135699
