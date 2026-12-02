@@ -397,7 +397,7 @@ def build_tools(
             if len(candidates) > 1:
                 note({"type": "problem"})
                 return (f"'{name}' could be any of: {'; '.join(_line_label(l) for l in candidates)}. "
-                        "Ask the guest which one, then call remove_from_cart with that exact name.")
+                        "Ask the customer which one, then call remove_from_cart with that exact name.")
         for line in candidates[:1]:
             line["quantity"] -= quantity
             remaining = max(line["quantity"], 0)
@@ -427,7 +427,7 @@ def build_tools(
         ] or _loose_matches(cart, name, variant)
         if len(candidates) > 1 and not any(wanted == l["name"].lower() for l in candidates):
             return (f"'{name}' could be any of: {'; '.join(_line_label(l) for l in candidates)}. "
-                    "Ask the guest which one, then call add_note with that exact name.")
+                    "Ask the customer which one, then call add_note with that exact name.")
         for line in candidates[:1]:
             if placed is not None and any(
                 sent["id"] == line["id"] and (sent.get("variant") or "") == (line.get("variant") or "") for sent in placed()
