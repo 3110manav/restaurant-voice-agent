@@ -1,8 +1,8 @@
-"""Menu imports as jobs: from a push payload, or fetched from Petpooja on demand (the admin's "Sync menu now")."""
+"""Menu imports as jobs, from Petpooja's menu push. (Its Fetch Menu API is deprecated: Petpooja, 2 Dec — push only.)"""
 import logging
 
 from app.pos import repository
-from app.pos.petpooja import client, sync
+from app.pos.petpooja import sync
 from app.pos.petpooja.parse import MenuParseError, parse_menu
 
 logger = logging.getLogger("sarthi.pos.petpooja")
@@ -27,18 +27,3 @@ def apply_payload(integration: dict, payload: dict, kind: str) -> dict | None:
     embedding = sync._embed(integration["restaurant_id"])
     sync.log_event(integration["id"], "embedding", integration["pos_restaurant_id"], None, "applied", embedding)
     return {**result, "embedding": embedding}
-
-
-def fetch_and_apply(integration_id: str) -> dict | None:
-    integration = repository.get_integration(integration_id)
-    if integration is None:
-        return None
-    try:
-        payload = client.fetch_menu(repository.get_credentials(integration_id))
-    except Exception as exc:
-        detail = str(exc) if isinstance(exc, client.PetpoojaError) else repr(exc)
-        sync.log_event(integration_id, "fetchmenu", integration["pos_restaurant_id"], None, "failed", detail)
-        repository.update_integration(integration_id, {"last_error": f"fetch menu: {detail}"[:500]}, {})
-        return None
-    sync.log_event(integration_id, "fetchmenu", integration["pos_restaurant_id"], payload, "received")
-    return apply_payload(integration, payload, "fetchmenu")

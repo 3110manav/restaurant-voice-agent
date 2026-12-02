@@ -33,6 +33,14 @@ def _rate_text(rate: float) -> str:
     return f"{rate:g}"
 
 
+def _int_id(value):
+    """Petpooja wants add-on group ids as numbers (2 Dec review); keep the text if one isn't numeric."""
+    try:
+        return int(str(value).strip())
+    except (TypeError, ValueError):
+        return value
+
+
 def _phone10(raw: str | None) -> str:
     digits = "".join(ch for ch in str(raw or "") if ch.isdigit())
     return digits[-10:] if len(digits) >= 10 else digits
@@ -156,7 +164,7 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
             "AddonItem": {
                 "details": [
                     {"id": a["pos_addon_id"], "name": a["name"], "group_name": a["group_name"],
-                     "group_id": a["pos_group_id"], "price": s2(a["price"]), "quantity": str(a["quantity"])}
+                     "group_id": _int_id(a["pos_group_id"]), "price": s2(a["price"]), "quantity": str(a["quantity"])}
                     for a in l["addons"]
                 ]
             },
@@ -226,6 +234,8 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
         "created_on": now.strftime("%Y-%m-%d %H:%M:%S"),
         "enable_delivery": 1,
         "callback_url": callback_url,
+        # Petpooja (2 Dec review): a cash-on-delivery order carries the amount to collect, equal to the total.
+        **({"collect_cash": s2(total)} if order.get("payment_status") != "paid" else {}),
     }
     payload = {
         "app_key": creds.app_key,

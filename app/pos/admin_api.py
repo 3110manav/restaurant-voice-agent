@@ -9,14 +9,13 @@ import os
 import re
 from typing import Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app import db
 from app.admin_auth import require_admin
 from app.menu import repository as menu_repository
 from app.pos import crypto, repository
-from app.pos.petpooja import jobs as petpooja_jobs
 from app.pos.petpooja import order_payload as petpooja_payload
 from app.pos.petpooja import orders as petpooja_orders
 
@@ -246,20 +245,6 @@ def rotate_webhook_token(integration_id: str) -> dict:
 def events(integration_id: str) -> dict:
     _require_db()
     return {"events": repository.list_events(integration_id)}
-
-
-@router.post("/integrations/{integration_id}/sync-menu", status_code=202)
-def sync_menu(integration_id: str, background: BackgroundTasks) -> dict:
-    """Fetch the restaurant's current menu from the POS and import it, after this response."""
-    _require_db()
-    _require_crypto()
-    integration = repository.get_integration(integration_id)
-    if integration is None:
-        raise HTTPException(status_code=404, detail="No such POS integration")
-    if integration.get("menu_sync_state") == "running":
-        raise HTTPException(status_code=409, detail="A menu import is already running")
-    background.add_task(petpooja_jobs.fetch_and_apply, integration_id)
-    return {"started": True}
 
 
 @router.get("/integrations/{integration_id}/menu")
