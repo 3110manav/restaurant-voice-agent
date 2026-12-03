@@ -55,14 +55,14 @@ def _totals(order: dict) -> str:
     """Total, with the food, GST and charges above it when the restaurant's POS bills them."""
     bill = order.get("bill")
     if not bill or not (bill.get("tax") or bill.get("packing") or bill.get("delivery") or bill.get("service")):
-        return f"Total: {_money(float(order['total']))}"
+        return f"*Total: {_money(float(order['total']))}*"
     lines = [f"Food: {_money(bill['core'] + bill.get('discount', 0))}"]
     if bill.get("discount"):
         lines.append(f"Discount: -{_money(bill['discount'])}")
     for label, key in (("GST", "tax"), ("Packing", "packing"), ("Delivery", "delivery"), ("Service charge", "service")):
         if bill.get(key):
             lines.append(f"{label}: {_money(bill[key])}")
-    lines.append(f"Total: {_money(float(order['total']))}")
+    lines.append(f"*Total: {_money(float(order['total']))}*")
     return "\n".join(lines)
 
 
@@ -90,12 +90,12 @@ def customer_bill(order: dict, store: dict, upi_uri: str | None, pay_link: str |
     from app.phone import journey
 
     total = _money(float(order["total"]))
-    # Sarthi's number sends on the restaurant's behalf, so it says who it is before the bill.
+    # Sarthi's number sends on the restaurant's behalf: a warm hello and the order. No disclaimers.
     first = english(order.get("customer_name") or "").split()
-    hello = f"Hi {first[0] if first else 'there'}, this is Team Sarthi. We take phone orders for {store['name']}. Here is your order:"
-    text = f"{hello}\n\n{store['name']}\nOrder {order['payment_ref']}\n\n{_item_lines(order)}\n\n{_totals(order)}\n{_fulfilment(order)}"
+    hello = f"Hi {first[0] if first else 'there'}, thank you for ordering from *{store['name']}*! 🙏"
+    text = f"{hello}\n\n*Order {order['payment_ref']}*\n{_item_lines(order)}\n\n{_totals(order)}\n{_fulfilment(order)}"
     if not upi_uri:  # a store without UPI set up: the bill is paid on delivery or at pickup
-        plain = {"type": "text", "text": f"{text}\n\nPay on delivery or at pickup.\n\nPowered by Sarthi AI"}
+        plain = {"type": "text", "text": f"{text}\n\n*Pay on delivery or at pickup.*\n\nPowered by Sarthi AI"}
         return journey.receipt_body(order, store["name"], plain, "Pay on delivery or at pickup.")
     # The UPI ID as text, not a QR image: a guest pays from any UPI app by pasting it, and a text bill is what a
     # WhatsApp template can carry once the guest's 24-hour window has closed.
@@ -104,12 +104,12 @@ def customer_bill(order: dict, store: dict, upi_uri: str | None, pay_link: str |
     if order.get("payment_mode") == "upi_first":
         # No cash on delivery here: the guest pays first, says DONE, and the restaurant accepts once it sees the money.
         plain = {"type": "text", "text": (
-            f"{text}\n\nTo confirm your order, please pay {total} by UPI to {upi_id} ({payee}) with {ref} in the "
-            f"note, then reply DONE here.\nThe restaurant will check the payment and accept your order.\n\n"
+            f"{text}\n\n*To confirm your order, please pay {total} by UPI to {upi_id} ({payee})* with {ref} in the "
+            f"note, then reply *DONE* here. The restaurant will check the payment and accept your order.\n\n"
             f"Powered by Sarthi AI")}
         return journey.receipt_body(order, store["name"], plain, "", upi=f"{upi_id} ({payee})")
     plain = {"type": "text", "text": (
-        f"{text}\n\nPay on delivery, or by UPI: {total} to {upi_id} ({payee}) with {ref} in the note.\n\n"
+        f"{text}\n\n*Pay on delivery*, or by UPI: {total} to {upi_id} ({payee}) with {ref} in the note.\n\n"
         f"Powered by Sarthi AI")}
     return journey.receipt_body(order, store["name"], plain,
                                 f"Pay on delivery, or by UPI to {upi_id} ({payee}) with {ref} in the note.")

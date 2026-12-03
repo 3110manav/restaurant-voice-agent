@@ -124,8 +124,8 @@ def _payment_claimed(phone: str, order: dict, restaurant: str) -> dict:
                 logger.warning("couldn't start the outbox flush", exc_info=True)
     return {
         "type": "text",
-        "text": (f"Thank you! We've told {restaurant} you've paid for order {order['payment_ref']}. They'll check the "
-                 f"payment and accept your order, and you'll get a message here as soon as they do."),
+        "text": (f"Thank you! We've told *{restaurant}* that you've paid for order *{order['payment_ref']}*. They'll "
+                 f"check the payment and accept your order, and you'll get a message here as soon as they do."),
     }
 
 
@@ -163,8 +163,8 @@ def _about_order(phone: str, order: dict, text: str) -> dict:
                 logger.warning("couldn't start the outbox flush", exc_info=True)
     return {
         "type": "text",
-        "text": (f"Hi! This is Team Sarthi for {restaurant}. Your order {order['payment_ref']} is {where}. "
-                 f"I've passed your message to {restaurant}, and they'll get back to you here soon."),
+        "text": (f"Hi! Your order *{order['payment_ref']}* from *{restaurant}* is {where}. We've passed your message "
+                 f"to the restaurant."),
     }
 
 
