@@ -180,6 +180,8 @@ class SamvaadSession:
         # sets its quantity instead of adding to it, so "do Paneer Biryani" is 2, not 2 + 2 (a real call: 13:29).
         self._carried: set[tuple] = set()
         self._address_hinted = False
+        # Each tool Samvaad called on this call, newest last, for the browser test page (capped: see log_tool)
+        self.tool_log: list[dict] = []
         # A dropped call's cart, offered and waiting for the guest's answer ("continue" or "new"). Nothing in it is in
         # the cart until they say continue, and dishes they name before answering wait in _held.
         self._pending: dict | None = None
@@ -239,6 +241,26 @@ class SamvaadSession:
 
     def _tool(self, name: str, args: dict) -> str:
         return self._tools[name].invoke(args)
+
+    TOOL_LOG_MAX = 60
+
+    def log_tool(self, tool: str, args: dict, result: dict | None, ms: int, failed: bool = False) -> None:
+        """One tool call for the browser test page: what Kabir asked for and what it was told. Kept in memory with
+        the session only; long text is cut so a menu search doesn't bloat it."""
+        def short(value):
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+            return text if len(text) <= 240 else text[:240] + "…"
+
+        reply = (result or {}).get("result") or (result or {}).get("say") or ""
+        self.tool_log.append({
+            "tool": tool,
+            "args": {k: short(v) for k, v in args.items()},
+            "result": short(reply) if reply else "",
+            "ms": ms,
+            "failed": failed,
+            "at": time.time(),
+        })
+        del self.tool_log[: -self.TOOL_LOG_MAX]
 
     def snapshot(self) -> dict:
         total = sum(line["price"] * line["quantity"] for line in self.cart)
@@ -397,7 +419,9 @@ class SamvaadSession:
 
     @staticmethod
     def _choice(choice: str) -> str | None:
-        said = f" {' '.join(re.sub(r'[,.!?;:।॥\"\'()\-]', ' ', (choice or '').lower()).split())} "
+        # Cleaned outside the f-string: a backslash inside an f-string expression is a SyntaxError before Python 3.12.
+        cleaned = re.sub(r"[,.!?;:।॥\"'()\-]", " ", (choice or "").lower())
+        said = f" {' '.join(cleaned.split())} "
         if any(f" {w} " in said or w in said and not w.isascii() for w in _NEW_WORDS):
             return "new"
         if any(f" {w} " in said or w in said and not w.isascii() for w in _CONTINUE_WORDS):

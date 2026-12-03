@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Phone, PhoneOff, ShoppingBag } from "lucide-react";
+import { Clock, Phone, PhoneOff, ShoppingBag, Wrench } from "lucide-react";
 import { AgentState, BrowserAudioInterface, ConversationAgent, InteractionType } from "sarvam-conv-ai-sdk/browser";
 
 import { Button } from "@/components/ui/button";
@@ -39,11 +39,36 @@ interface CartLine {
   variant?: string;
 }
 
+interface ToolCall {
+  tool: string;
+  args: Record<string, string>;
+  result: string;
+  ms: number;
+  failed: boolean;
+  at: number; // unix seconds, from the backend
+}
+
 interface LiveCart {
   active: boolean;
   cart: CartLine[];
   cart_total: string;
   order_placed: boolean;
+  tools?: ToolCall[];
+}
+
+// Sarvam Voice Agents, pay as you go: ₹3.50 a minute for the agent, browser or phone (Dec 2026 price list).
+// Phone calls add telephony on top; the browser has none. An estimate only: Sarvam's dashboard has the bill.
+const RUPEES_PER_MINUTE = 3.5;
+
+function clock(seconds: number): string {
+  const m = Math.floor(seconds / 60);
+  const s = Math.floor(seconds % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function storeFromUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get("store");
 }
 
 interface Line {
@@ -90,18 +115,34 @@ export function SarvamCall() {
   const [error, setError] = useState<string | null>(null);
   const [lines, setLines] = useState<Line[]>([]);
   const [cart, setCart] = useState<LiveCart | null>(null);
+  // When the call connected, and how long it has run (kept after hanging up, so the last call's length shows).
+  const [startedAt, setStartedAt] = useState<number | null>(null);
+  const [seconds, setSeconds] = useState(0);
   const agentRef = useRef<ConversationAgent | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
+  const toolsRef = useRef<HTMLOListElement | null>(null);
 
   useEffect(() => {
     fetch("/api/sarvam/config")
       .then((r) => r.json())
       .then((data: SarvamConfig) => {
         setConfig(data);
-        if (data.stores?.length) setStore(data.stores[0].slug);
+        // ?store=<slug> picks the restaurant, so a link can open straight on one; otherwise the first.
+        const wanted = storeFromUrl();
+        const pick = data.stores?.find((s) => s.slug === wanted) ?? data.stores?.[0];
+        if (pick) setStore(pick.slug);
       })
       .catch(() => setConfigError("Couldn't reach the backend."));
   }, []);
+
+  // Keep the picked restaurant in the address bar (?store=<slug>), so the tester sees which one it is and can share it.
+  useEffect(() => {
+    if (!store) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("store") === store) return;
+    url.searchParams.set("store", store);
+    window.history.replaceState(window.history.state, "", url);
+  }, [store]);
 
   // Hang up if the page goes away mid-call.
   useEffect(() => () => void agentRef.current?.stop().catch(() => {}), []);
@@ -111,6 +152,19 @@ export function SarvamCall() {
   }, [lines]);
 
   const inCall = state !== AgentState.IDLE && state !== AgentState.ERROR;
+
+  // The call clock: ticks while the call is on, stops (and keeps its last value) when it ends.
+  useEffect(() => {
+    if (!inCall || startedAt === null) return;
+    const tick = () => setSeconds((Date.now() - startedAt) / 1000);
+    tick();
+    const timer = setInterval(tick, 500);
+    return () => clearInterval(timer);
+  }, [inCall, startedAt]);
+
+  useEffect(() => {
+    toolsRef.current?.scrollTo({ top: toolsRef.current.scrollHeight, behavior: "smooth" });
+  }, [cart?.tools?.length]);
 
   // The cart Samvaad's tools are building, shown live while the guest talks.
   useEffect(() => {
@@ -133,6 +187,8 @@ export function SarvamCall() {
     setError(null);
     setLines([]);
     setCart(null);
+    setStartedAt(null);
+    setSeconds(0);
     setState(AgentState.CONNECTING);
     try {
       const agent = new ConversationAgent({
@@ -149,7 +205,14 @@ export function SarvamCall() {
           interaction_type: InteractionType.CALL,
           input_sample_rate: 16000,
           output_sample_rate: 16000,
-          agent_variables: { store_slug: store, channel: "browser", language },
+          // store_name too, so the greeting names the picked restaurant before start_call has answered
+          // (Samvaad's own default for it is a fixed restaurant).
+          agent_variables: {
+            store_slug: store,
+            store_name: config.stores.find((s) => s.slug === store)?.name ?? store,
+            channel: "browser",
+            language,
+          },
         },
         stateCallback: (next) => setState(next),
         transcriptCallback: async (msg) => {
@@ -164,6 +227,7 @@ export function SarvamCall() {
       agentRef.current = agent;
       await agent.start();
       if (!(await agent.waitForConnect(15))) throw new Error("Sarvam didn't answer in time. Try again.");
+      setStartedAt(Date.now()); // Sarvam bills from the connected call, so the clock starts here
     } catch (e) {
       await agentRef.current?.stop().catch(() => {});
       agentRef.current = null;
@@ -219,6 +283,18 @@ export function SarvamCall() {
 
         <AgentOrb className="size-40" state={ORB[state] ?? "idle"} />
         <p className="text-sm text-muted-foreground" aria-live="polite">{STATUS[state] ?? state}</p>
+        {startedAt !== null && (
+          <div className="flex items-center gap-3 rounded-full border px-4 py-1.5 text-sm tabular-nums">
+            <span className="flex items-center gap-1.5 font-medium">
+              <Clock className="size-3.5" />
+              {clock(seconds)}
+              {!inCall && <span className="font-normal text-muted-foreground">(ended)</span>}
+            </span>
+            <span className="text-muted-foreground" title={`Estimate at ₹${RUPEES_PER_MINUTE}/min; Sarvam's dashboard has the real bill`}>
+              ≈ ₹{((Math.max(seconds, 1) / 60) * RUPEES_PER_MINUTE).toFixed(2)}
+            </span>
+          </div>
+        )}
 
         <div className="flex gap-2">
           {(["Hindi", "English"] as const).map((l) => (
@@ -287,6 +363,38 @@ export function SarvamCall() {
           <p className="rounded-lg bg-emerald-500/10 p-3 text-sm text-emerald-700 dark:text-emerald-400">
             Order placed. The restaurant and the guest get it on WhatsApp.
           </p>
+        )}
+
+        <h2 className="mt-4 flex items-center gap-2 border-t pt-4 font-semibold">
+          <Wrench className="size-4" /> Tools called
+          {!!cart?.tools?.length && <span className="text-xs font-normal text-muted-foreground">({cart.tools.length})</span>}
+        </h2>
+        {!cart?.tools?.length ? (
+          <p className="text-sm text-muted-foreground">Each tool Kabir calls shows here, with what it asked and got back.</p>
+        ) : (
+          <ol ref={toolsRef} className="flex max-h-96 flex-col gap-2 overflow-y-auto text-xs">
+            {cart.tools.map((t, i) => {
+              const args = Object.entries(t.args);
+              const offset = startedAt !== null ? Math.max(t.at * 1000 - startedAt, 0) / 1000 : null;
+              return (
+                <li key={i} className={`rounded-lg border p-2 ${t.failed ? "border-destructive/50 bg-destructive/5" : "bg-muted/30"}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <code className="font-semibold">{t.tool}</code>
+                    <span className="tabular-nums text-muted-foreground">
+                      {offset !== null && `${clock(offset)} · `}
+                      {t.ms} ms
+                    </span>
+                  </div>
+                  {args.length > 0 && (
+                    <p className="mt-1 break-words text-muted-foreground">
+                      {args.map(([k, v]) => `${k}: ${v}`).join(" · ")}
+                    </p>
+                  )}
+                  {t.result && <p className="mt-1 break-words">→ {t.result}</p>}
+                </li>
+              );
+            })}
+          </ol>
         )}
       </aside>
     </div>
