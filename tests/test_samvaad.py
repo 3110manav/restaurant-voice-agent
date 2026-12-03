@@ -355,8 +355,143 @@ def test_the_same_add_sent_again_is_not_repeated(api):
     assert again["cart_summary"] == "4 x Butter Naan" and again["result"].startswith("NOT DONE AGAIN")
     both = tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 4}, {"name": "Sweet Lassi"}])
     assert both["cart_summary"] == "4 x Butter Naan, 1 x Sweet Lassi"
-    # A different amount is a different request, and goes through.
-    assert tool(api, "add_to_cart", item_name="Butter Naan", quantity=1)["cart_summary"].startswith("5 x Butter Naan")
+    # A different amount in the same reply corrects the first (ECJV95: 1 then 10 became 11)...
+    assert tool(api, "add_to_cart", item_name="Butter Naan", quantity=1)["cart_summary"] == "1 x Sweet Lassi, 1 x Butter Naan"
+
+
+def test_a_different_amount_later_on_adds_up(api, monkeypatch):
+    # ...but asked for in a later turn, it is more of the dish: "ek aur".
+    monkeypatch.setattr(samvaad_session, "SAME_TURN_SECONDS", 0)
+    tool(api, "add_to_cart", item_name="Butter Naan", quantity=4)
+    more = tool(api, "add_to_cart", item_name="Butter Naan", quantity=1)
+    assert more["cart_summary"] == "5 x Butter Naan"
+    assert more["say"] == "Butter Naan अब कुल 5 हो गए। और कुछ?"  # the real count, not only "1 added"
+
+
+# ------------------------------------------------------------------ quantities --
+
+
+@pytest.mark.parametrize("said, expected", [
+    ("10", 10), (10, 10), ("ten", 10), ("das", 10), ("दस", 10), ("१०", 10), ("10.0", 10), ("10 plate", 10),
+    ("twenty", 20), ("fifteen", 15), ("teen", 3), ("do", 2), ("x2", 2), ("half dozen", 6),
+])
+def test_a_quantity_said_any_way_is_understood(api, said, expected):
+    added = tool(api, "add_to_cart", item_name="Butter Naan", quantity=said)
+    assert added["cart_summary"] == f"{expected} x Butter Naan"
+
+
+@pytest.mark.parametrize("said", ["a few", "10 or 12", "2-3", "some", "ek naan do", "10.5"])
+def test_an_unclear_quantity_is_asked_never_guessed(api, said):
+    asked = tool(api, "add_to_cart", item_name="Butter Naan", quantity=said)
+    assert asked["cart_summary"] == "empty" and asked["result"].startswith("NOT ADDED, the quantity wasn't clear")
+    assert asked["say"] == "Butter Naan कितने चाहिए?"
+
+
+def test_a_left_out_quantity_is_one(api):
+    assert tool(api, "add_to_cart", item_name="Butter Naan")["cart_summary"] == "1 x Butter Naan"
+
+
+def test_an_unclear_quantity_does_not_hold_up_the_other_dishes(api):
+    both = tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": "a few"}, {"name": "Sweet Lassi", "quantity": 2}])
+    assert both["cart_summary"] == "2 x Sweet Lassi"
+    assert "NOT ADDED, the quantity wasn't clear: Butter Naan" in both["result"]
+    assert both["say"].endswith("Butter Naan कितने चाहिए?")
+
+
+def test_ten_said_once_is_ten_even_when_sent_as_one_then_ten(api, fake):
+    # ECJV95, 3 Dec: "Veg Fried Rice, quantity ten" reached us as add 1, then add 10, and the kitchen got 11.
+    tool(api, "add_to_cart", item_name="Butter Naan", quantity="")
+    fixed = tool(api, "add_to_cart", item_name="Butter Naan", quantity=10)
+    assert fixed["cart_summary"] == "10 x Butter Naan"
+    assert fixed["result"].startswith("CORRECTED: 1 x Butter Naan")
+    details(api, order_type="pickup", customer_name="Ritvik")
+    assert "10 Butter Naan" in tool(api, "read_back_order")["say"]
+    tool(api, "checkout")
+    assert fake.tables["orders"][0]["items"][0]["quantity"] == 10
+
+
+def test_a_dish_already_in_the_cart_is_confirmed_by_its_total(api, monkeypatch):
+    monkeypatch.setattr(samvaad_session, "SAME_TURN_SECONDS", 0)
+    monkeypatch.setattr(samvaad_session, "DUPLICATE_SECONDS", 0)
+    tool(api, "add_to_cart", item_name="Butter Naan", quantity=2)
+    more = tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 3}, {"name": "Sweet Lassi", "quantity": 1}],
+                language="English")
+    tool(api, "add_to_cart", item_name="Gulab Jamun", language="English")  # the call is in English from here on
+    more = tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}, {"name": "Gulab Jamun", "quantity": 1}],
+                language="English")
+    assert more["say"] == "You now have 6 Butter Naan, 2 Gulab Jamun in total. Anything else?"
+
+
+def test_set_quantity_makes_the_cart_say_exactly_that_number(api):
+    tool(api, "add_to_cart", item_name="Butter Naan", quantity=11)
+    down = tool(api, "set_quantity", item_name="Butter Naan", quantity="das")
+    assert down["cart_summary"] == "10 x Butter Naan" and down["say"] == "ठीक है, Butter Naan अब 10 कर दिए। और कुछ?"
+    up = tool(api, "set_quantity", item_name="butter naan", quantity=12)
+    assert up["cart_summary"] == "12 x Butter Naan"
+    same = tool(api, "set_quantity", item_name="Butter Naan", quantity=12)
+    assert same["cart_summary"] == "12 x Butter Naan"
+    gone = tool(api, "set_quantity", item_name="Butter Naan", quantity=0)
+    assert gone["cart_summary"] == "empty" and gone["say"] == "Butter Naan हटा दिया। और कुछ?"
+
+
+def test_set_quantity_for_a_dish_not_in_the_cart_adds_it(api):
+    assert tool(api, "set_quantity", item_name="Sweet Lassi", quantity=3)["cart_summary"] == "3 x Sweet Lassi"
+
+
+def test_set_quantity_asks_which_size_when_the_cart_has_two(api):
+    tool(api, "add_to_cart", items=[{"name": "Margherita Pizza", "variant": "Regular"}, {"name": "Margherita Pizza", "variant": "Large"}])
+    asked = tool(api, "set_quantity", item_name="Margherita Pizza", quantity=2)
+    assert "Regular" in asked["say"] and "Large" in asked["say"]
+    assert tool(api, "set_quantity", item_name="Margherita Pizza", variant="Large", quantity=2)["cart_summary"] == (
+        "1 x Margherita Pizza (Regular), 2 x Margherita Pizza (Large)")
+
+
+def test_an_unclear_remove_is_asked(api):
+    tool(api, "add_to_cart", item_name="Butter Naan", quantity=4)
+    asked = tool(api, "remove_from_cart", item_name="Butter Naan", quantity="kuch")
+    assert asked["cart_summary"] == "4 x Butter Naan" and asked["result"].startswith("NOT REMOVED")
+
+
+# -------------------------------------------------------- the bill's WhatsApp number --
+
+ECJV95_TRANSCRIPT = [
+    {"role": "agent", "en_text": "Could you please tell me your name and WhatsApp number?"},
+    {"role": "user", "en_text": "Name Ritvij Doshi WhatsApp number 89764448886."},
+]
+
+
+def test_a_number_the_guest_never_said_is_asked_again(api):
+    # ECJV95: speech-to-text heard 11 digits; the LLM dropped one and sent someone else's number.
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    asked = tool(api, "set_order_details", order_type="pickup", customer_name="Ritvij", whatsapp_number="8976444886",
+                 transcript=ECJV95_TRANSCRIPT)
+    assert asked["result"].startswith("NOT SAVED") and "धीरे-धीरे" in asked["say"]
+    # Asked once only: whatever comes next is taken, so a guest is never stuck in a loop.
+    again = tool(api, "set_order_details", order_type="pickup", customer_name="Ritvij", whatsapp_number="9876543210",
+                 transcript=ECJV95_TRANSCRIPT)
+    assert "NOT SAVED" not in again["result"]
+
+
+def test_a_number_the_guest_said_with_spaces_is_accepted(api):
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    said = [{"role": "user", "en_text": "number is 98765 43210"}]
+    ok = tool(api, "set_order_details", order_type="pickup", customer_name="Priya", whatsapp_number="9876543210",
+              transcript=said)
+    assert "NOT SAVED" not in ok["result"]
+
+
+def test_a_number_only_the_agent_said_does_not_count(api):
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    said = [{"role": "agent", "en_text": "to 9876543210?"}, {"role": "user", "en_text": "no, it is 9876543219"}]
+    asked = tool(api, "set_order_details", order_type="pickup", customer_name="Priya", whatsapp_number="9876543210",
+                 transcript=said)
+    assert asked["result"].startswith("NOT SAVED")
+
+
+def test_without_a_transcript_the_number_is_not_checked(api):
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    ok = tool(api, "set_order_details", order_type="pickup", customer_name="Priya", whatsapp_number="9876543210")
+    assert "NOT SAVED" not in ok["result"]
 
 
 def test_the_same_add_later_on_goes_through(api, monkeypatch):

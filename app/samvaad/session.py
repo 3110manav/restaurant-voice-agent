@@ -47,6 +47,10 @@ MIN_CONFIRM_SECONDS = 3.0
 # Samvaad's LLM re-sent the same add or remove: "4 Paneer Tikka" five times in 13 s became 17 on a real call, and a
 # repeated "ek hi karo" removed a whole dish. The same change for a dish already changed this recently is not repeated.
 DUPLICATE_SECONDS = 20.0
+# Samvaad's LLM sends the tool calls of one reply back to back, within a second or two; a guest's next request takes
+# longer than this to say and hear. So a second add of a dish this soon after the first, with another quantity, is the
+# same request corrected, not more of it: "Veg Fried Rice, quantity ten" came in as 1 and then 10, and became 11 (ECJV95).
+SAME_TURN_SECONDS = 5.0
 # A caller whose call dropped within this long is offered that cart on their next call (SAMVAAD_RESUME_MINUTES).
 RESUME_MINUTES = int(os.environ.get("SAMVAAD_RESUME_MINUTES", "30") or 30)
 _CONTINUE_WORDS = ("continue", "yes", "haan", "han", "ha", "same", "purana", "old", "previous", "aage", "keep", "wahi",
@@ -76,6 +80,37 @@ def _transcript_text(transcript) -> str:
         text = json.dumps(transcript, ensure_ascii=False)
     text = text.strip()
     return "" if text.startswith("@") else text.translate(_DEVANAGARI_DIGITS)  # "@Call Transcript": never filled in
+
+
+_GUEST_ROLES = {"user", "customer", "guest", "caller", "human"}
+
+
+def _guest_text(transcript) -> str:
+    """Only what the guest said, when the transcript says who spoke: a number the agent read out wrongly must not count
+    as one the guest gave. A transcript without roles is used whole."""
+    turns = transcript
+    if isinstance(turns, str):
+        try:
+            turns = json.loads(turns)
+        except ValueError:
+            return _transcript_text(transcript)
+    if isinstance(turns, dict):
+        turns = turns.get("turns") or turns.get("transcript") or turns.get("messages") or []
+    if isinstance(turns, list) and turns and all(isinstance(t, dict) for t in turns):
+        said = [
+            " ".join(str(t.get(k) or "") for k in ("en_text", "indic_text", "text", "content", "transcript", "message"))
+            for t in turns if str(t.get("role") or t.get("speaker") or "").lower() in _GUEST_ROLES
+        ]
+        if said:
+            return " ".join(said).translate(_DEVANAGARI_DIGITS)
+    return _transcript_text(transcript)
+
+
+def _digit_runs(text: str) -> list[str]:
+    """Phone-number-like runs of digits in what was said, with the spaces and dashes people put inside them joined up:
+    "89764 48886" -> "8976448886". Runs shorter than 7 digits (quantities, flat numbers) are left out."""
+    joined = re.sub(r"(?<=\d)[\s\-.,]+(?=\d)", "", text or "")
+    return [run for run in re.findall(r"\d+", joined) if len(run) >= 7]
 
 
 def _says_amount(text: str, amount: int) -> bool:
@@ -173,6 +208,8 @@ class SamvaadSession:
         self._customer_failed_at = 0.0
         self._won_back = False
         self._recent_changes: dict[tuple, float] = {}  # (add/remove, dish id, variant, quantity) -> when it was done
+        self._last_adds: dict[tuple, tuple[float, int]] = {}  # (dish id, variant) -> (when, how many that add put in)
+        self._number_refused = False  # a WhatsApp number not in the call transcript was sent back once
         self._readback_refused = False  # checkout already sent back once because the guest never heard the total
         self._language_heard: str | None = None  # another language reported once; the call switches on the second
         self.resumed_from: str | None = None  # the dropped call whose cart this call picked up
@@ -584,13 +621,21 @@ class SamvaadSession:
 
     def add(self, items: list[dict], language: str | None = None) -> dict:
         self._turn(language)
+        return self._add(items)
+
+    def _add(self, items: list[dict]) -> dict:
         lines = [
-            {"name": str(i.get("name", "")).strip(), "quantity": int(i.get("quantity") or 1),
+            {"name": str(i.get("name", "")).strip(), "quantity": i.get("quantity", 1),
              "variant": str(i.get("variant") or "").strip(), "note": str(i.get("note") or "").strip()}
             for i in items if str(i.get("name", "")).strip()
         ]
         if not lines:
             return self._reply("No item name was given. Ask the guest what they would like.")
+        # A quantity we couldn't read is asked, never guessed: guessing 1 put 11 Veg Fried Rice in the kitchen.
+        unclear = [line for line in lines if not isinstance(line["quantity"], int) or line["quantity"] < 1]
+        lines = [line for line in lines if line not in unclear]
+        if not lines:
+            return self._reply(self._ask_quantity(unclear))
         gate = self._gate(lines)
         if gate:
             return gate
@@ -601,14 +646,93 @@ class SamvaadSession:
         lines = [line for line in lines if line not in repeats]
         note = self._repeat_note(repeats, "added")
         if not lines:
-            return self._reply(note)
+            return self._reply(note + (f"\n{self._ask_quantity(unclear)}" if unclear else ""))
+        corrected = self._undo_same_turn_adds(lines)
         before = {(line["id"], line.get("variant")): line["quantity"] for line in self.cart}
         result = self._not_on_menu(self._tool("add_to_cart", {"items": lines}), before)
         self._settle_carried(before)
+        now = time.monotonic()
+        for line in self.cart:
+            key = (line["id"], line.get("variant"))
+            if line["quantity"] > before.get(key, 0):
+                self._last_adds[key] = (now, line["quantity"] - before.get(key, 0))
         for line in lines:
             self._remember("add", line["name"], line["variant"], line["quantity"])
+        if corrected:
+            result = (f"CORRECTED: {corrected} was added a moment ago in the same reply; it was replaced by this add, "
+                      f"not added to it.\n{result}")
         result = f"{note}\n{result}" if note else result
+        self._say_cart_count(before)
+        if unclear:
+            result += f"\n{self._ask_quantity(unclear, also_added=True)}"
         return self._reply(result + self._address_hint())
+
+    @staticmethod
+    def _label(line: dict) -> str:
+        return line["name"] + (f" {line['variant']}" if line.get("variant") else "")
+
+    def _ask_quantity(self, lines: list[dict], also_added: bool = False) -> str:
+        """Exact words asking how many, for dishes whose quantity we couldn't read."""
+        names = ", ".join(line["name"] for line in lines)
+        if not self.order.spoken:
+            self.order.spoken = f"{names} कितने चाहिए?" if self.language == "hi" else f"How many {names} would you like?"
+        elif also_added:
+            self.order.spoken += f" {names} कितने चाहिए?" if self.language == "hi" else f" How many {names} would you like?"
+        return (f"NOT ADDED, the quantity wasn't clear: {names}. Ask how many, then call add_to_cart with quantity as a "
+                "number in digits (\"das\" = 10).")
+
+    def _undo_same_turn_adds(self, lines: list[dict]) -> str:
+        """Take back an add of the same dish sent seconds ago with another quantity: the LLM corrected itself within one
+        reply ("1" then "10"), and the guest asked once. Returns what was taken back, for the tool result."""
+        now, undone = time.monotonic(), []
+        for line in lines:
+            matches = self._cart_matches(line["name"], line["variant"])
+            if len(matches) != 1:
+                continue
+            cart_line = matches[0]
+            key = (cart_line["id"], cart_line.get("variant"))
+            done = self._last_adds.get(key)
+            if not done or now - done[0] >= SAME_TURN_SECONDS or done[1] == line["quantity"]:
+                continue
+            cart_line["quantity"] -= done[1]
+            if cart_line["quantity"] <= 0:
+                self.cart.remove(cart_line)
+            self._last_adds.pop(key, None)
+            undone.append(f"{done[1]} x {self._label(cart_line)}")
+        return ", ".join(undone)
+
+    def _say_cart_count(self, before: dict) -> None:
+        """When a dish that was already in the cart got more, the guest hears the real total, not only what was just
+        added: the agent said "ten added" while the cart held 11 and nobody noticed until the read-back."""
+        if self.order.spoken:
+            return  # a dish not on the menu, or another sentence this rule must not cover over
+        grew = [line for line in self.cart if line["quantity"] > before.get((line["id"], line.get("variant")), 0)]
+        merged = [line for line in grew if before.get((line["id"], line.get("variant")), 0) > 0]
+        if not merged:
+            return
+        fresh = [line for line in grew if line not in merged]
+        if self.language == "hi":
+            parts = []
+            if fresh:
+                parts.append(", ".join(f"{line['quantity']} {self._label(line)}" for line in fresh) + " जोड़ दिया।")
+            parts.append(", ".join(f"{self._label(line)} अब कुल {line['quantity']}" for line in merged) + " हो गए।")
+            self.order.spoken = " ".join(parts) + " और कुछ?"
+        else:
+            parts = []
+            if fresh:
+                parts.append("I've added " + ", ".join(f"{line['quantity']} {self._label(line)}" for line in fresh) + ".")
+            parts.append("You now have " + ", ".join(f"{line['quantity']} {self._label(line)}" for line in merged) + " in total.")
+            self.order.spoken = " ".join(parts) + " Anything else?"
+
+    def _cart_matches(self, name: str, variant: str = "") -> list[dict]:
+        """The cart lines a dish name (and size, if given) can mean."""
+        dish = self.menu.find_by_name(name) if name else None
+        wanted = (variant or "").strip().lower()
+        return [
+            line for line in self.cart
+            if ((dish and line.get("id") == dish["id"]) or _norm(line["name"]) == _norm(name))
+            and (not wanted or (line.get("variant") or "").lower() == wanted)
+        ]
 
     def _settle_carried(self, before: dict) -> None:
         """A dish from the dropped call that the guest just ordered again: they meant this many, not this many more.
@@ -717,11 +841,16 @@ class SamvaadSession:
         self._turn(language)
         return self._gate() or self._reply(self._tool("add_note", {"name": name, "note": note, "variant": variant}))
 
-    def remove(self, name: str, quantity: int = 1, variant: str = "", language: str | None = None) -> dict:
+    def remove(self, name: str, quantity: int | None = 1, variant: str = "", language: str | None = None) -> dict:
         self._turn(language)
         gate = self._gate()
         if gate:
             return gate
+        if not isinstance(quantity, int) or quantity < 1:
+            self.order.spoken = (f"{name} में से कितने हटाऊँ?" if self.language == "hi"
+                                 else f"How many {name} should I take off?")
+            return self._reply("NOT REMOVED, the quantity wasn't clear. Ask how many to take away, or call set_quantity "
+                               "with the total they want.")
         line = {"name": name, "quantity": quantity, "variant": variant}
         if self._repeated("remove", name, variant, quantity):
             return self._reply(self._repeat_note([line], "removed"))
@@ -752,6 +881,48 @@ class SamvaadSession:
                 "number; if they need help, call request_callback."
             )
         return self._reply(order_status.describe(found) + " Tell the guest this in one or two short sentences.")
+
+    def set_quantity(self, name: str, quantity: int | None, variant: str = "", language: str | None = None) -> dict:
+        """The guest says how many of a dish they want in total ("das hi rakho", "make it 10", "ek hi karo"). The cart
+        is set to that number, whatever was in it, so the LLM never has to work out how many to add or take away."""
+        self._turn(language)
+        gate = self._gate()
+        if gate:
+            return gate
+        if not isinstance(quantity, int) or quantity < 0:
+            return self._reply(self._ask_quantity([{"name": name}]))
+        matches = self._cart_matches(name, variant)
+        if not matches:
+            if quantity == 0:
+                return self._reply(f"{name} isn't in the cart, so nothing was changed.")
+            return self._add([{"name": name, "quantity": quantity, "variant": variant}])
+        if len(matches) > 1:
+            options = ", ".join(self._label(line) for line in matches)
+            self.order.spoken = (f"{name} कौन सा: {options}?" if self.language == "hi" else f"Which {name}: {options}?")
+            return self._reply(f"The cart has more than one {name} ({options}). Ask which one, then call set_quantity "
+                               "with its variant.")
+        line = matches[0]
+        label, current = self._label(line), line["quantity"]
+        key = (line["id"], line.get("variant"))
+        if quantity == current:
+            result = f"{label} is already {current} in the cart. Nothing changed."
+        elif quantity > current:
+            result = self._tool("add_to_cart", {"items": [
+                {"name": line["name"], "quantity": quantity - current, "variant": line.get("variant") or "", "note": ""}]})
+        else:
+            result = self._tool("remove_from_cart",
+                                {"name": line["name"], "quantity": current - quantity, "variant": line.get("variant") or ""})
+        now_in = next((l["quantity"] for l in self.cart if (l["id"], l.get("variant")) == key), 0)
+        self._last_adds.pop(key, None)  # the guest gave a total: nothing earlier is left to correct
+        self._carried.discard(key)
+        if now_in != quantity:  # the tool refused (too many, not available): its own words say why
+            return self._reply(result)
+        if self.language == "hi":
+            self.order.spoken = (f"{label} हटा दिया। और कुछ?" if quantity == 0 else f"ठीक है, {label} अब {quantity} कर दिए। और कुछ?")
+        else:
+            self.order.spoken = (f"I've removed {label}. Anything else?" if quantity == 0
+                                 else f"Done, {quantity} {label} now. Anything else?")
+        return self._reply(f"{label} is now {quantity} in the cart.")
 
     def view(self, language: str | None = None) -> dict:
         self._turn(language)
@@ -790,18 +961,42 @@ class SamvaadSession:
 
     def set_details(
         self, order_type: str, address: str = "", whatsapp_number: str = "", language: str | None = None,
-        customer_name: str = "",
+        customer_name: str = "", transcript=None,
     ) -> dict:
         self._turn(language)
         gate = self._gate()
         if gate:
             return gate
+        misheard = self._number_not_said(whatsapp_number, transcript)
+        if misheard:
+            return self._reply(misheard)
         result = self.order.set_details(order_type, address, whatsapp_number, customer_name)
         held = self._dessert_first()
         if held:
             return held
         self._mark_read_back()
         return self._reply(result)
+
+    def _number_not_said(self, whatsapp_number: str, transcript) -> str | None:
+        """A WhatsApp number the guest never said. Speech-to-text heard "89764448886" (11 digits) and the LLM quietly
+        dropped a digit, sending 8976444886, a real number but someone else's (order ECJV95). With the call transcript,
+        the number must appear among the digits the guest said; if not, it is asked again, once. Without a transcript,
+        or when the guest said the digits as words, nothing is checked."""
+        digits = "".join(ch for ch in whatsapp_number or "" if ch.isdigit())
+        if len(digits) < 10 or self._number_refused:
+            return None
+        said = _digit_runs(_guest_text(transcript))
+        if not said or any(digits[-10:] in run for run in said):
+            return None
+        self._number_refused = True
+        self.order.spoken = (
+            "माफ़ कीजिए, नंबर ठीक से सुनाई नहीं दिया। अपना 10 अंकों का व्हाट्सएप नंबर एक बार फिर धीरे-धीरे बताइए?"
+            if self.language == "hi" else
+            "Sorry, I didn't catch the number clearly. Could you say your 10-digit WhatsApp number once more, slowly?"
+        )
+        return (f"NOT SAVED: {whatsapp_number} is not a number the guest said (they said: {', '.join(said)}). Never add, "
+                "drop or change digits. Ask the question below, then call set_order_details with exactly the digits "
+                "they say.")
 
     def read_back(self, language: str | None = None) -> dict:
         self._turn(language)

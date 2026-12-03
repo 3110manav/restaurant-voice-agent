@@ -18,6 +18,46 @@ To see exactly what changed between two versions:
 
 ---
 
+## v002 · 2026-12-03 · Quantities and the bill's number (by Rutvij)
+File: [v002_2026-12-03.md](v002_2026-12-03.md) · Samvaad version: _fill in after Commit_
+
+**Why:** order ECJV95 (3 Dec, The Fusion Kitchen Sandbox). The guest said "Veg Fried Rice, quantity ten" once; the
+agent said "ten added", but the kitchen got **11**. The quantity reached us as something other than a plain number,
+was counted as 1, and the agent then sent 10 on top. In the same call speech-to-text heard the WhatsApp number with
+11 digits; the agent dropped one itself and the bill was set to someone else's number.
+
+**Backend (deploy to Render first; the instructions rely on it):**
+- Quantities are read in any form: `10`, `"10.0"`, `"ten"`, `"das"`, `"दस"`, `"१०"`, `"10 plate"`, `"half dozen"`
+  (`app/phone/quantity.py`). A quantity that is sent but can't be read ("a few", "10 or 12") is no longer guessed as
+  1: the dish isn't added and the guest is asked how many. Left out entirely, it is still 1.
+- A second add of the same dish within 5 seconds with another quantity replaces the first instead of adding to it
+  (the LLM sends one reply's tool calls back to back; a guest's next request takes longer). The result says
+  "CORRECTED: …".
+- When a dish already in the cart gets more, the tool gives the sentence to say with the cart's real total ("Butter
+  Naan अब कुल 5 हो गए। और कुछ?"), so the guest hears the count before the read-back.
+- New tool `set_quantity`: sets a dish to the total the guest wants ("das hi rakho", "ek hi karo"); 0 removes it.
+- `remove_from_cart` with an unreadable quantity asks how many instead of removing 1.
+- `set_order_details` checks a WhatsApp number against what the guest said in `@Call Transcript`. A number the guest
+  never said is sent back once with a sentence asking them to repeat it; the second answer is taken as is. Without a
+  transcript nothing changes.
+- Tests: `tests/test_quantity.py`, and new cases in `tests/test_samvaad.py` (a replay of ECJV95 included).
+
+**Instructions (this file vs v001):**
+- STEP 3: quantity always in digits ("das" = 10); one add_to_cart per dish per reply, with the full quantity; never
+  add again to fix a number. New result rule for "NOT ADDED, the quantity wasn't clear".
+- STEP 4: changing how many of a dish uses `set_quantity` with the total; `remove_from_cart` only takes a dish off.
+- STEP 5: pass the WhatsApp number's digits exactly as heard, never add, drop or fix a digit; on "NOT SAVED" ask again.
+- EXAMPLES: "quantity das" and "total das chahiye".
+
+**Tools (Samvaad → Tools):**
+- [ ] New tool `set_quantity` (see SARVAM_SETUP.md).
+- [ ] `set_order_details`: add the body row `"transcript": "@Call Transcript"`.
+
+**Test after Commit:** order "Veg Fried Rice, quantity das" → read-back says 10; then "nahi, total 12" → 12; give the
+bill number with a digit missing → asked again.
+
+---
+
 ## v001 · 2026-12-03 · Petpooja release (by Rutvij)
 File: [v001_2026-12-03.md](v001_2026-12-03.md) · Samvaad version: _fill in after Commit_
 
