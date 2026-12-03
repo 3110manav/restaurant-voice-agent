@@ -486,6 +486,8 @@ export type AgentSettings = {
     alert_whatsapp: string | null;
     upi_id: string | null;
     upi_payee_name: string | null;
+    /** false (with a UPI ID): guests pay by UPI first and reply DONE; the restaurant accepts once paid. */
+    cod_available?: boolean;
   } | null;
   whatsapp_sender: { own_number: boolean; number: string | null };
 };
@@ -493,7 +495,10 @@ export type AgentSettings = {
 export const fetchAgentSettings = (restaurantId: string) =>
   ownerFetch<AgentSettings>(`restaurants/${restaurantId}/agent`);
 
-export const saveAgentSettings = (restaurantId: string, patch: { rules?: string; alert_whatsapp?: string; upi_id?: string; upi_payee_name?: string }) =>
+export const saveAgentSettings = (
+  restaurantId: string,
+  patch: { rules?: string; alert_whatsapp?: string; upi_id?: string; upi_payee_name?: string; cod_available?: boolean }
+) =>
   ownerFetch<AgentSettings>(`restaurants/${restaurantId}/agent`, { method: "PUT", body: patch });
 
 // ------------------------------------------------------------------- call log --

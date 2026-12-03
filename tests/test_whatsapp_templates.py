@@ -42,7 +42,8 @@ def test_the_number_of_values_the_code_sends_matches_the_template(monkeypatch):
         assert sent[name] == len(set(template_defs.variables(template_defs.DEFINITIONS[key]["body"]))), key
 
 
-JOURNEY = {"order_receipt", "order_accepted", "order_ready", "order_dispatched", "order_delivered", "order_cancelled"}
+JOURNEY = {"order_receipt", "order_receipt_prepaid", "order_accepted", "order_ready", "order_dispatched",
+           "order_delivered", "order_delivered_review", "order_cancelled"}
 
 
 def test_journey_messages_fill_every_variable(monkeypatch):
@@ -53,7 +54,9 @@ def test_journey_messages_fill_every_variable(monkeypatch):
              "items": [{"name": "Paneer Tikka", "quantity": 2}], "bill": {"tax": 24.95}, "address": None}
     meta = {"minimum_prep_time": 25, "rider_name": "Suresh", "cancel_reason": "Out of paneer"}
     bodies = [journey.status_message(order, s, meta, "Fusion")[1] for s in ("accepted", "food_ready", "dispatched", "delivered", "cancelled")]
+    bodies.append(journey.status_message(order, "delivered", {**meta, "google_review_url": "https://g.page/r/x/review"}, "Fusion")[1])
     bodies.append(journey.receipt_body(order, "Fusion", {"type": "text", "text": "x"}, "Pay on delivery."))
+    bodies.append(journey.receipt_body(order, "Fusion", {"type": "text", "text": "x"}, "", upi="fusion@okhdfcbank (Fusion)"))
     seen = set()
     for b in bodies:
         assert b["type"] == "template"

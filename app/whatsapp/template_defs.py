@@ -39,6 +39,11 @@ DEFINITIONS: dict[str, dict] = {
         "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "2 x Paneer Tikka, 1 x Butter Naan", "Total Rs 523.95 incl. Rs 24.95 GST", "Delivery to 15 Shanti Nagar. Pay on delivery."],
         "footer": "Powered by Sarthi AI",
     },
+    "order_receipt_prepaid": {
+        "body": "Hi {{1}}, this is Team Sarthi for {{2}}. Your order {{3}}: {{4}}. {{5}}. To confirm it, please pay {{6}} by UPI to {{7}} and reply DONE here once paid. The restaurant will check the payment and accept your order.",
+        "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "2 x Paneer Tikka, 1 x Butter Naan", "Total Rs 523.95 incl. Rs 24.95 GST. Delivery to 15 Shanti Nagar", "Rs 523.95", "fusionkitchen@okhdfcbank (The Fusion Kitchen) with K7M2PQ in the note"],
+        "footer": "Powered by Sarthi AI",
+    },
     "order_accepted": {
         "body": "Good news, {{1}}! {{2}} has accepted your order {{3}} and it should be ready in about {{4}} minutes. We will keep you posted here.",
         "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "30"],
@@ -57,6 +62,11 @@ DEFINITIONS: dict[str, dict] = {
     "order_delivered": {
         "body": "Your order {{1}} from {{2}} has been delivered. Enjoy your meal, {{3}}! Thank you for ordering with us, and see you again soon.",
         "samples": ["K7M2PQ", "The Fusion Kitchen", "Ravi"],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_delivered_review": {
+        "body": "Your order {{1}} from {{2}} has been delivered. Thanks for having us, {{3}}, and enjoy your meal! If you liked it, a quick Google review would mean a lot to {{4}}: {{5}} Thank you!",
+        "samples": ["K7M2PQ", "The Fusion Kitchen", "Ravi", "The Fusion Kitchen", "https://g.page/r/fusionkitchen/review"],
         "footer": "Powered by Sarthi AI",
     },
     "order_cancelled": {

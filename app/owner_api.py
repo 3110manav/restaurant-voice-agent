@@ -248,6 +248,10 @@ def update_restaurant(restaurant_id: str, body: RestaurantPatch, user_id: str = 
             fields[key] = fields[key].strip() or None  # an emptied field clears it
     _check_restaurant_fields(fields)
     updated = repository.update_restaurant(restaurant_id, fields)
+    if "status" in fields:  # Draft closes the phone line: drop the cached answer now
+        from app.pos import store_gate
+
+        store_gate.forget(restaurant["slug"])
     repository.bump_menu_version(restaurant_id)
     menu_cache.invalidate(restaurant["slug"])
     return {"restaurant": updated}
@@ -374,6 +378,7 @@ class AgentSettingsIn(BaseModel):
     alert_whatsapp: str | None = None
     upi_id: str | None = None
     upi_payee_name: str | None = None
+    cod_available: bool | None = None
 
 
 @router.get("/restaurants/{restaurant_id}/agent")
@@ -389,7 +394,7 @@ def save_agent_settings(restaurant_id: str, body: AgentSettingsIn, user_id: str 
     try:
         return agent_config.update(
             restaurant, rules=body.rules, alert_whatsapp=body.alert_whatsapp,
-            upi_id=body.upi_id, upi_payee_name=body.upi_payee_name,
+            upi_id=body.upi_id, upi_payee_name=body.upi_payee_name, cod_available=body.cod_available,
         )
     except agent_config.ConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

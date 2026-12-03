@@ -33,10 +33,12 @@ TEMPLATES = {
     "rx_received": os.environ.get("WHATSAPP_TPL_RX_RECEIVED", "sarthi_rx_received"),
     # the phone-order journey (app/phone/journey.py)
     "order_receipt": os.environ.get("WHATSAPP_TPL_ORDER_RECEIPT", "sarthi_order_receipt"),
+    "order_receipt_prepaid": os.environ.get("WHATSAPP_TPL_ORDER_RECEIPT_PREPAID", "sarthi_order_receipt_prepaid"),
     "order_accepted": os.environ.get("WHATSAPP_TPL_ORDER_ACCEPTED", "sarthi_order_accepted"),
     "order_ready": os.environ.get("WHATSAPP_TPL_ORDER_READY", "sarthi_order_ready"),
     "order_dispatched": os.environ.get("WHATSAPP_TPL_ORDER_DISPATCHED", "sarthi_order_dispatched"),
     "order_delivered": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED", "sarthi_order_delivered"),
+    "order_delivered_review": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED_REVIEW", "sarthi_order_delivered_review"),
     "order_cancelled": os.environ.get("WHATSAPP_TPL_ORDER_CANCELLED", "sarthi_order_cancelled"),
 }
 

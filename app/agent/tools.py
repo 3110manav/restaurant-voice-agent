@@ -92,6 +92,43 @@ def _line_label(line: dict) -> str:
     return f"{label}, {line['note']}" if line.get("note") else label
 
 
+# Words a guest uses for a size or a count, in English and Hindi as speech-to-text writes them. They are set aside
+# when matching a spoken name to a cart line: "small aloo mushroom biryani" is the cart's "Chote Aloo Mushroom
+# Biryani" (Borivali, 2 Dec: removing it failed twice and the guest was left with two).
+_SIZE_WORDS = {
+    "small", "chota", "chote", "chhota", "chhote", "choti", "chhoti", "mini", "regular", "medium", "big", "bada",
+    "bade", "badi", "large", "half", "full", "plate", "portion", "the", "a", "an", "one", "two", "three", "of",
+}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9\u0900-\u097f]+", (text or "").lower()) if w}
+
+
+def _core(text: str) -> set[str]:
+    return {w for w in _words(text) if w not in _SIZE_WORDS and not w.isdigit()}
+
+
+def _loose_matches(cart: list, name: str, variant: str = "") -> list:
+    """Cart lines a spoken name most likely means, when it isn't the exact name: every word that isn't a size has
+    to be in the line's name. A size word said by the guest picks between sizes of the same dish."""
+    wanted = _core(name)
+    if not wanted:
+        return []
+    lines = [l for l in cart if wanted <= _core(l["name"])]
+    if variant:
+        lines = [l for l in lines if (l.get("variant") or "").lower() == variant.strip().lower()] or lines
+    if len(lines) > 1:
+        said = _words(name) & _SIZE_WORDS
+        sized = [l for l in lines if l.get("variant") and _words(l["variant"]) & said]
+        lines = sized or lines
+    return lines
+
+
+def _cart_listing(cart: list) -> str:
+    return "; ".join(f"{l['quantity']} x {_line_label(l)}" for l in cart) or "nothing"
+
+
 def _clean_note(note: str | None) -> str:
     """A guest's request for a dish, tidied and kept short enough for a kitchen ticket."""
     return " ".join((note or "").split())[:120]
@@ -350,11 +387,18 @@ def build_tools(
         wanted = name.strip().lower()
         # A name said differently from the menu ("मार्गरीटा पिज़्ज़ा", "margarita") still finds its dish.
         dish = None if any(wanted in (l["name"].lower(), _line_label(l).lower()) for l in cart) else menu_store.find_by_name(name)
-        for line in cart:
-            if wanted not in (line["name"].lower(), _line_label(line).lower()) and not (dish and line.get("id") == dish["id"]):
-                continue
-            if variant and line.get("variant", "").lower() != variant.strip().lower():
-                continue
+        candidates = [
+            line for line in cart
+            if (wanted in (line["name"].lower(), _line_label(line).lower()) or (dish and line.get("id") == dish["id"]))
+            and not (variant and line.get("variant", "").lower() != variant.strip().lower())
+        ]
+        if not candidates:  # said differently from the menu ("small" for "chote"): match against the cart itself
+            candidates = _loose_matches(cart, name, variant)
+            if len(candidates) > 1:
+                note({"type": "problem"})
+                return (f"'{name}' could be any of: {'; '.join(_line_label(l) for l in candidates)}. "
+                        "Ask the customer which one, then call remove_from_cart with that exact name.")
+        for line in candidates[:1]:
             line["quantity"] -= quantity
             remaining = max(line["quantity"], 0)
             note({"type": "removed", "name": line["name"], "variant": line.get("variant"), "remaining": remaining})
@@ -363,7 +407,8 @@ def build_tools(
                 return f"Removed {_line_label(line)} from the cart."
             return f"Updated {_line_label(line)} to {line['quantity']} in the cart."
         note({"type": "problem"})
-        return f"'{name}' isn't in the cart."
+        return (f"'{name}' isn't in the cart. The cart has: {_cart_listing(cart)}. "
+                "If the guest meant one of these, call remove_from_cart again with its exact name.")
 
     @tool
     def add_note(name: str, note: str, variant: str = "") -> str:
@@ -375,11 +420,15 @@ def build_tools(
         text = _clean_note(note)
         if not text:
             return "Say what the note is (for example 'no onion')."
-        for line in cart:
-            if wanted not in (line["name"].lower(), _line_label(line).lower()) and wanted not in line["name"].lower():
-                continue
-            if variant and line.get("variant", "").lower() != variant.strip().lower():
-                continue
+        candidates = [
+            line for line in cart
+            if (wanted in (line["name"].lower(), _line_label(line).lower()) or wanted in line["name"].lower())
+            and not (variant and line.get("variant", "").lower() != variant.strip().lower())
+        ] or _loose_matches(cart, name, variant)
+        if len(candidates) > 1 and not any(wanted == l["name"].lower() for l in candidates):
+            return (f"'{name}' could be any of: {'; '.join(_line_label(l) for l in candidates)}. "
+                    "Ask the customer which one, then call add_note with that exact name.")
+        for line in candidates[:1]:
             if placed is not None and any(
                 sent["id"] == line["id"] and (sent.get("variant") or "") == (line.get("variant") or "") for sent in placed()
             ):

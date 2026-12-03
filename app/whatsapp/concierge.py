@@ -12,6 +12,7 @@ The guest has just written to us, so their 24-hour window is open: free text and
 """
 import logging
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 from app import db
@@ -30,6 +31,14 @@ POS_WORDS = {
     "food_ready": "ready",
     "dispatched": "on its way to you",
 }
+
+
+# A guest saying they've paid: "done", "paid", "payment done", "ho gaya", "kar diya", "हो गया", a thumbs up.
+PAID = re.compile(
+    r"^\W*(done|paid|payment\s*(is\s*)?(done|sent|made|complete)|i\s*(have\s*)?paid|ho\s*gaya|ho\s*gya|kar\s*diya|"
+    r"kr\s*diya|pay\s*kar\s*diya|payment\s*kar\s*diya|हो\s*गया|कर\s*दिया|पेमेंट|✅|👍)(?![a-z])",
+    re.IGNORECASE,
+)
 
 
 def is_sarthi_number(phone_number_id: str | None) -> bool:
@@ -91,8 +100,40 @@ def _restaurant_name(order: dict) -> str:
     return rows[0]["name"] if rows else "the restaurant"
 
 
+def _payment_claimed(phone: str, order: dict, restaurant: str) -> dict:
+    """A pay-first guest says they've paid: thank them, and ask the restaurant to check and accept."""
+    meta = dict(order.get("pos_meta") or {})
+    first_time = not meta.get("payment_claimed_at")
+    if first_time:
+        meta["payment_claimed_at"] = datetime.now(timezone.utc).isoformat()
+        _c().table("orders").update({"pos_meta": meta}).eq("id", order["id"]).execute()
+        store = _store_of(order)
+        if store and store.get("owner_whatsapp"):
+            phone_repository.queue_message(
+                store["owner_whatsapp"], "owner_note",
+                {"type": "text", "text": (
+                    f"Payment check: the guest on order {order['payment_ref']} ({phone_messages.mobile(phone)}) says "
+                    f"they've paid Rs {float(order['total']):,.2f} by UPI. Please check your UPI app, then accept the "
+                    f"order (or call them if it hasn't arrived).").replace(".00 ", " ")},
+                order["id"], order.get("call_id"))
+            try:
+                from app.phone import outbox
+
+                outbox.flush_in_background()
+            except Exception:
+                logger.warning("couldn't start the outbox flush", exc_info=True)
+    return {
+        "type": "text",
+        "text": (f"Thank you! We've told {restaurant} you've paid for order {order['payment_ref']}. They'll check the "
+                 f"payment and accept your order, and you'll get a message here as soon as they do."),
+    }
+
+
 def _about_order(phone: str, order: dict, text: str) -> dict:
     restaurant = _restaurant_name(order)
+    waiting_for_payment = order.get("payment_mode") == "upi_first" and order.get("pos_status") in (None, "placed")
+    if waiting_for_payment and PAID.match(text or ""):
+        return _payment_claimed(phone, order, restaurant)
     where = POS_WORDS.get(order.get("pos_status") or "", "being taken care of")
     if text.strip():
         fields = tickets.new_ticket_fields(f"WhatsApp message about order {order['payment_ref']}: {text.strip()}",

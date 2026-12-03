@@ -83,6 +83,8 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
     if kind not in ORDER_TYPE:
         raise PayloadError(f"order type {kind!r} can't be sent to Petpooja")
     type_letter, type_code = ORDER_TYPE[kind]
+    # Paid by UPI already, or a pay-first restaurant (the guest pays by UPI before it accepts): nothing to collect.
+    prepaid = order.get("payment_status") == "paid" or order.get("payment_mode") == "upi_first"
     taxes, dishes, addons = ctx["taxes"], ctx["dishes"], ctx["addons"]
 
     # ---- lines: unit price incl. add-ons, before discount
@@ -223,7 +225,7 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
         "pc_tax_percentage": _rate_text(pc_rate),
         "order_type": type_letter,
         "advanced_order": "N",
-        "payment_type": "ONLINE" if order.get("payment_status") == "paid" else "COD",
+        "payment_type": "ONLINE" if prepaid else "COD",
         "table_no": order.get("table_no") or "",
         "no_of_persons": "0",
         "discount_total": s2(discount_amount),
@@ -235,7 +237,7 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
         "enable_delivery": 1,
         "callback_url": callback_url,
         # Petpooja (2 Dec review): a cash-on-delivery order carries the amount to collect, equal to the total.
-        **({"collect_cash": s2(total)} if order.get("payment_status") != "paid" else {}),
+        **({} if prepaid else {"collect_cash": s2(total)}),
     }
     payload = {
         "app_key": creds.app_key,

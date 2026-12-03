@@ -37,14 +37,17 @@ def _first_name(order: dict) -> str:
     return name.split()[0] if name else "there"
 
 
-def _restaurant_name(order: dict) -> str:
+def _restaurant(order: dict) -> dict:
     from app import db
 
     client = db.get_client()
     if client is None or not order.get("restaurant_id"):
-        return "the restaurant"
-    rows = client.table("restaurants").select("name").eq("id", order["restaurant_id"]).limit(1).execute().data
-    return rows[0]["name"] if rows else "the restaurant"
+        return {"name": "the restaurant"}
+    rows = (
+        client.table("restaurants").select("name, google_review_url").eq("id", order["restaurant_id"])
+        .limit(1).execute().data
+    )
+    return rows[0] if rows else {"name": "the restaurant"}
 
 
 def status_message(order: dict, status: str, meta: dict, restaurant: str) -> tuple[str, dict] | None:
@@ -69,6 +72,12 @@ def status_message(order: dict, status: str, meta: dict, restaurant: str) -> tup
                 f"Thank you for your patience.\n\nPowered by Sarthi AI")
         return "customer_dispatched", body("order_dispatched", [name, ref, restaurant, who], text)
     if status == "delivered":
+        review = (meta.get("google_review_url") or "").strip()
+        if review:  # the last message: thanks, and a short Google review for the restaurant
+            text = (f"Your order {ref} from {restaurant} has been delivered. Thanks for having us, {name}, and enjoy "
+                    f"your meal! If you liked it, a quick Google review would mean a lot to {restaurant}: {review} "
+                    f"Thank you!\n\nPowered by Sarthi AI")
+            return "customer_delivered", body("order_delivered_review", [ref, restaurant, name, restaurant, review], text)
         text = (f"Your order {ref} from {restaurant} has been delivered. Enjoy your meal, {name}! "
                 f"Thank you for ordering with us, and see you again soon.\n\nPowered by Sarthi AI")
         return "customer_delivered", body("order_delivered", [ref, restaurant, name], text)
@@ -87,7 +96,9 @@ def on_pos_status(order: dict, status: str, meta: dict) -> str | None:
     to = order.get("customer_phone")
     if not to:
         return None
-    built = status_message(order, status, meta, _restaurant_name(order))
+    restaurant = _restaurant(order)
+    meta = {**meta, "google_review_url": restaurant.get("google_review_url")}
+    built = status_message(order, status, meta, restaurant["name"])
     if built is None:
         return None
     kind, message = built
@@ -105,8 +116,9 @@ def on_pos_status(order: dict, status: str, meta: dict) -> str | None:
     return kind
 
 
-def receipt_body(order: dict, store_name: str, text_body: dict, payment: str) -> dict:
-    """The bill right after the call: Team Sarthi introducing itself for the restaurant, with the order."""
+def receipt_body(order: dict, store_name: str, text_body: dict, payment: str, upi: str | None = None) -> dict:
+    """The bill right after the call: Team Sarthi introducing itself for the restaurant, with the order.
+    With `upi` ("id (payee)") it is the pay-first bill: pay, reply DONE, then the restaurant accepts."""
     if not templates_enabled():
         return text_body
     bill = order.get("bill") or {}
@@ -119,5 +131,10 @@ def receipt_body(order: dict, store_name: str, text_body: dict, payment: str) ->
         for line in order["items"]
     )
     where = "Pickup from the restaurant." if order.get("order_type") == "pickup" else f"Delivery to {english(order.get('address'))}."
+    if upi:
+        amount = f"Rs {total:,.2f}".replace(".00", "")
+        params = [_first_name(order), store_name, order["payment_ref"], items, f"{total_text}. {where.rstrip('.')}",
+                  amount, f"{upi} with {order['payment_ref']} in the note"]
+        return {"type": "template", "key": "order_receipt_prepaid", "params": params, "text": text_body.get("text", "")}
     params = [_first_name(order), store_name, order["payment_ref"], items, total_text, f"{where} {payment}".strip()]
     return {"type": "template", "key": "order_receipt", "params": params, "text": text_body.get("text", "")}
