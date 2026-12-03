@@ -2,19 +2,59 @@
 
 Every change to the Sarthi Restaurants agent on Samvaad: the instructions, variables or tools. Newest first.
 
-Each version of the prompt is its own file in this folder: `v001_2026-12-03.md`, `v002_…`, and so on. The
-highest number is what should be live in Samvaad.
+`v001_2026-12-03.md` is the full prompt as it was live on 3 Dec 2026. Every later file (`v002_…`, `v003_…`) holds
+**only the changes** on top of the one before it: for each change, the section, the exact line to **Find**, and what
+to **Replace** it with or **Add**, plus any tool or variable changes. The live prompt = v001 + every change file in
+order. The highest number is what should be live in Samvaad.
 
 How we work:
-1. Copy the latest version to the next number with today's date, and make the change in the copy. Never edit an
-   old version. (A change to variables or tools only gets an entry here, no new file.)
+1. Write the next number with today's date, holding only the changes (section → find → replace/add). Never edit
+   an old version, and never copy the full prompt into a new file. (A change to variables or tools only gets an
+   entry here, no new file.)
 2. Add an entry below: what changed, why, and who.
-3. Commit with a message that says what and why, and open a PR so the other person sees it.
-4. Paste the new file into Samvaad, click **Commit** there, and write the Samvaad version in the entry.
+3. Review the diff, then commit with a message that says what and why, and open a PR so the other person sees it.
+4. Make each change in Samvaad (draft), click **Commit** there, and write the Samvaad version in the entry.
 5. A quick test call; note the result.
 
-To see exactly what changed between two versions:
-`git diff --no-index samvaad/instructions/v001_2026-12-03.md samvaad/instructions/v002_….md`
+---
+
+## v002 · 2026-12-03 · Quantities and the bill's number (by Rutvij)
+File: [v002_2026-12-03.md](v002_2026-12-03.md) · Samvaad version: _fill in after Commit_
+
+**Why:** order ECJV95 (3 Dec, The Fusion Kitchen Sandbox). The guest said "Veg Fried Rice, quantity ten" once; the
+agent said "ten added", but the kitchen got **11**. The quantity reached us as something other than a plain number,
+was counted as 1, and the agent then sent 10 on top. In the same call speech-to-text heard the WhatsApp number with
+11 digits; the agent dropped one itself and the bill was set to someone else's number.
+
+**Backend (deploy to Render first; the instructions rely on it):**
+- Quantities are read in any form: `10`, `"10.0"`, `"ten"`, `"das"`, `"दस"`, `"१०"`, `"10 plate"`, `"half dozen"`
+  (`app/phone/quantity.py`). A quantity that is sent but can't be read ("a few", "10 or 12") is no longer guessed as
+  1: the dish isn't added and the guest is asked how many. Left out entirely, it is still 1.
+- A second add of the same dish within 5 seconds with another quantity replaces the first instead of adding to it
+  (the LLM sends one reply's tool calls back to back; a guest's next request takes longer). The result says
+  "CORRECTED: …".
+- When a dish already in the cart gets more, the tool gives the sentence to say with the cart's real total ("Butter
+  Naan अब कुल 5 हो गए। और कुछ?"), so the guest hears the count before the read-back.
+- New tool `set_quantity`: sets a dish to the total the guest wants ("das hi rakho", "ek hi karo"); 0 removes it.
+- `remove_from_cart` with an unreadable quantity asks how many instead of removing 1.
+- `set_order_details` checks a WhatsApp number against what the guest said in `@Call Transcript`. A number the guest
+  never said is sent back once with a sentence asking them to repeat it; the second answer is taken as is. Without a
+  transcript nothing changes.
+- Tests: `tests/test_quantity.py`, and new cases in `tests/test_samvaad.py` (a replay of ECJV95 included).
+
+**Instructions (six find/replace edits on top of v001; exact text in the file):**
+- STEP 3: quantity always in digits ("das" = 10); one add_to_cart per dish per reply, with the full quantity; never
+  add again to fix a number. New result rule for "NOT ADDED, the quantity wasn't clear".
+- STEP 4: changing how many of a dish uses `set_quantity` with the total; `remove_from_cart` only takes a dish off.
+- STEP 5: pass the WhatsApp number's digits exactly as heard, never add, drop or fix a digit; on "NOT SAVED" ask again.
+- EXAMPLES: "quantity das" and "total das chahiye".
+
+**Tools (Samvaad → Tools):**
+- [ ] New tool `set_quantity` (fields and cURL in the v002 file).
+- [ ] `set_order_details`: add the body row `"transcript": "@Call Transcript"`.
+
+**Test after Commit:** order "Veg Fried Rice, quantity das" → read-back says 10; then "nahi, total 12" → 12; give the
+bill number with a digit missing → asked again.
 
 ---
 

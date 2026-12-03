@@ -3,8 +3,9 @@
 Samvaad's API tools POST here (see SARVAM_SETUP.md for each tool's configuration):
 
   POST /samvaad/start                  on_start hook: which store, greeting variables
-  POST /samvaad/tools/{tool}           search_menu, get_item_details, add_to_cart, remove_from_cart, view_cart,
-                                       set_order_details, read_back_order, checkout, request_callback
+  POST /samvaad/tools/{tool}           search_menu, get_item_details, add_to_cart, remove_from_cart, set_quantity,
+                                       view_cart, add_note, add_special_request, set_order_details, read_back_order,
+                                       checkout, request_callback, resume_order, order_status
   POST /samvaad/end                    on_end hook / deployment webhook: closes the call's log
 
 Every one needs `Authorization: Bearer <SAMVAAD_TOOL_TOKEN>` (stored in Samvaad's Secrets), because they can
@@ -28,6 +29,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from app.phone import carts, repository
+from app.phone import quantity as quantities
 from app.samvaad.session import SamvaadSession, StoreNotFound, sessions
 
 logger = logging.getLogger("sarthi.samvaad.router")
@@ -54,7 +56,7 @@ class ToolCall(BaseModel):
     query: str | None = None
     name: str | None = None
     item_name: str | None = None
-    quantity: int | str | None = None
+    quantity: int | float | str | None = None
     variant: str | None = None
     note: str | None = None  # a change to one dish: "no beans", "extra spicy"
     customer_name: str | None = None
@@ -114,11 +116,13 @@ def _session(call: ToolCall, restore: bool = False) -> SamvaadSession:
         raise HTTPException(status_code=503, detail=str(e)) from e
 
 
-def _quantity(value) -> int:
-    try:
-        return max(int(str(value).strip()), 1)
-    except (TypeError, ValueError):
-        return 1
+def _quantity(value, default: int | None = 1) -> int | None:
+    """How many the guest asked for. Left out, it is `default` (1, as "ek" is usually not said). Sent but not a number
+    we can read ("a few", "10 or 12"), it is None: the session asks the guest rather than guessing 1, which turned
+    "quantity ten" into 1 + 10 = 11 on a real order (ECJV95)."""
+    if _blank(value):
+        return default
+    return quantities.parse(value)
 
 
 def _items(call: ToolCall) -> list[dict]:
@@ -254,7 +258,7 @@ def start(call: ToolCall, request: Request, authorization: str | None = Header(d
 TOOLS = (
     "search_menu", "get_item_details", "add_to_cart", "remove_from_cart", "view_cart",
     "add_note", "add_special_request", "set_order_details", "read_back_order", "checkout", "request_callback",
-    "resume_order", "order_status",
+    "resume_order", "order_status", "set_quantity",
 )
 
 
@@ -305,12 +309,15 @@ def _dispatch(tool: str, call: ToolCall, session: SamvaadSession) -> dict:
             if tool == "remove_from_cart":
                 name = _clean(call.item_name) or _clean(call.name) or ""
                 return session.remove(name, _quantity(call.quantity), _clean(call.variant) or "", lang)
+            if tool == "set_quantity":
+                name = _clean(call.item_name) or _clean(call.name) or ""
+                return session.set_quantity(name, _quantity(call.quantity, default=None), _clean(call.variant) or "", lang)
             if tool == "view_cart":
                 return session.view(lang)
             if tool == "set_order_details":
                 return session.set_details(
                     _clean(call.order_type) or "", _clean(call.address) or "", _clean(call.whatsapp_number) or "", lang,
-                    _clean(call.customer_name) or "",
+                    _clean(call.customer_name) or "", transcript=call.transcript,
                 )
             if tool == "add_special_request":
                 return session.add_special_request(_clean(call.request) or "", lang)
