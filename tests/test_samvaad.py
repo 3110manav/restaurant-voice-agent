@@ -1,5 +1,7 @@
 """The Samvaad tool API: what Sarvam's agent calls for one restaurant's menu, cart and order.
 The LLM is Sarvam's and is left out; these are the rules that hold whatever it does."""
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -287,6 +289,19 @@ def test_the_browser_sees_the_live_cart_of_its_call(api):
     tool(api, "add_to_cart", item_name="Butter Naan", quantity=2)
     body = api.get("/samvaad/browser/cart/call-1").json()
     assert body["active"] and body["cart_summary"] == "2 x Butter Naan" and body["store_name"] == "Spice Route"
+
+
+def test_the_browser_sees_each_tool_kabir_called(api):
+    api.post("/samvaad/start", json={"interaction_id": "call-1", "store_slug": "spice-route"}, headers=AUTH)
+    tool(api, "search_menu", query="naan")
+    tool(api, "add_to_cart", item_name="Butter Naan", quantity=2)
+    tools = api.get("/samvaad/browser/cart/call-1").json()["tools"]
+    assert [t["tool"] for t in tools] == ["start_call", "search_menu", "add_to_cart"]
+    assert tools[0]["result"].startswith("Spice Route")
+    assert tools[1]["args"] == {"query": "naan"}
+    # What Kabir asked for, not the call's context (who called, which store)
+    assert tools[2]["args"] == {"item_name": "Butter Naan", "quantity": "2"}
+    assert all(t["ms"] >= 0 and not t["failed"] for t in tools)
 
 
 def test_the_live_cart_works_with_samvaads_interaction_ids(api):
@@ -1153,3 +1168,40 @@ def test_answers_in_hindi_and_hinglish_are_understood():
     assert [choice(t) for t in ("हाँ, आगे बढ़ो", "पुराना वाला ही रखो", "ठीक है", "haan wahi", "Yes.")] == ["continue"] * 5
     assert [choice(t) for t in ("नया ऑर्डर करना है", "नहीं, नया", "नहीं", "haan naya chahiye", "no thanks")] == ["new"] * 5
     assert choice("hmm") is None
+
+
+# ------------------------------------------------------------- order status --
+
+
+def _past_order(fake, minutes_ago, **extra):
+    now = datetime.now(timezone.utc)
+    row = {"id": f"o{minutes_ago}", "restaurant_id": "rest-1", "customer_phone": f"+{CUSTOMER}", "payment_ref": "K7M2PQ",
+           "items": [{"name": "Paneer Butter Masala", "quantity": 1}], "status": "placed", "persona": "phone",
+           "order_type": "delivery", "created_at": (now - timedelta(minutes=minutes_ago)).isoformat(), "pos_meta": {}, **extra}
+    fake.tables.setdefault("orders", []).append(row)
+    return row
+
+
+def test_where_is_my_order_on_a_phone_call(api, fake):
+    now = datetime.now(timezone.utc)
+    _past_order(fake, 30, pos_status="accepted", pos_meta={
+        "minimum_prep_time": 45, "history": [{"status": "accepted", "at": (now - timedelta(minutes=25)).isoformat()}]})
+    result = tool(api, "order_status", channel="phone")["result"]
+    assert "Order K7M2PQ (1 Paneer Butter Masala), placed 30 minutes ago" in result
+    assert "the kitchen accepted it at" in result and "should be ready around" in result
+
+
+def test_on_its_way_and_pay_first_waiting(api, fake):
+    _past_order(fake, 50, pos_status="dispatched", pos_meta={"rider_name": "Suresh", "rider_phone_number": "9876500000"})
+    assert "on its way with Suresh (9876500000)" in tool(api, "order_status", channel="phone")["result"]
+    fake.tables["orders"].clear()
+    _past_order(fake, 5, payment_mode="upi_first", pos_status="placed")
+    assert "waiting for the guest's UPI payment" in tool(api, "order_status", channel="phone")["result"]
+
+
+def test_no_recent_order_and_browser_calls_never_look_up(api, fake):
+    _past_order(fake, 60 * 30)  # 30 hours ago: too old
+    assert "no order from this number" in tool(api, "order_status", channel="phone")["result"]
+    _past_order(fake, 10)
+    browser = tool(api, "order_status", channel="browser", interaction_id="call-2")["result"]
+    assert "only be looked up on a phone call" in browser
