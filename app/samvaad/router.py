@@ -20,6 +20,7 @@ import hmac
 import json
 import logging
 import os
+import time
 
 import httpx
 from fastapi import APIRouter, Header, HTTPException, Request
@@ -238,9 +239,16 @@ def start(call: ToolCall, request: Request, authorization: str | None = Header(d
         _capture(call, None, headers)
         return _unassigned_line(call)
     _capture(call, session.store["slug"], headers)
+    began = time.monotonic()
     with session.lock:
         session.resume_dropped()  # a call that got cut off: its cart comes back
-        return {**session.start_variables(), **session.snapshot()}
+        reply = {**session.start_variables(), **session.snapshot()}
+        session.log_tool(
+            "start_call", {"store_slug": session.store["slug"], "language": _clean(call.language) or ""},
+            {"result": f"{reply['store_name']}, {'open' if reply['store_open'] else 'closed'}"},
+            int((time.monotonic() - began) * 1000),
+        )
+        return reply
 
 
 TOOLS = (
@@ -256,6 +264,32 @@ def run_tool(tool: str, call: ToolCall, authorization: str | None = Header(defau
     if tool not in TOOLS:
         raise HTTPException(status_code=404, detail=f"Unknown tool {tool!r}")
     session = _session(call, restore=True)  # a call we have no session for may be one the API restarted in
+    began = time.monotonic()
+    result, failed = None, False
+    try:
+        result = _dispatch(tool, call, session)
+        failed = result is _FAILED
+        return result
+    finally:
+        try:
+            with session.lock:
+                session.log_tool(tool, _tool_args(call), result, int((time.monotonic() - began) * 1000), failed)
+        except Exception:
+            logger.warning("couldn't log Samvaad tool %s", tool, exc_info=True)
+
+
+# Fields that are the call's context rather than what the agent asked for; left out of the tool log.
+_CONTEXT_FIELDS = {"interaction_id", "store_slug", "called_number", "caller", "language", "channel", "transcript"}
+
+
+def _tool_args(call: ToolCall) -> dict:
+    return {k: v for k, v in call.model_dump(exclude_none=True).items() if k not in _CONTEXT_FIELDS and not _blank(v)}
+
+
+_FAILED = {"result": "Something went wrong on our side. Apologise briefly and offer to have the restaurant call back."}
+
+
+def _dispatch(tool: str, call: ToolCall, session: SamvaadSession) -> dict:
     lang = _clean(call.language)
     with session.lock:
         try:
@@ -292,7 +326,7 @@ def run_tool(tool: str, call: ToolCall, authorization: str | None = Header(defau
         except Exception:
             logger.exception("Samvaad tool %s failed on call %s", tool, call.interaction_id)
             # Something the agent can say, rather than an error it may read out or retry in a loop.
-            return {"result": "Something went wrong on our side. Apologise briefly and offer to have the restaurant call back."}
+            return _FAILED
 
 
 @router.post("/end")
@@ -378,8 +412,11 @@ def browser_cart(interaction_id: str) -> dict:
     reachable with the interaction id, which Sarvam makes up per call and only that browser knows."""
     session = sessions.get(interaction_id)
     if session is None:
-        return {"active": False, "cart": [], "cart_summary": "empty", "cart_total": "₹0", "order_placed": False}
-    return {"active": True, "store_name": session.store["name"], **session.snapshot()}
+        return {"active": False, "cart": [], "cart_summary": "empty", "cart_total": "₹0", "order_placed": False,
+                "tools": []}
+    with session.lock:
+        return {"active": True, "store_name": session.store["name"], **session.snapshot(),
+                "tools": list(session.tool_log)}
 
 
 @router.get("/browser/orgs/{org_id}/workspaces/{workspace_id}/apps/{app_id}/url")

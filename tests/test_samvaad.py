@@ -291,6 +291,19 @@ def test_the_browser_sees_the_live_cart_of_its_call(api):
     assert body["active"] and body["cart_summary"] == "2 x Butter Naan" and body["store_name"] == "Spice Route"
 
 
+def test_the_browser_sees_each_tool_kabir_called(api):
+    api.post("/samvaad/start", json={"interaction_id": "call-1", "store_slug": "spice-route"}, headers=AUTH)
+    tool(api, "search_menu", query="naan")
+    tool(api, "add_to_cart", item_name="Butter Naan", quantity=2)
+    tools = api.get("/samvaad/browser/cart/call-1").json()["tools"]
+    assert [t["tool"] for t in tools] == ["start_call", "search_menu", "add_to_cart"]
+    assert tools[0]["result"].startswith("Spice Route")
+    assert tools[1]["args"] == {"query": "naan"}
+    # What Kabir asked for, not the call's context (who called, which store)
+    assert tools[2]["args"] == {"item_name": "Butter Naan", "quantity": "2"}
+    assert all(t["ms"] >= 0 and not t["failed"] for t in tools)
+
+
 def test_the_live_cart_works_with_samvaads_interaction_ids(api):
     call_id = "20261119/4d6019b6-15:08:22-aw179716"  # the shape Samvaad really sends, with a slash
     tool(api, "add_to_cart", interaction_id=call_id, item_name="Butter Naan")
