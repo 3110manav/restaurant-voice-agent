@@ -64,7 +64,7 @@ def test_picking_a_restaurant_gives_its_number(fake):
 def test_an_order_in_progress_keeps_the_chat_with_its_restaurant(fake):
     _order(fake)
     answer = concierge.reply(GUEST, text("can you make it less spicy?"))
-    assert "Team Sarthi for The Fusion Kitchen" in answer["text"] and "being prepared" in answer["text"]
+    assert "*The Fusion Kitchen*" in answer["text"] and "being prepared" in answer["text"]
     ticket = fake.tables["requests"][0]
     assert ticket["order_id"] == "o1" and "less spicy" in ticket["details"]
     alert = fake.tables["message_outbox"][0]

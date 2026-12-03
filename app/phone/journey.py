@@ -50,44 +50,47 @@ def _restaurant(order: dict) -> dict:
     return rows[0] if rows else {"name": "the restaurant"}
 
 
+def render(key: str, params: list[str]) -> str:
+    """The template's own words with the values filled in, plus its footer: what the guest reads either way."""
+    from app.whatsapp.template_defs import DEFINITIONS
+
+    d = DEFINITIONS[key]
+    text = d["body"]
+    for i, value in enumerate(params, start=1):
+        text = text.replace(f"{{{{{i}}}}}", " ".join(str(value).split()))
+    return f"{text}\n\n{d['footer']}" if d.get("footer") else text
+
+
+def _message(key: str, params: list[str]) -> dict:
+    return body(key, params, render(key, params))
+
+
 def status_message(order: dict, status: str, meta: dict, restaurant: str) -> tuple[str, dict] | None:
-    """(outbox kind, body) for a POS status, or None when this step needs no message."""
+    """(outbox kind, body) for a POS status, or None when this step needs no message. The words are the approved
+    template's (app/whatsapp/template_defs.py), sent as a template or, before approval, as the same text."""
     name, ref = _first_name(order), order.get("payment_ref") or ""
     pickup = (order.get("order_type") or order.get("fulfilment")) == "pickup"
     if status == "accepted":
         minutes = str(meta.get("minimum_prep_time") or 30)
-        text = (f"Good news, {name}! {restaurant} has accepted your order {ref} and it should be ready in about "
-                f"{minutes} minutes. We will keep you posted here.\n\nPowered by Sarthi AI")
-        return "customer_accepted", body("order_accepted", [name, restaurant, ref, minutes], text)
+        return "customer_accepted", _message("order_accepted", [name, restaurant, ref, minutes])
     if status == "food_ready":
         if not pickup:
             return None
-        text = f"Hi {name}, your order {ref} is ready for pickup at {restaurant}. See you soon!\n\nPowered by Sarthi AI"
-        return "customer_ready", body("order_ready", [name, ref, restaurant], text)
+        return "customer_ready", _message("order_ready", [name, ref, restaurant])
     if status == "dispatched":
         rider = meta.get("rider_name")
         phone = meta.get("rider_phone_number")
         who = (f"Your delivery partner is {rider}" + (f" ({phone})." if phone else ".")) if rider else "It will reach you shortly."
-        text = (f"Hi {name}, your order {ref} from {restaurant} is on its way to you. {who} "
-                f"Thank you for your patience.\n\nPowered by Sarthi AI")
-        return "customer_dispatched", body("order_dispatched", [name, ref, restaurant, who], text)
+        return "customer_dispatched", _message("order_dispatched", [name, ref, restaurant, who])
     if status == "delivered":
         review = (meta.get("google_review_url") or "").strip()
         if review:  # the last message: thanks, and a short Google review for the restaurant
-            text = (f"Your order {ref} from {restaurant} has been delivered. Thanks for having us, {name}, and enjoy "
-                    f"your meal! If you liked it, a quick Google review would mean a lot to {restaurant}: {review} "
-                    f"Thank you!\n\nPowered by Sarthi AI")
-            return "customer_delivered", body("order_delivered_review", [ref, restaurant, name, restaurant, review], text)
-        text = (f"Your order {ref} from {restaurant} has been delivered. Enjoy your meal, {name}! "
-                f"Thank you for ordering with us, and see you again soon.\n\nPowered by Sarthi AI")
-        return "customer_delivered", body("order_delivered", [ref, restaurant, name], text)
+            return "customer_delivered", _message("order_delivered_review", [ref, restaurant, name, restaurant, review])
+        return "customer_delivered", _message("order_delivered", [ref, restaurant, name])
     if status == "cancelled":
         reason = " ".join(str(meta.get("cancel_reason") or "the kitchen couldn't take it right now").split()).rstrip(".")
-        text = (f"Sorry {name}, {restaurant} could not take your order {ref}. Reason: {reason}. "
-                f"Reply here and Team Sarthi will help you.\n\nPowered by Sarthi AI")
-        return "customer_cancelled", body("order_cancelled", [name, restaurant, ref, reason], text)
+        return "customer_cancelled", _message("order_cancelled", [name, restaurant, ref, reason])
     return None
-
 
 def on_pos_status(order: dict, status: str, meta: dict) -> str | None:
     """Queue the guest's message for a new POS status. Returns the outbox kind queued (for logs and tests)."""
@@ -125,7 +128,7 @@ def receipt_body(order: dict, store_name: str, text_body: dict, payment: str, up
     total = float(order["total"])
     total_text = f"Total Rs {total:,.2f}".replace(".00", "")
     if bill.get("tax"):
-        total_text += f" incl. Rs {bill['tax']:,.2f} GST".replace(".00", "")
+        total_text += f" (incl. Rs {bill['tax']:,.2f} GST)".replace(".00", "")
     items = ", ".join(
         f"{line['quantity']} x {line['name']}" + (f" ({line['variant']})" if line.get("variant") else "")
         for line in order["items"]

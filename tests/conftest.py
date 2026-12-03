@@ -1,0 +1,8 @@
+"""Shared test setup: tests never depend on what is in the developer's .env."""
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _no_journey_templates(monkeypatch):
+    """WhatsApp journey messages go as plain text unless a test switches templates on itself."""
+    monkeypatch.delenv("WHATSAPP_JOURNEY_TEMPLATES", raising=False)

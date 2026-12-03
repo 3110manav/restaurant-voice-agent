@@ -265,7 +265,7 @@ def test_guest_bill_matches_what_the_pos_gets(live):
     text = messages.customer_bill(
         {"payment_ref": "QWERTY", "items": cart, "total": summary["total"], "bill": summary, "order_type": "pickup"},
         {"name": "Fusion"}, None, None)["text"]
-    assert "Food: ₹440\nGST: ₹22\nPacking: ₹20\nTotal: ₹482" in text
+    assert "Food: ₹440\nGST: ₹22\nPacking: ₹20\n*Total: ₹482*" in text
 
     assert bill.for_cart("not-on-pos", cart, "delivery") is None  # other restaurants keep their plain total
 
@@ -286,7 +286,7 @@ def test_status_updates_message_the_guest_once_per_step(live, monkeypatch):
                                "rider_name": "Suresh"}, sig, None)
     kinds = [k for _, k, _ in queued]
     assert kinds == ["customer_accepted", "customer_dispatched", "customer_delivered"]  # food ready: delivery order
-    assert "about 25 minutes" in queued[0][2]["text"] and "Suresh" in queued[1][2]["text"]
+    assert "about *25 minutes*" in queued[0][2]["text"] and "Suresh" in queued[1][2]["text"]
     assert "Enjoy your meal, Asha" in queued[2][2]["text"] and "Powered by Sarthi AI" in queued[2][2]["text"]
 
     queued.clear()
@@ -325,8 +325,8 @@ def test_pay_first_bill_and_review_message(monkeypatch):
                  "order_type": "pickup", "customer_name": "Asha", "payment_mode": "upi_first"}
     store = {"name": "Fusion", "upi_id": "fusion@okhdfcbank", "upi_payee_name": "Fusion Kitchen"}
     bill = messages.customer_bill(order_row, store, "upi://pay", None)["text"]
-    assert "please pay ₹231 by UPI to fusion@okhdfcbank (Fusion Kitchen) with QWERTY in the note, then reply DONE" in bill
+    assert "please pay ₹231 by UPI to fusion@okhdfcbank (Fusion Kitchen)* with QWERTY in the note, then reply *DONE*" in bill
     cod = messages.customer_bill({**order_row, "payment_mode": "cod"}, store, "upi://pay", None)["text"]
-    assert "Pay on delivery, or by UPI" in cod and "DONE" not in cod
+    assert "*Pay on delivery*, or by UPI" in cod and "DONE" not in cod
     kind, body = journey.status_message(order_row, "delivered", {"google_review_url": "https://g.page/r/fusion/review"}, "Fusion")
     assert "Thanks for having us, Asha" in body["text"] and "https://g.page/r/fusion/review" in body["text"]
