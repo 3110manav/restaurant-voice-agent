@@ -254,7 +254,7 @@ def start(call: ToolCall, request: Request, authorization: str | None = Header(d
 TOOLS = (
     "search_menu", "get_item_details", "add_to_cart", "remove_from_cart", "view_cart",
     "add_note", "add_special_request", "set_order_details", "read_back_order", "checkout", "request_callback",
-    "resume_order",
+    "resume_order", "order_status",
 )
 
 
@@ -318,6 +318,8 @@ def _dispatch(tool: str, call: ToolCall, session: SamvaadSession) -> dict:
                 return session.read_back(lang)
             if tool == "checkout":
                 return session.place(lang, transcript=call.transcript)
+            if tool == "order_status":
+                return session.order_status(lang)
             if tool == "resume_order":
                 return session.resume_order(_clean(call.choice) or _clean(call.reason) or "", lang)
             return session.callback(_clean(call.reason) or "the guest asked", lang, _clean(call.category))
