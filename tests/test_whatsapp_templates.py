@@ -53,7 +53,8 @@ def test_journey_messages_fill_every_variable(monkeypatch):
     order = {"id": "o1", "payment_ref": "K7M2PQ", "customer_name": "Ravi Kumar", "order_type": "pickup", "total": 523.95,
              "items": [{"name": "Paneer Tikka", "quantity": 2}], "bill": {"tax": 24.95}, "address": None}
     meta = {"minimum_prep_time": 25, "rider_name": "Suresh", "cancel_reason": "Out of paneer"}
-    bodies = [journey.status_message(order, s, meta, "Fusion")[1] for s in ("accepted", "food_ready", "dispatched", "delivered", "cancelled")]
+    bodies = [journey.status_message(order, s, meta, "Fusion")[1] for s in ("accepted", "food_ready", "delivered", "cancelled")]
+    bodies.append(journey.status_message({**order, "order_type": "delivery"}, "dispatched", meta, "Fusion")[1])
     bodies.append(journey.status_message(order, "delivered", {**meta, "google_review_url": "https://g.page/r/x/review"}, "Fusion")[1])
     bodies.append(journey.receipt_body(order, "Fusion", {"type": "text", "text": "x"}, "Pay on delivery."))
     bodies.append(journey.receipt_body(order, "Fusion", {"type": "text", "text": "x"}, "", upi="fusion@okhdfcbank (Fusion)"))

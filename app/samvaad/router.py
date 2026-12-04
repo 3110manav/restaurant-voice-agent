@@ -21,6 +21,7 @@ import hmac
 import json
 import logging
 import os
+import re
 import time
 
 import httpx
@@ -37,6 +38,13 @@ logger = logging.getLogger("sarthi.samvaad.router")
 router = APIRouter(prefix="/samvaad", tags=["samvaad"])
 
 SARVAM_RUNTIME = "https://apps.sarvam.ai/api/app-runtime/"
+
+# Which agent version Sarvam connected each browser call to, read from the signed URL Sarvam itself returns
+# (".../version/29/callsid/<id>/token/..."), keyed by the page's user_identifier. The page asks for it after
+# connecting, so the version it shows is the one Sarvam chose, not our setting. Kept in memory, newest 200.
+_SIGNED_URL_VERSION = re.compile(r"/version/(\d+)/callsid/([^/]+)/")
+_browser_call_versions: dict[str, dict] = {}
+_BROWSER_CALL_VERSIONS_MAX = 200
 
 
 class ToolCall(BaseModel):
@@ -447,4 +455,30 @@ def browser_signed_url(org_id: str, workspace_id: str, app_id: str, request: Req
         body = response.json()
     except ValueError:
         body = {"detail": response.text[:300]}
+    _note_call_version(request.query_params.get("user_identifier"), body, params.get("version"))
     return JSONResponse(body, status_code=response.status_code)
+
+
+def _note_call_version(user_identifier: str | None, body, asked: str | None) -> None:
+    """Remember the version in Sarvam's signed URL for this caller, and log it."""
+    match = _SIGNED_URL_VERSION.search(body.get("url", "")) if isinstance(body, dict) else None
+    if not match:
+        return
+    version, reference_id = int(match.group(1)), match.group(2)
+    logger.info("Sarvam browser call %s: agent version %s (asked for %s)", reference_id, version, asked or "none")
+    if not user_identifier:
+        return
+    _browser_call_versions[user_identifier] = {"version": version, "reference_id": reference_id,
+                                               "asked_version": int(asked) if asked and asked.isdigit() else None}
+    while len(_browser_call_versions) > _BROWSER_CALL_VERSIONS_MAX:
+        _browser_call_versions.pop(next(iter(_browser_call_versions)))
+
+
+@router.get("/browser/version/{user_identifier}")
+def browser_call_version(user_identifier: str) -> dict:
+    """The agent version Sarvam connected this browser call to (from its signed URL). asked_version is None when
+    the page didn't pin one, which means Sarvam used its latest committed version."""
+    found = _browser_call_versions.get(user_identifier)
+    if found is None:
+        raise HTTPException(status_code=404, detail="No call with this id yet")
+    return found
