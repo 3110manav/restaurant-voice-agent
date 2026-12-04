@@ -27,31 +27,57 @@ _BUILDING_WORDS = (
     "टावर", "टॉवर", "अपार्टमेंट", "सोसाइटी", "बिल्डिंग", "हाइट्स", "निवास", "सदन", "भवन", "कॉम्प्लेक्स",
     "रेसीडेंसी", "प्लाजा", "पार्क", "विला", "कुंज", "धाम",
 )
-_FLAT = re.compile(r"^(flat|flat no|room|room no|shop|shop no|house|house no|h no|wing|block|no)\.?\s*[\w/-]*$", re.I)
+# The flat at the front of an address: "1902 A Wing", "Flat 93", "Room no 5", "B-12", "3rd floor".
+_FLAT_WORDS = {
+    "flat", "flats", "no", "no.", "number", "room", "shop", "house", "h", "h.no", "wing", "block", "floor", "plot",
+    "unit", "office", "fl", "बी", "ए", "सी", "डी", "फ्लैट", "नंबर", "रूम", "विंग", "फ्लोर", "माला", "मंज़िल", "दुकान",
+}
+_ORDINAL = re.compile(r"^\d+(st|nd|rd|th)$", re.I)
+# Where a landmark starts, the building's name has ended: "Modi Space Ganges opposite Bhagwati Hospital".
+_LANDMARK = re.compile(
+    r"\b(opposite|opp|near|nr|behind|beside|next to|above|below|off|in front of|samne|saamne|ke paas|ke pass|ke peeche)\b"
+    r"|के सामने|के पास|के पीछे|के नज़दीक|के नजदीक|सामने",
+    re.I,
+)
+
+
+def _flat_word(word: str) -> bool:
+    w = word.lower().strip(".,-/")
+    return (not w or any(ch.isdigit() for ch in w) or w in _FLAT_WORDS or bool(_ORDINAL.match(w))
+            or (len(w) == 1 and w.isalpha()))
+
+
+def _without_flat(part: str) -> list[str]:
+    """The words of an address part without the flat number in front or the landmark after it."""
+    before = _LANDMARK.split(part, maxsplit=1)[0]
+    if before.strip():  # "Opp Bhagwati Hospital" on its own is how the guest knows the place: kept
+        part = before
+    words = part.split()
+    while words and _flat_word(words[0]):
+        words.pop(0)
+    return words
 
 
 def building_name(address: str) -> str:
     """The part of an address a guest recognises it by, said aloud instead of the whole address.
 
     "Flat 93, Santwani Tower, Borivali West" -> "Santwani Tower". Without a building word, the first part that
-    is not a flat or room number ("B-12, Gokul Nagar, Kandivali" -> "Gokul Nagar")."""
+    is not a flat or room number ("B-12, Gokul Nagar, Kandivali" -> "Gokul Nagar"). Spoken addresses often come
+    without commas: "1902 A Wing Modi Space Ganges opposite Bhagwati Hospital" -> "Modi Space Ganges" (B-007)."""
     parts = [p.strip() for p in re.split(r"[,\n]", address or "") if p.strip()]
-    for part in parts:
-        words = part.split()
+    cleaned = [_without_flat(part) for part in parts]
+    for words in cleaned:
         lowered = [w.lower().strip(".") for w in words]
         for i, word in enumerate(lowered):
             if word in _BUILDING_WORDS:
-                # The building's own name is the words before the building word, without a flat number.
-                start = i
-                while start > 0 and not any(ch.isdigit() for ch in words[start - 1]) and lowered[start - 1] not in ("flat", "room", "no"):
-                    start -= 1
-                    if i - start >= 4:
-                        break
+                # The building's own name is the words before the building word, at most four of them.
+                start = max(0, i - 4)
+                while start < i and _flat_word(words[start]):
+                    start += 1
                 return " ".join(words[start:i + 1])
-    for part in parts:
-        flat_number = any(ch.isdigit() for ch in part) and len(part) <= 8  # "B-12", "402", "Shop 4"
-        if not _FLAT.match(part) and not flat_number:
-            return " ".join(part.split()[:4])
+    for words in cleaned:
+        if words:
+            return " ".join(words[:4])
     return " ".join((address or "").split()[:4])
 
 
