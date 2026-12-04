@@ -284,6 +284,32 @@ def test_signed_url_only_for_the_configured_agent(api, monkeypatch):
     assert seen["url"].endswith("orgs/org/workspaces/ws/apps/app/url")
 
 
+def test_the_page_learns_the_agent_version_sarvam_connected(api, monkeypatch):
+    """The version shown on the call page is the one in Sarvam's own signed URL, not our setting."""
+    monkeypatch.setenv("SARVAM_ORG_ID", "org")
+    monkeypatch.setenv("SARVAM_WORKSPACE_ID", "ws")
+    monkeypatch.setenv("SARVAM_APP_ID", "app")
+    monkeypatch.setenv("SARVAM_API_KEY", "sk")
+    signed = {"url": "wss://apps.sarvam.ai/api/app-runtime/orgs/org/workspaces/ws/apps/app/version/29/callsid/c-1/token/t"}
+
+    class Reply:
+        status_code = 200
+
+        def json(self):
+            return signed
+
+    monkeypatch.setattr(samvaad_router.httpx, "get", lambda url, params, headers, timeout: Reply())
+    assert api.get("/samvaad/browser/version/web-1").status_code == 404
+    api.get("/samvaad/browser/orgs/org/workspaces/ws/apps/app/url?interaction_type=call&user_identifier=web-1")
+    assert api.get("/samvaad/browser/version/web-1").json() == {"version": 29, "reference_id": "c-1",
+                                                                "asked_version": None}
+
+    signed["url"] = signed["url"].replace("/version/29/", "/version/30/").replace("c-1", "c-2")
+    api.get("/samvaad/browser/orgs/org/workspaces/ws/apps/app/url?version=30&user_identifier=web-2")
+    assert api.get("/samvaad/browser/version/web-2").json() == {"version": 30, "reference_id": "c-2",
+                                                                "asked_version": 30}
+
+
 def test_the_browser_sees_the_live_cart_of_its_call(api):
     assert api.get("/samvaad/browser/cart/call-1").json()["active"] is False
     tool(api, "add_to_cart", item_name="Butter Naan", quantity=2)
