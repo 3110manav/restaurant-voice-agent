@@ -40,11 +40,46 @@ def _payment_ref() -> str:
     return "".join(secrets.choice(_REF_ALPHABET) for _ in range(6))
 
 
-def _short_address(address: str, words: int = 4) -> str:
-    """The start of the address, enough for the guest to recognise it, in the read-back. They have just said it in
-    full and it is saved in full; reading all of it back again took 7 s of a 2 minute call (scenario 2PBTR9)."""
-    parts = address.replace(",", " ").split()
-    return address.strip() if len(parts) <= words + 1 else " ".join(parts[:words])
+def _short_address(address: str) -> str:
+    """The building the guest knows the address by, said in the read-back. They have just said it in full and it is
+    saved in full; reading all of it back again took 7 s of a 2 minute call (scenario 2PBTR9). The first four words
+    used to be said instead, which cut "1902 A Wing Modi Space Ganges" to "1902 A Wing Modi" and made the guest
+    think it was misheard (B-001)."""
+    from app.customers.returning import building_name  # here: returning imports the phone package
+
+    return building_name(address) or address.strip()
+
+
+def _line_text(line: dict) -> str:
+    return (f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "")
+            + (f" ({line['note']})" if line.get("note") else ""))
+
+
+def _cart_changes(before: list[dict], after: list[dict]) -> tuple[str, str] | None:
+    """What changed in the cart since the guest last heard it, in words (Hindi, English); None when more than three
+    dishes changed, which is clearer read out in full."""
+    def key(line: dict) -> tuple:
+        return (line.get("id") or line["name"], line.get("variant") or "", line.get("note") or "")
+
+    old = {key(line): line for line in before}
+    new = {key(line): line for line in after}
+    hi, en = [], []
+    for k, line in new.items():
+        label = line["name"] + (f" {line['variant']}" if line.get("variant") else "")
+        if k not in old:
+            hi.append(f"{line['quantity']} {label} जोड़ दिया")
+            en.append(f"added {line['quantity']} {label}")
+        elif old[k]["quantity"] != line["quantity"]:
+            hi.append(f"{label} अब {line['quantity']}")
+            en.append(f"{label} is now {line['quantity']}")
+    for k, line in old.items():
+        if k not in new:
+            label = line["name"] + (f" {line['variant']}" if line.get("variant") else "")
+            hi.append(f"{label} हटा दिया")
+            en.append(f"removed {label}")
+    if not hi or len(hi) > 3:
+        return None
+    return ", ".join(hi), ", ".join(en)
 
 
 def pay_link(token: str) -> str | None:
@@ -77,6 +112,14 @@ class PhoneOrder:
         self.read_back_turn = -1
         self.read_back_words: str | None = None  # what the guest heard at the last read-back
         self.read_back_details: tuple | None = None  # the order type, address, number and requests it described
+        self.read_back_full: str | None = None  # the whole order in words, for a guest who asks to hear it again
+        # What the guest last heard in full (dishes, where, the bill's number, requests). A read-back after a change
+        # says only what changed and the new total: the address and the WhatsApp line twice was a demo blocker
+        # (B-001, B-002).
+        self.heard_cart: list[dict] | None = None
+        self.heard_where: tuple | None = None
+        self.heard_number: str | None = None
+        self.heard_requests: str | None = None
         self.order_id: str | None = None
         self.callback_reason: str | None = None
         # Who this is, for the owner's dashboard. The caller ID from the phone network is verified; a number the
@@ -200,6 +243,7 @@ class PhoneOrder:
             if not chosen:
                 return "That isn't a valid ten digit mobile number. Ask the customer to repeat it."
         before = (self.order_type, self.address, self.whatsapp)
+        same_address = bool(address.strip()) and " ".join(address.lower().split()) == " ".join(self.address.lower().split())
         self.order_type = kind
         name = _clean_name(customer_name)
         if name:
@@ -213,6 +257,11 @@ class PhoneOrder:
         if self.read_back is not None and (self.order_type, self.address, self.whatsapp) == before:
             # Only the name came in (or nothing new): what the guest heard still stands. Reading it again is
             # exactly the repetition callers find annoying.
+            if same_address:
+                # The agent once told a guest "I have updated the address" when the same text was sent again (B-003).
+                return (f"NOT CHANGED: the address is already \"{self.address}\". Never say it was updated. If the "
+                        "guest is correcting it, ask them to say the full address once more, then call set_order_details "
+                        "with exactly what they say.")
             return "Saved. The order was already read back and has not changed: do not read it again. Wait for the guest's yes."
         self.read_back = None  # what was read back no longer describes the order
         return self.prepare_read_back()
@@ -305,12 +354,16 @@ class PhoneOrder:
 
     def _summary(self) -> tuple[str, str, int]:
         """The order in words (Hindi, English) and its total, worked out here so it's never restated wrongly."""
-        def items() -> str:
-            return ", ".join(
-                f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "")
-                + (f" ({line['note']})" if line.get("note") else "")
-                for line in self.cart
-            )
+        p = self._pieces()
+        return (
+            f"आपका ऑर्डर: {p['items']}। {p['total_hi']}। {p['where_hi']}।{p['extra_hi']}",
+            f"Your order: {p['items']}. {p['total_en']}. {p['where_en']}.{p['extra_en']}",
+            p["total"],
+        )
+
+    def _pieces(self) -> dict:
+        """The parts of a read-back: the dishes, the total (with GST if the POS adds it), where it goes, requests."""
+        items = ", ".join(_line_text(line) for line in self.cart)
         if self.order_type == "delivery" and self.using_saved and self.saved_short:
             where_hi, where_en = f"{self.saved_short} वाले पते पर डिलीवरी", f"Delivery to your usual address at {self.saved_short}"
         elif self.order_type == "delivery":
@@ -327,11 +380,48 @@ class PhoneOrder:
             total_hi, total_en = f"GST {gst} रुपये मिलाकर कुल {total} रुपये", f"Total {total} rupees including {gst} rupees GST"
         else:
             total_hi, total_en = f"कुल {total} रुपये", f"Total {total} rupees"
-        return (
-            f"आपका ऑर्डर: {items()}। {total_hi}। {where_hi}।{extra_hi}",
-            f"Your order: {items()}. {total_en}. {where_en}.{extra_en}",
-            total,
-        )
+        return {"items": items, "total": total, "total_hi": total_hi, "total_en": total_en, "where_hi": where_hi,
+                "where_en": where_en, "extra_hi": extra_hi, "extra_en": extra_en}
+
+    def _heard_before(self) -> bool:
+        return self.heard_cart is not None
+
+    def _remember_heard(self) -> None:
+        self._heard_before_this = (self.heard_cart, self.heard_where, self.heard_number, self.heard_requests)
+        self.heard_cart = copy.deepcopy(self.cart)
+        self.heard_where = (self.order_type, self.address)
+        self.heard_number = self.whatsapp
+        self.heard_requests = self.special_text()
+
+    def withdraw_read_back(self) -> None:
+        """The read-back just prepared was not said (a dessert question went first): the guest hasn't heard it."""
+        self.read_back, self.spoken = None, None
+        if getattr(self, "_heard_before_this", None) is not None:
+            self.heard_cart, self.heard_where, self.heard_number, self.heard_requests = self._heard_before_this
+            self._heard_before_this = None
+
+    def _changed_read_back(self, ask_hi: str, ask_en: str) -> tuple[str, str]:
+        """A read-back after the guest already heard the order: only what changed, then the new total. The address
+        and the WhatsApp line come again only if they changed (B-001, B-002)."""
+        p = self._pieces()
+        hi, en = [], []
+        if self.cart != self.heard_cart:
+            changes = _cart_changes(self.heard_cart or [], self.cart)
+            if changes:
+                hi.append(f"ठीक है, {changes[0]}")
+                en.append(f"Okay, {changes[1]}")
+            else:
+                hi.append(f"अब आपका ऑर्डर: {p['items']}")
+                en.append(f"Your order now: {p['items']}")
+        if (self.order_type, self.address) != self.heard_where:
+            hi.append(p["where_hi"])
+            en.append(p["where_en"])
+        if self.special_text() != self.heard_requests and self.special_requests:
+            hi.append(p["extra_hi"].strip().rstrip("।"))
+            en.append(p["extra_en"].strip().rstrip("."))
+        hi.append(f"अब {p['total_hi']}" if hi else p["total_hi"])
+        en.append(f"Now {p['total_en'][0].lower()}{p['total_en'][1:]}" if en else p["total_en"])
+        return "। ".join(hi) + f"। {ask_hi}", ". ".join(en) + f". {ask_en}"
 
     def prepare_read_back(self) -> str:
         blocker = self._blocker()
@@ -350,33 +440,55 @@ class PhoneOrder:
         self.read_back = copy.deepcopy(self.cart)
         self.read_back_turn = self.turn
         hindi, english, _ = self._summary()
+        self.read_back_full = english if self.language == "en" else hindi
+        if self._heard_before():
+            changed_number = self.whatsapp != self.heard_number
+            ask_hi, ask_en = "ऑर्डर पक्का कर दूँ?", "Shall I place the order?"
+            if changed_number and self.whatsapp:
+                ask_hi, ask_en = self._bill_line()[0] + " " + ask_hi, self._bill_line()[1] + " " + ask_en
+            elif changed_number:
+                ask_hi = "बिल व्हाट्सएप पर नहीं आ पाएगा, दुकान आपका ऑर्डर तैयार करेगी। " + ask_hi
+                ask_en = "I can't send the bill on WhatsApp, but the store will still prepare your order. " + ask_en
+            self._say(*self._changed_read_back(ask_hi, ask_en))
+            bill_hi, bill_en = self._bill_line() if self.whatsapp else ("", "")
+            self.read_back_full = (f"{english} {bill_en}" if self.language == "en" else f"{hindi} {bill_hi}").strip()
+            self._remember_heard()
+            self.read_back_words, self.read_back_details = self.spoken, self._details()
+            return f"Read back to the customer: {self.spoken} Only call checkout after they say yes in their next message."
         if not self.whatsapp:
             self._say(
                 f"{hindi} बिल व्हाट्सएप पर नहीं आ पाएगा, दुकान आपका ऑर्डर तैयार करेगी। ऑर्डर पक्का कर दूँ?",
                 f"{english} I can't send the bill on WhatsApp, but the store will still prepare your order. "
                 "Shall I place the order?",
             )
+            self._remember_heard()
             return f"Read back to the customer: {self.spoken} Only call checkout after they say yes in their next message."
-        bill_hi, bill_en = ("बिल और UPI ID", "bill and UPI ID") if self.takes_upi else ("बिल", "bill")
-        if self.whatsapp == numbers.whatsapp_number(self.caller):
-            # The number they're calling from: no digits to read out.
-            to_hi, to_en = "इसी नंबर पर", "to this number"
-        else:
-            # A number the guest told us: read out in full, digit by digit, to catch a number misheard.
-            number = numbers.spoken(self.whatsapp)
-            to_hi, to_en = f"{number} नंबर पर", f"to {number}"
+        bill_hi, bill_en = self._bill_line()
         name = self.customer_name if self.collect_contact else ""
         hi_name, en_name = (f"{name} जी, ", f"{name}, ") if name else ("", "")
         self._say(
-            f"{hi_name}{hindi} {bill_hi} व्हाट्सएप पर {to_hi} आएगा। ऑर्डर पक्का कर दूँ?",
-            f"{en_name}{english[0].lower() if en_name else english[0]}{english[1:]} The {bill_en} will come on WhatsApp {to_en}. Shall I place the order?",
+            f"{hi_name}{hindi} {bill_hi} ऑर्डर पक्का कर दूँ?",
+            f"{en_name}{english[0].lower() if en_name else english[0]}{english[1:]} {bill_en} Shall I place the order?",
         )
+        self._remember_heard()
+        self.read_back_full = self.spoken
         self.read_back_words, self.read_back_details = self.spoken, self._details()
         return f"Read back to the customer: {self.spoken} Only call checkout after they say yes in their next message."
 
+    def _bill_line(self) -> tuple[str, str]:
+        """Where the bill goes: "this number" for the number they're calling from (no digits read out), a number the
+        guest told us in full, digit by digit, to catch a number misheard."""
+        bill_hi, bill_en = ("बिल और UPI ID", "bill and UPI ID") if self.takes_upi else ("बिल", "bill")
+        if self.whatsapp == numbers.whatsapp_number(self.caller):
+            to_hi, to_en = "इसी नंबर पर", "to this number"
+        else:
+            number = numbers.spoken(self.whatsapp)
+            to_hi, to_en = f"{number} नंबर पर", f"to {number}"
+        return f"{bill_hi} व्हाट्सएप पर {to_hi} आएगा।", f"The {bill_en} will come on WhatsApp {to_en}."
+
     def checkout(self) -> str:
         if self.order_id:
-            self._say("ऑर्डर पक्का हो चुका है। बिल व्हाट्सएप पर है। धन्यवाद!", "Your order is already placed, and the bill is on WhatsApp. Thank you!")
+            self._say("ऑर्डर पक्का हो चुका है। बिल व्हाट्सएप पर आ जाएगा। धन्यवाद!", "Your order is already placed, and the bill will come on WhatsApp. Thank you!")
             return "Order placed already."
         blocker = self._blocker()
         if blocker:
@@ -458,20 +570,21 @@ class PhoneOrder:
         pos_orders.after_order_placed(order)  # to the restaurant's POS, if it is connected and live
         if self.whatsapp and self.pay_first:
             self._say(
-                "ऑर्डर नोट हो गया। व्हाट्सएप पर UPI ID भेजी है: पेमेंट करके DONE लिख दीजिए, फिर रेस्टोरेंट ऑर्डर कन्फ़र्म करेगा। धन्यवाद!",
-                "Your order is noted. The UPI ID is on WhatsApp: please pay and reply DONE, and the restaurant will "
-                "confirm your order. Thank you!",
+                "ऑर्डर नोट हो गया। एक मिनट में व्हाट्सएप पर UPI ID आ जाएगी: पेमेंट करके DONE लिख दीजिए, फिर रेस्टोरेंट ऑर्डर कन्फ़र्म करेगा। धन्यवाद!",
+                "Your order is noted. The UPI ID will come on WhatsApp in a minute: please pay and reply DONE, and the "
+                "restaurant will confirm your order. Thank you!",
             )
         elif not self.whatsapp:
             self._say("ऑर्डर पक्का हो गया। दुकान आपका ऑर्डर तैयार करेगी। धन्यवाद!", "Your order is placed, and the store will prepare it. Thank you!")
         elif self.takes_upi:
             self._say(
-                "ऑर्डर पक्का हो गया। बिल और UPI ID व्हाट्सएप पर भेज दिया है। धन्यवाद!",
-                "Your order is placed. The bill and UPI ID are on WhatsApp. Thank you!",
+                "ऑर्डर पक्का हो गया। बिल और UPI ID एक मिनट में व्हाट्सएप पर आ जाएंगे। धन्यवाद!",
+                "Your order is placed. The bill and UPI ID will come on WhatsApp in a minute. Thank you!",
             )
         else:
-            # Short: what to pay and how is on the bill itself.
-            self._say("ऑर्डर पक्का हो गया, बिल व्हाट्सएप पर भेज दिया है। धन्यवाद!", "Your order is placed, and the bill is on WhatsApp. Thank you!")
+            # Short: what to pay and how is on the bill itself. "Will come", not "sent": it is only queued here and
+            # goes out from the outbox a moment later (B-017).
+            self._say("ऑर्डर पक्का हो गया, बिल एक मिनट में व्हाट्सएप पर आ जाएगा। धन्यवाद!", "Your order is placed, and the bill will come on WhatsApp in a minute. Thank you!")
         return f"Order placed: {order['payment_ref']}. Total: {format_price(order['total'])}."
 
     def _open_ticket(self, reason: str, category: str | None = None) -> dict:

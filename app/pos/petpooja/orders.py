@@ -208,6 +208,9 @@ def after_order_placed(order: dict) -> None:
     """Hook for every newly saved order: queue it for the POS (if its restaurant is live) and send it now."""
     try:
         if live_integration(order.get("restaurant_id")) is None:
+            # Said in the log, so "why isn't this order in Petpooja?" has an answer (B-016, order H5WKNE).
+            logger.info("order %s not sent to a POS: restaurant %s has no live Petpooja integration",
+                        order.get("id"), order.get("restaurant_id"))
             return
         _update(order["id"], {"pos_relay_state": "pending"})
     except Exception:

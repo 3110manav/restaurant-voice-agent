@@ -38,16 +38,26 @@ def _first_name(order: dict) -> str:
 
 
 def _restaurant(order: dict) -> dict:
+    """The name the guest knows (the phone store's, as on their bill) and the Google review link. The restaurant row
+    behind a POS link can carry another name: the sandbox's is "The Fusion Kitchen Sandbox", which reached a guest
+    in the status messages while the bill said "The Fusion Kitchen" (order V6ZUUY, 4 Dec)."""
     from app import db
 
     client = db.get_client()
-    if client is None or not order.get("restaurant_id"):
+    if client is None:
         return {"name": "the restaurant"}
-    rows = (
-        client.table("restaurants").select("name, google_review_url").eq("id", order["restaurant_id"])
-        .limit(1).execute().data
-    )
-    return rows[0] if rows else {"name": "the restaurant"}
+    found = {"name": "the restaurant"}
+    if order.get("restaurant_id"):
+        rows = (
+            client.table("restaurants").select("name, google_review_url").eq("id", order["restaurant_id"])
+            .limit(1).execute().data
+        )
+        found = rows[0] if rows else found
+    if order.get("store_id"):
+        stores = client.table("phone_stores").select("name").eq("id", order["store_id"]).limit(1).execute().data
+        if stores and stores[0].get("name"):
+            found = {**found, "name": stores[0]["name"]}
+    return found
 
 
 def status_message(order: dict, status: str, meta: dict, restaurant: str) -> tuple[str, dict] | None:
@@ -65,6 +75,8 @@ def status_message(order: dict, status: str, meta: dict, restaurant: str) -> tup
         text = f"Hi {name}, your order {ref} is ready for pickup at {restaurant}. See you soon!\n\nPowered by Sarthi AI"
         return "customer_ready", body("order_ready", [name, ref, restaurant], text)
     if status == "dispatched":
+        if pickup:  # the guest is collecting it: "on its way to you" would be wrong (order V6ZUUY, 4 Dec)
+            return None
         rider = meta.get("rider_name")
         phone = meta.get("rider_phone_number")
         who = (f"Your delivery partner is {rider}" + (f" ({phone})." if phone else ".")) if rider else "It will reach you shortly."

@@ -297,6 +297,25 @@ def test_status_updates_message_the_guest_once_per_step(live, monkeypatch):
     assert queued == []  # certification orders never message anyone
 
 
+def test_a_pickup_order_is_never_told_it_is_on_its_way_and_hears_the_bills_name(live, monkeypatch):
+    """Order V6ZUUY (4 Dec): a pickup order got "on its way to you" when the kitchen marked it dispatched, and the
+    messages said the POS restaurant's name ("... Sandbox") while the bill said the phone store's."""
+    from app.phone import journey, outbox
+
+    fake, _ = live
+    fake.tables["phone_stores"] = [{"id": "s1", "name": "The Fusion Kitchen"}]
+    queued = []
+    monkeypatch.setattr(journey.repository, "queue_message", lambda to, kind, body, oid=None, cid=None: queued.append((to, kind, body)))
+    monkeypatch.setattr(outbox, "flush_in_background", lambda: None)
+    row = _new_order(fake, pos_relay_state="pending", customer_phone="+919876543210", customer_name="Manav",
+                     order_type="pickup", persona="phone", store_id="s1")
+    orders.relay(row["id"])
+    for status in ("1", "5", "4"):  # accepted, food ready, dispatched
+        orders.apply_callback({"restID": "f871uxkp", "orderID": "QWERTY", "status": status}, crypto.sign("QWERTY"), None)
+    assert [k for _, k, _ in queued] == ["customer_accepted", "customer_ready"]
+    assert all("The Fusion Kitchen" in body["text"] for _, _, body in queued)
+
+
 def test_paid_orders_have_no_cash_to_collect_and_addon_groups_are_numbers():
     c = ctx()
     c["addons"]["a1"]["pos_group_id"] = "135699"

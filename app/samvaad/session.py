@@ -51,6 +51,7 @@ DUPLICATE_SECONDS = 20.0
 # longer than this to say and hear. So a second add of a dish this soon after the first, with another quantity, is the
 # same request corrected, not more of it: "Veg Fried Rice, quantity ten" came in as 1 and then 10, and became 11 (ECJV95).
 SAME_TURN_SECONDS = 5.0
+LANGUAGE_SWITCH_CALLS = 3  # tool calls in a row reporting another language before our lines switch to it
 # A caller whose call dropped within this long is offered that cart on their next call (SAMVAAD_RESUME_MINUTES).
 RESUME_MINUTES = int(os.environ.get("SAMVAAD_RESUME_MINUTES", "30") or 30)
 _CONTINUE_WORDS = ("continue", "yes", "haan", "han", "ha", "same", "purana", "old", "previous", "aage", "keep", "wahi",
@@ -211,7 +212,8 @@ class SamvaadSession:
         self._last_adds: dict[tuple, tuple[float, int]] = {}  # (dish id, variant) -> (when, how many that add put in)
         self._number_refused = False  # a WhatsApp number not in the call transcript was sent back once
         self._readback_refused = False  # checkout already sent back once because the guest never heard the total
-        self._language_heard: str | None = None  # another language reported once; the call switches on the second
+        self._language_heard: str | None = None  # another language reported; the call switches after a few in a row
+        self._language_count = 0
         self.resumed_from: str | None = None  # the dropped call whose cart this call picked up
         # Dishes that came back from a dropped call and the guest hasn't mentioned in this call. Ordering one again
         # sets its quantity instead of adding to it, so "do Paneer Biryani" is 2, not 2 + 2 (a real call: 13:29).
@@ -267,14 +269,16 @@ class SamvaadSession:
 
     def _switch_language(self, reported: str) -> None:
         """The call keeps its language until the guest really changes it. One tool call reporting another language
-        (an English dish name, an "ok" or a "yes" in a Hindi call) used to turn our lines English mid-call; now it takes
-        two tool calls in a row."""
+        (an English dish name, an "ok" or a "yes" in a Hindi call) used to turn our lines English mid-call. Two in a row
+        still did on test calls (B-011: dish names and "yes" back to back), so it now takes three tool calls in a row."""
         if reported == self.language:
-            self._language_heard = None
+            self._language_heard, self._language_count = None, 0
         elif self._language_heard == reported:
-            self.language, self._language_heard = reported, None
+            self._language_count += 1
+            if self._language_count >= LANGUAGE_SWITCH_CALLS:
+                self.language, self._language_heard, self._language_count = reported, None, 0
         else:
-            self._language_heard = reported
+            self._language_heard, self._language_count = reported, 1
 
     def _tool(self, name: str, args: dict) -> str:
         return self._tools[name].invoke(args)
@@ -565,6 +569,15 @@ class SamvaadSession:
     def _greeting(self) -> str:
         store, agent = self.store["name"], self.store.get("agent_name") or "Kabir"
         name = self.returning.name if self.returning else None
+        if self._pending:
+            # A dropped call's cart is the first thing offered, in the greeting itself (B-005): asked later, it came
+            # after the last placed order had already been offered, and the guest heard two "previous orders".
+            text = self._lines_text(self._pending["items"])
+            if self.language == "en":
+                hello = f"Hi {name}, {agent} here from {store}." if name else f"Hello! Welcome to {store}, I'm {agent}."
+                return f"{hello} Your order from the last call is still here: {text}. Shall we continue with it, or start a new order?"
+            hello = f"नमस्ते {name} जी, {agent} बोल रहा हूँ {store} से।" if name else f"नमस्ते! {store} में आपका स्वागत है, मैं {agent}।"
+            return f"{hello} आपकी पिछली कॉल का ऑर्डर अभी भी है: {text}। इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?"
         if self.language == "en":
             return (f"Hi {name}, {agent} here from {store}. What would you like to order today?" if name
                     else f"Hello! Welcome to {store}, I'm {agent}. What would you like to order today?")
@@ -578,7 +591,9 @@ class SamvaadSession:
             "greeting_line": self._greeting(),
             "known_name": (known.name if known and known.name else "none"),
             "saved_address": (known.address_short if known and known.address_short else "none"),
-            "last_order": (known.last_order_text() if known and known.last_items else "none") or "none",
+            # With a dropped call's cart waiting, that is the only earlier order offered (B-005).
+            "last_order": ("none" if self._pending else
+                           (known.last_order_text() if known and known.last_items else "none") or "none"),
             "line_ready": True,
             "store_slug": store["slug"],
             "store_name": store["name"],
@@ -938,7 +953,7 @@ class SamvaadSession:
         offer = dessert_offer(self.sales, self.menu.menu, self.menu.get, self.cart)
         if not offer:
             return None
-        self.order.read_back, self.order.spoken = None, None
+        self.order.withdraw_read_back()
         return self._reply(
             f"{HINT_PREFIX}before reading the order back, ask in one short, friendly line whether they would like to "
             f"end with a dessert: {' or '.join(offer.desserts)}. Do not mention prices. If they want one, add it with "
@@ -1009,7 +1024,7 @@ class SamvaadSession:
             return self._reply(
                 "The order was already read back and has not changed: do not read it again. Wait for the guest's yes, "
                 "then call checkout. Only if the guest asked to hear the order again, repeat it word for word: "
-                f"{self.order.read_back_words}"
+                f"{self.order.read_back_full or self.order.read_back_words}"
             )
         result = self.order.prepare_read_back()
         held = self._dessert_first()

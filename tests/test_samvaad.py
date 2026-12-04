@@ -284,6 +284,32 @@ def test_signed_url_only_for_the_configured_agent(api, monkeypatch):
     assert seen["url"].endswith("orgs/org/workspaces/ws/apps/app/url")
 
 
+def test_the_page_learns_the_agent_version_sarvam_connected(api, monkeypatch):
+    """The version shown on the call page is the one in Sarvam's own signed URL, not our setting."""
+    monkeypatch.setenv("SARVAM_ORG_ID", "org")
+    monkeypatch.setenv("SARVAM_WORKSPACE_ID", "ws")
+    monkeypatch.setenv("SARVAM_APP_ID", "app")
+    monkeypatch.setenv("SARVAM_API_KEY", "sk")
+    signed = {"url": "wss://apps.sarvam.ai/api/app-runtime/orgs/org/workspaces/ws/apps/app/version/29/callsid/c-1/token/t"}
+
+    class Reply:
+        status_code = 200
+
+        def json(self):
+            return signed
+
+    monkeypatch.setattr(samvaad_router.httpx, "get", lambda url, params, headers, timeout: Reply())
+    assert api.get("/samvaad/browser/version/web-1").status_code == 404
+    api.get("/samvaad/browser/orgs/org/workspaces/ws/apps/app/url?interaction_type=call&user_identifier=web-1")
+    assert api.get("/samvaad/browser/version/web-1").json() == {"version": 29, "reference_id": "c-1",
+                                                                "asked_version": None}
+
+    signed["url"] = signed["url"].replace("/version/29/", "/version/30/").replace("c-1", "c-2")
+    api.get("/samvaad/browser/orgs/org/workspaces/ws/apps/app/url?version=30&user_identifier=web-2")
+    assert api.get("/samvaad/browser/version/web-2").json() == {"version": 30, "reference_id": "c-2",
+                                                                "asked_version": 30}
+
+
 def test_the_browser_sees_the_live_cart_of_its_call(api):
     assert api.get("/samvaad/browser/cart/call-1").json()["active"] is False
     tool(api, "add_to_cart", item_name="Butter Naan", quantity=2)
@@ -516,7 +542,7 @@ def test_a_store_without_upi_bills_as_text_paid_on_delivery(api, fake):
     said = tool(api, "read_back_order", language="English")["say"]
     assert "QR" not in said and "The bill will come on WhatsApp" in said
     # Said briefly on the call; how to pay is on the bill itself.
-    assert tool(api, "checkout", language="English")["say"] == "Your order is placed, and the bill is on WhatsApp. Thank you!"
+    assert tool(api, "checkout", language="English")["say"] == "Your order is placed, and the bill will come on WhatsApp in a minute. Thank you!"
     bill = next(m for m in fake.tables["message_outbox"] if m["kind"] == "customer_bill")
     assert bill["body"]["type"] == "text" and "Pay on delivery or at pickup" in bill["body"]["text"]
 
@@ -794,7 +820,8 @@ def test_the_read_back_says_the_start_of_a_long_address_and_no_digits_for_the_ca
     address = "1902 A Wing, Modi Space, Ganges, opposite Bhagwati Hospital, Borivali West"
     tool(api, "set_order_details", order_type="delivery", address=address)  # the name-and-number question
     said = tool(api, "set_order_details", order_type="delivery", customer_name="Priya")["say"]  # "Priya, isi pe"
-    assert "1902 A Wing Modi पर डिलीवरी" in said and "Bhagwati" not in said
+    # The building, not the flat: "1902 A Wing Modi" sounded misheard to the guest (B-001)
+    assert "Modi Space पर डिलीवरी" in said and "1902" not in said and "Bhagwati" not in said
     assert "व्हाट्सएप पर इसी नंबर पर आएगा" in said and "9 8 7" not in said  # asked once already
 
 
@@ -1340,3 +1367,99 @@ def test_no_recent_order_and_browser_calls_never_look_up(api, fake):
     _past_order(fake, 10)
     browser = tool(api, "order_status", channel="browser", interaction_id="call-2")["result"]
     assert "only be looked up on a phone call" in browser
+
+
+# ------------------------------------------------------------ 4 Dec: demo bugs (bug tracker B-001 to B-017) --
+
+
+def test_a_read_back_after_adding_a_drink_says_only_the_change_and_the_new_total(api):
+    """B-001, B-002: after adding Chaas the whole order was read again, address and WhatsApp line included."""
+    first = order_to_read_back(api)["say"]
+    assert "MG Road पर डिलीवरी" in first and "व्हाट्सएप पर इसी नंबर पर आएगा" in first
+    tool(api, "add_to_cart", item_name="Sweet Lassi")
+    again = tool(api, "read_back_order")["say"]
+    assert again == "ठीक है, 1 Sweet Lassi जोड़ दिया। अब कुल 890 रुपये। ऑर्डर पक्का कर दूँ?"
+    assert tool(api, "checkout")["result"].startswith("Order placed")
+
+
+def test_a_new_address_is_said_again_but_not_the_whatsapp_line(api):
+    order_to_read_back(api)
+    again = tool(api, "set_order_details", order_type="delivery", address="Flat 4, Shanti Niwas, Borivali")["say"]
+    assert "Shanti Niwas पर डिलीवरी" in again and "कुल 800 रुपये" in again and "व्हाट्सएप" not in again
+
+
+def test_a_new_whatsapp_number_is_read_out_in_the_second_read_back(api):
+    order_to_read_back(api)
+    again = tool(api, "set_order_details", order_type="delivery", whatsapp_number="9123456780")["say"]
+    assert "9 1 2 3 4, 5 6 7 8 0" in again and "MG Road" not in again
+
+
+def test_asked_to_repeat_the_order_the_agent_gets_the_whole_order(api):
+    """B-010: "repeat the order" got the dishes without the total; the repeat sentence has everything."""
+    order_to_read_back(api)
+    tool(api, "add_to_cart", item_name="Sweet Lassi")
+    tool(api, "read_back_order")
+    again = tool(api, "read_back_order")["result"]
+    assert "do not read it again" in again
+    assert "1 Sweet Lassi" in again and "2 Paneer Butter Masala" in again and "कुल 890 रुपये" in again
+
+
+def test_sending_the_same_address_again_is_not_an_update(api):
+    """B-003: the agent said "I have updated the address" when the same text was sent again."""
+    order_to_read_back(api)
+    body = tool(api, "set_order_details", order_type="delivery", address="12 MG Road")
+    assert body["result"].startswith("NOT CHANGED") and "Never say it was updated" in body["result"]
+
+
+@pytest.mark.parametrize("address, building", [
+    ("1902 A Wing Modi Space Ganges opposite Bhagwati Hospital", "Modi Space Ganges"),
+    ("Room no 5 Shanti Niwas near station", "Shanti Niwas"),
+    ("A-1203 Lodha Splendora", "Lodha Splendora"),
+    ("3rd floor, Sai Krupa CHS", "Sai Krupa CHS"),
+    ("1902 ए विंग मोदी स्पेस गंगेस के सामने भगवती हॉस्पिटल", "मोदी स्पेस गंगेस"),
+    # what read well before still does
+    ("12 MG Road", "MG Road"),
+    ("Opp Bhagwati Hospital, Borivali", "Opp Bhagwati Hospital"),
+    ("Near Station", "Near Station"),
+    ("Borivali West", "Borivali West"),
+])
+def test_spoken_addresses_without_commas_give_the_building(address, building):
+    """B-007: "1902 A Wing" was taken for the building's name."""
+    assert returning.building_name(address) == building
+
+
+def test_a_dropped_cart_is_offered_in_the_greeting_and_the_last_order_waits(api, fake):
+    """B-005: the last placed order and a dropped call's cart were both offered as "the previous order"."""
+    known_caller(fake)
+    body = dropped_then_called_again(api)
+    assert body["last_order"] == "none"
+    assert body["greeting_line"].startswith("नमस्ते Manav जी")
+    assert "आपकी पिछली कॉल का ऑर्डर अभी भी है: 2 Paneer Butter Masala, 1 Butter Naan" in body["greeting_line"]
+
+
+def test_two_english_tool_calls_in_a_row_do_not_switch_a_hindi_call(api):
+    """B-011: a dish name and a "yes" back to back turned our lines English mid-call."""
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    tool(api, "add_to_cart", item_name="Sweet Lassi", language="English")
+    tool(api, "add_to_cart", item_name="Gulab Jamun", language="English")
+    said = tool(api, "set_order_details", order_type="pickup", language="Hindi")["say"]
+    assert "नाम" in said
+
+
+def test_three_english_tool_calls_in_a_row_switch_the_call(api):
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    for dish in ("Sweet Lassi", "Gulab Jamun"):
+        tool(api, "add_to_cart", item_name=dish, language="English")
+    said = tool(api, "set_order_details", order_type="pickup", language="English")["say"]
+    assert said.startswith("May I have your name")
+
+
+def test_the_suggestion_says_all_three_means_one_of_each():
+    """B-008: "let's do all three" became 3 Veg Dum Biryani and no drink."""
+    from app.agent.salesflow import Offer
+    import dataclasses
+    fields = {f.name for f in dataclasses.fields(Offer)}
+    offer = Offer(**{name: value for name, value in
+                     {"kind": "pairing", "drinks": ["Sweet Lassi"], "sides": ["Butter Naan"], "desserts": [],
+                      "promo": None}.items() if name in fields})
+    assert "ONE of each dish" in offer.hint and "never a quantity" in offer.hint

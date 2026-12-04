@@ -18,6 +18,40 @@ How we work:
 
 ---
 
+## v003 · 2026-12-04 · Demo bugs: repeats, language, greeting (by Rutvij)
+File: [v003_2026-12-04.md](v003_2026-12-04.md) · Samvaad version: _fill in after Commit_
+
+**Why:** the bug tracker's demo blockers from test calls on 2–3 Dec (B-001 to B-017).
+
+**Backend (deploy to Render first):**
+- B-001: the read-back says the building ("Modi Space Ganges"), not the first four words ("1902 A Wing Modi").
+- B-001, B-002: a read-back after a change says only what changed and the new total ("ठीक है, 1 Chaas जोड़ दिया।
+  अब कुल 890 रुपये।"). The address comes again only if it changed, the WhatsApp line only if the number changed.
+  Asked to repeat, the agent gets the whole order.
+- B-003: the same address sent again replies "NOT CHANGED … Never say it was updated".
+- B-005: a dropped call's cart is offered in `greeting_line` itself, and `last_order` is "none" while it waits.
+- B-007: building names come out of addresses said without commas ("1902 A Wing Modi Space Ganges opposite …").
+- B-008: the drink-and-side suggestion tells the agent "all three" means one of each, never a quantity.
+- B-011: our sentences switch language only after three tool calls in a row report another one (was two).
+- B-016: an order skipped for Petpooja says why in the log.
+- B-017: "the bill will come on WhatsApp in a minute", not "sent" (it is only queued at that moment).
+- Tests: new cases at the end of `tests/test_samvaad.py`; 890 pass, 2 old LiveKit failures.
+
+**Instructions:** seven find/replace edits (language, dropped call, view_cart, name question, address correction,
+read-back after a change, "all three" example).
+
+**Settings (Samvaad):**
+- [ ] Greeting field = `@greeting_line` (B-004).
+- [ ] Telephony: map `called_number` to the dialled number (B-006).
+- [ ] Check the end reason of the call that ended at 2:16, silence timeout and max duration (B-009).
+
+**Not in this version:** WhatsApp (B-014, B-015: Meta and Render settings), start hook speed (B-012), Fusion Kitchen
+on Petpooja (B-016's real fix: the restaurant needs its Petpooja link).
+
+**Test after Commit:** see the end of the v003 file.
+
+---
+
 ## v002 · 2026-12-03 · Quantities and the bill's number (by Rutvij)
 File: [v002_2026-12-03.md](v002_2026-12-03.md) · Samvaad version: _fill in after Commit_
 

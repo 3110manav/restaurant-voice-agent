@@ -48,6 +48,13 @@ interface ToolCall {
   at: number; // unix seconds, from the backend
 }
 
+// The agent version Sarvam connected the call to, read by the backend from Sarvam's own signed URL.
+interface CallVersion {
+  version: number;
+  reference_id: string;
+  asked_version: number | null; // null: none pinned, so Sarvam used its latest committed version
+}
+
 interface LiveCart {
   active: boolean;
   cart: CartLine[];
@@ -118,6 +125,7 @@ export function SarvamCall() {
   // When the call connected, and how long it has run (kept after hanging up, so the last call's length shows).
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [seconds, setSeconds] = useState(0);
+  const [callVersion, setCallVersion] = useState<CallVersion | null>(null);
   const agentRef = useRef<ConversationAgent | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
   const toolsRef = useRef<HTMLOListElement | null>(null);
@@ -189,7 +197,9 @@ export function SarvamCall() {
     setCart(null);
     setStartedAt(null);
     setSeconds(0);
+    setCallVersion(null);
     setState(AgentState.CONNECTING);
+    const userIdentifier = `web-${crypto.randomUUID()}`;
     try {
       const agent = new ConversationAgent({
         apiKey: "", // the backend adds the key
@@ -200,7 +210,7 @@ export function SarvamCall() {
           workspace_id: config.workspace_id,
           app_id: config.app_id,
           ...(config.version ? { version: Number(config.version) } : {}),
-          user_identifier: `web-${crypto.randomUUID()}`,
+          user_identifier: userIdentifier,
           user_identifier_type: "custom",
           interaction_type: InteractionType.CALL,
           input_sample_rate: 16000,
@@ -228,6 +238,10 @@ export function SarvamCall() {
       await agent.start();
       if (!(await agent.waitForConnect(15))) throw new Error("Sarvam didn't answer in time. Try again.");
       setStartedAt(Date.now()); // Sarvam bills from the connected call, so the clock starts here
+      fetch(`/api/sarvam/version/${encodeURIComponent(userIdentifier)}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((v: CallVersion | null) => setCallVersion(v))
+        .catch(() => {});
     } catch (e) {
       await agentRef.current?.stop().catch(() => {});
       agentRef.current = null;
@@ -294,6 +308,15 @@ export function SarvamCall() {
               ≈ ₹{((Math.max(seconds, 1) / 60) * RUPEES_PER_MINUTE).toFixed(2)}
             </span>
           </div>
+        )}
+        {callVersion && (
+          <p
+            className="text-xs text-muted-foreground"
+            title={`From the signed call URL Sarvam returned (call ${callVersion.reference_id})`}
+          >
+            Samvaad agent version <span className="font-medium text-foreground">{callVersion.version}</span>
+            {callVersion.asked_version === null ? " · Sarvam's latest committed" : ` · pinned (SARVAM_APP_VERSION)`}
+          </p>
         )}
 
         <div className="flex gap-2">
