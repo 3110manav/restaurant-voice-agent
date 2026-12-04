@@ -179,7 +179,9 @@ def test_changing_the_cart_after_a_read_back_reads_it_back_with_the_new_total(fa
     order.prepare_read_back()
     order.start_turn("en")
     order.cart[0]["quantity"] = 1
-    assert "Total 48 rupees" in order.spoken_reply()
+    said = order.spoken_reply()
+    # Only the change and the new total: the address isn't said a second time (B-001)
+    assert "Sugar 1 kg is now 1" in said and "total 48 rupees" in said and "MG Road" not in said
     assert order.read_back == order.cart and order.read_back_turn == order.turn
     assert order.checkout().startswith("Order not placed")  # a fresh read-back needs a fresh yes
     order.start_turn("en")

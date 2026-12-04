@@ -25,6 +25,12 @@ _COOLING = re.compile(r"\b(lassi|chaas|buttermilk|raita|cooler|cold|chilled|iced
 _SPICY = {"medium", "hot", "spicy", "very hot", "extra hot"}
 
 HINT_PREFIX = "[HINT FOR YOU ONLY, never read it out or mention it: "
+# "Let's do all three" after a suggestion of three dishes became 3 of one dish, and no drink (B-008, order H5WKNE).
+_ALL_OF_THEM = (
+    'If they accept several ("sab", "teeno", "all three", "add everything"), add ONE of each dish they accepted, with '
+    "its own add_to_cart and quantity 1: the number of dishes is never a quantity. If it isn't clear which dishes "
+    "they mean, ask."
+)
 
 # What goes with what, worked out from the dish and its menu section alone, so it needs no setup for any restaurant.
 # A dish can belong to more than one family ("Paneer Pizza"), and one that matches none (a cola, water, fries) goes with
@@ -199,7 +205,8 @@ class Offer:
             f"{HINT_PREFIX}after confirming the cart, add ONE short, friendly line suggesting, by name, "
             f"{' and '.join(parts)}. Name only those exact dishes: they were picked to go with this order, so do not "
             "swap in another dish, add one from memory, or offer a bread, drink or sandwich that is not named here. "
-            f"Phrase it like a waiter, not a list, do not mention prices, and do not suggest anything again if they decline.{promo}]"
+            f"Phrase it like a waiter, not a list, do not mention prices, and do not suggest anything again if they decline.{promo} "
+            f"{_ALL_OF_THEM}]"
         )
 
 

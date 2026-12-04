@@ -3,6 +3,99 @@
 Restaurant phone orders through one Samvaad agent (Kabir) and our tool API (`app/samvaad/`).
 Setup steps: [SARVAM_SETUP.md](SARVAM_SETUP.md). Earlier pilot plan: [SARVAM_PILOT_CHECKLIST.md](SARVAM_PILOT_CHECKLIST.md).
 
+## Status on 4 Dec 2026 (demo Monday 7 Dec: The Fusion Kitchen and Fresh Press)
+
+Checked on 4 Dec against `main`, the database and the last 30 calls.
+
+### Done since 28 Nov
+
+- [x] **`feature/28_nov` deployed**: Support tab, Call log and transcripts are on `main`
+- [x] **All migrations run** (010 to 020): agent rules, opening hours, store numbers, Petpooja menu and orders,
+      payment mode (each table or column checked in the database)
+- [x] **Petpooja** (Manav, PR #38): phone orders go to the POS; menu, stock and `store_open` come from Petpooja;
+      kitchen status (accepted, ready, dispatched) comes back. Live on **the-fusion-kitchen-sandbox** only
+- [x] **Store closed gate**: no new order when the hours, Petpooja's `store_open` or a draft restaurant say closed
+- [x] **"Where is my order"**: `order_status` tool (Samvaad v001)
+- [x] **Samvaad config in the repo**: [samvaad/instructions/](samvaad/instructions/) (v001 full prompt, later versions
+      as changes only) with a [CHANGELOG](samvaad/instructions/CHANGELOG.md)
+- [x] **Quantities (ECJV95, PR #42, merged 4 Dec)**: "das", "ten", "दस", "10.0" all read as 10; an unclear
+      quantity is asked, never guessed as 1; a second add of the same dish in the same reply replaces the first;
+      new `set_quantity` tool so the LLM never works out a difference
+- [x] **Wrong bill number (ECJV95)**: a WhatsApp number the guest never said is sent back once to be repeated
+      (needs `transcript` = @Call Transcript on `set_order_details`)
+- [x] Greeting uses `@store_name`; `house_rules`, `resumed_order`, `add_note`, `add_special_request` and the
+      "call that got cut off" section are in the Samvaad prompt (v001)
+
+- [x] **Samvaad v002** live in Samvaad (4 Dec): quantity rules, `set_quantity`, the bill-number check
+
+### 1. Edge cases (the call product is built; these are what can still go wrong on a call)
+
+Seen in test calls, still open:
+- [ ] **Address read out again** after the read-back (B-001: the short address cuts off the building name, and a
+      cart change repeats the full read-back)
+- [ ] **WhatsApp number repeated** after a cart change (B-002)
+- [ ] **Call switches from Hindi to English** mid-call; the whole call should stay in the guest's language (the
+      WhatsApp bill in English is fine)
+- [ ] **"2 naan mere liye, 2 wife ke liye"**: two adds of the same dish in one reply now count once (ECJV95 rule);
+      the prompt says one add with the full quantity. Test it
+- [ ] **Background noise cuts the read-back** (order 6VE4F7): barge-in sensitivity and noise suppression in Samvaad
+- [ ] **Parallel tool calls**: one add per dish sent at the same moment can show a stale cart in a reply
+- [ ] **Not on the menu, asked as a question** ("Shahi Paneer hai?") still answers "could mean…"
+
+Not tested yet on a real call:
+- [ ] **Silence, a noisy line, a wrong number or a prank**: a polite prompt, then the call ends
+- [ ] **Petpooja refuses or is down**: the order is saved, but does the owner hear it never reached the POS?
+- [ ] **Dish switched off in Petpooja mid-call**: said in one line, something similar offered
+- [ ] **Restaurant closes during a call**, or Petpooja says the store is closed
+- [ ] **Hidden caller ID** (no number to send the bill to)
+- [ ] **A delivery rider** calls the restaurant's number and reaches Kabir
+- [ ] **All lines busy**: what a caller hears when the Samvaad plan's call limit is full
+
+Handled already: dropped call resumes the cart, store closed, dish not on the menu, which size/which dish,
+quantity in any form, quantity changes, wrong bill number, missing bill number, "manager se baat" (ticket),
+"where is my order".
+
+### 2. Monday demo (The Fusion Kitchen and Fresh Press)
+
+- [ ] **Fresh Press set up**: not in the database yet. Menu (from Petpooja or entered), phone store (agent name,
+      owner WhatsApp), Petpooja link if it uses Petpooja, opening hours
+- [ ] **The Fusion Kitchen: real store or sandbox?** Only the sandbox is linked to Petpooja. If the real one,
+      connect its Petpooja outlet and set its hours
+- [ ] **Each call reaches the right restaurant**: Sarvam doesn't send the dialled number (none of the last 30 calls
+      had it). Use one Samvaad deployment per restaurant, each with its own `store_slug`
+- [ ] **Fix the three demo bugs**: address repeated, number repeated, Hindi to English
+- [ ] **Clean test data** (79 orders, 95 calls, 50 carts) or demo on fresh restaurants
+- [ ] **Rotate `SAMVAAD_TOOL_TOKEN`** (Render and Samvaad Secrets together)
+- [ ] **Rehearsal on a real phone** for each restaurant: order, change a quantity, address, confirm; KOT in
+      Petpooja; owner accepts
+- [ ] Demo phones and owners' phones message the WhatsApp test number on Monday morning (24-hour window)
+
+### 3. Real customers (before the first real order)
+
+- [ ] **Go-live bar met** on 30–40 scripted calls: final cart right ≥ 98% simple / 93% medium / 85% complex; zero
+      orders without a "haan"; zero made-up totals; read-back before every checkout
+- [ ] **A real number per restaurant** (Sarvam number, or forwarding from the restaurant's own number) and the right
+      restaurant answering each one
+- [ ] **Samvaad plan with enough calls at once**: the limit is for the whole account (pay-as-you-go 4, Pro 10,
+      Growth 30; confirm with Sarvam), not per agent
+- [ ] **WhatsApp**: valid token on Render; bill and owner-alert templates approved, then
+      `WHATSAPP_JOURNEY_TEMPLATES=1`; payment method in Meta. Without templates a new customer gets no bill
+- [ ] **WhatsApp business number** (business verification, a real Indian number named Sarthi) in place of the
+      +1 555 test number, which reaches only 5 numbers
+- [ ] **Owner's side tested end to end**: Accept / out of stock / ready / dispatched reach the customer
+- [ ] **Urgent calls**: a callback ticket with an owner alert, tested on a real call (live transfer later)
+- [ ] **Delivery riders**: the owner moves the Swiggy/Zomato contact to a staff number
+- [ ] **Security**: protect `/sarvam`; keys out of logs
+- [ ] **Alerts to us** when a tool, Petpooja or WhatsApp fails
+- [ ] **Clean database**: no test orders or calls
+
+Can we go live right after the demo? A small pilot, yes: one restaurant, owner in the loop, once section 1's
+open bugs are fixed, the go-live bar is met, a real number and the right plan are in place. Orders still reach the
+kitchen through Petpooja even when a WhatsApp bill can't go. Opening to every customer waits on WhatsApp
+templates and the business number (Meta approval takes days).
+
+P1 and P2 below come after the pilot starts.
+
 ## Status on 28 Nov 2026 (branch `feature/28_nov`, for Manav's review)
 
 ### Done on 28 Nov (this PR)
@@ -31,13 +124,13 @@ Setup steps: [SARVAM_SETUP.md](SARVAM_SETUP.md). Earlier pilot plan: [SARVAM_PIL
 
 ### Left before the live demo (next week)
 
-- [ ] **Deploy `feature/28_nov`** to the live server once Manav has reviewed it
-- [ ] **Migrations**: `012_support_tickets.sql` and `015_ticket_actions.sql` are run. Confirm `010_agent_rules.sql`,
+- [x] **Deploy `feature/28_nov`** to the live server once Manav has reviewed it (on `main`, 4 Dec)
+- [x] **Migrations** (all run by 4 Dec; hours still to set): `012_support_tickets.sql` and `015_ticket_actions.sql` are run. Confirm `010_agent_rules.sql`,
       `011_opening_hours.sql` and `014_store_numbers.sql` are run too; then
       `python -m app.phone.setup_store hours <slug> "11:00-23:30"` for the demo restaurant
-- [ ] **Greeting says the slug**: today's transcripts start "Welcome to borivali-biryani-centre". The server sends
+- [x] **Greeting says the slug** (`@store_name` in the prompt, v001): today's transcripts start "Welcome to borivali-biryani-centre". The server sends
       `store_name` correctly: in Samvaad, save `store_name` from `start_call` and use `@store_name` in the greeting
-- [ ] **Samvaad setup still to check**: variables `house_rules` and `resumed_order` (saved from `start_call`);
+- [x] **Samvaad setup still to check** (all in the v001 prompt): variables `house_rules` and `resumed_order` (saved from `start_call`);
       `transcript` = @Call Transcript on checkout; `add_note` and `add_special_request` tools; the "a call that got
       cut off" section
 - [ ] **WhatsApp bill to a new customer**: phone bills go out as free text, so a customer who never messaged the
@@ -55,7 +148,7 @@ Biggest risks: the WhatsApp bill to a new customer, and no real-phone rehearsal 
 
 ### After the demo (product, not optimisation)
 
-- [ ] **Petpooja** (Manav, own branch): orders into the POS, menu and stock from Petpooja
+- [x] **Petpooja** (Manav, merged in PR #38; live on the sandbox store): orders into the POS, menu and stock from Petpooja
 - [ ] **Live transfer for urgent calls** to the manager's mobile, callback as the fallback (plan in P0 below);
       needs Sarvam's answer on transfers (question 10)
 - [ ] **Delivery riders on the same number**: today they reach Kabir (a 28 Nov ticket was a rider); plan in P0
@@ -141,7 +234,8 @@ See every call (transcript, outcome, cost) · alerts when WhatsApp or tools fail
 - [x] **Carts in the database** (Supabase): saved as they change, restored after a restart (Manav, migration 009)
 - [x] **Never drop an order for a missing WhatsApp number**: asked once in one short line; without it the order is
       saved, the owner is alerted ("did NOT get a bill"), only the bill is skipped (22 Nov)
-- [x] **Duplicate tool calls** (22 Nov: the same add or remove for a dish within 20 s is not repeated): `quantity` = total wanted, and ignore an identical add_to_cart within a few
+- [x] **Duplicate tool calls** (22 Nov: the same add or remove for a dish within 20 s is not repeated; 4 Dec:
+      quantities in any form, a second add in the same reply replaces the first, `set_quantity` for totals): `quantity` = total wanted, and ignore an identical add_to_cart within a few
       seconds. Real call 20 Nov (order 9X3RQ8): "4 Paneer Tikka" was sent 5 times and saved as **17**; a repeated
       "ek hi karo" once removed a whole dish
 - [x] **Made-up read-backs** (22 Nov, code ready; needs `transcript` = @Call Transcript on the checkout tool in
@@ -150,9 +244,9 @@ See every call (transcript, outcome, cost) · alerts when WhatsApp or tools fail
       guest heard (send `@Call Transcript` with checkout, refuse unless it contains the real total)
 - [ ] **WhatsApp business number + approved templates**: today it is Meta's test number (5 recipients), and
       customers who never messaged us are refused (error 131047)
-- [ ] **One number per restaurant**: number mapper merged (PR #21, the dialled number picks the restaurant). Still
-      to confirm on a real call that Sarvam sends the dialled number to `start_call`
-- [ ] **Opening hours**: code ready (22 Nov): no new order while closed, says when it opens. To do: run migration
+- [ ] **One number per restaurant**: number mapper merged (PR #21, the dialled number picks the restaurant). On 4 Dec
+      none of the last 30 calls carried a dialled number, so Sarvam doesn't send it yet (question 1)
+- [ ] **Opening hours** (migration run; hours not set for any store on 4 Dec): code ready (22 Nov): no new order while closed, says when it opens. To do: run migration
       `011_opening_hours.sql`, then `python -m app.phone.setup_store hours <slug> "11:00-23:30"`
 - [x] **Notes and special requests** (Manav: `add_note`, `add_special_request`; create both tools in Samvaad).
       Still open: priced add-ons. Original item: **Add-ons and notes** in the cart: "extra cheese", "no onion", half-and-half, combos; shown in the read-back,
@@ -229,7 +323,7 @@ See every call (transcript, outcome, cost) · alerts when WhatsApp or tools fail
       addresses and special requests shown in English
 - [x] **Caller's own number not read out** (28 Nov): "इसी नंबर पर भेज दूँ जिससे आप कॉल कर रहे हैं?"; a different
       number is still read back in full
-- [ ] **Samvaad config** written down in the repo (instructions, tools, block 3 fields, variables, voice, LLM)
+- [x] **Samvaad config** written down in the repo (`samvaad/instructions/`, 3 Dec) (instructions, tools, block 3 fields, variables, voice, LLM)
 - [x] **Test-call feedback (27 Nov)**: alternatives only of the same kind (no sabji → pasta/sandwich); the bill
       number asked as "this number or another?" (28 Nov: the caller's own number is no longer read out) and a
       given number read out in full; the order
@@ -237,11 +331,11 @@ See every call (transcript, outcome, cost) · alerts when WhatsApp or tools fail
       the same number (within an hour). WhatsApp: "Order M5P6F3" header, English address and name, "Mobile: +91 …";
       customer bills always in English; the call keeps its language until the guest switches
 - [ ] **Update the order details**: needs a definition (change dishes or address after the order is placed?)
-- [ ] **Petpooja integration** (APIs received 27 Nov): push each phone order into the restaurant's POS so the
+- [x] **Petpooja integration** (merged, PR #38) (APIs received 27 Nov): push each phone order into the restaurant's POS so the
       kitchen gets a KOT without retyping; pull menu, prices and stock from Petpooja instead of `setup_store`; get
       order status back (accepted, ready, dispatched) for customer messages. First: read the API docs, list the
       endpoints and keys needed, test on a sandbox outlet
-- [ ] **Migrations, in order**: `010_agent_rules.sql` (Manav's rule book), `011_opening_hours.sql`,
+- [x] **Migrations, in order** (all run, checked 4 Dec): `010_agent_rules.sql` (Manav's rule book), `011_opening_hours.sql`,
       `012_support_tickets.sql` (run), `014_store_numbers.sql`, `015_ticket_actions.sql` (run)
 
 Merged into other items: short speech → above · call transcript → `end_call_log` item · the agent stops when the
