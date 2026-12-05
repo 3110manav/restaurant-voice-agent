@@ -34,43 +34,79 @@ DEFINITIONS: dict[str, dict] = {
     },
     # ---- The phone-order journey, sent from Sarthi's number on the restaurant's behalf (app/phone/journey.py).
     # Templates, because by the time the food moves the guest's 24-hour window is usually closed.
+    # v2 (3 Dec): friendlier, with bold for what matters. No disclaimers, and no promise that Sarthi will sort anything
+    # out: the guest is pointed to the restaurant's own number (the same number they called).
+    # *bold* and _italic_ are WhatsApp formatting; values ({{n}}) can't contain line breaks.
     "order_receipt": {
-        "body": "Hi {{1}}, this is Team Sarthi. We take phone orders for {{2}}, and here is your order {{3}}: {{4}}. {{5}}. {{6}} We will keep you updated here.",
-        "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "2 x Paneer Tikka, 1 x Butter Naan", "Total Rs 523.95 incl. Rs 24.95 GST", "Delivery to 15 Shanti Nagar. Pay on delivery."],
+        "body": (
+            "Hi {{1}}, thank you for ordering from *{{2}}*! 🙏\n\n"
+            "*Order {{3}}*\n{{4}}\n\n"
+            "*{{5}}*\n{{6}}\n\n"
+            "We'll keep you updated here."
+        ),
+        "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "2 x Paneer Tikka, 1 x Butter Naan",
+                    "Total Rs 523.95 (incl. Rs 24.95 GST)", "Delivery to 15 Shanti Nagar. Pay on delivery."],
         "footer": "Powered by Sarthi AI",
     },
     "order_receipt_prepaid": {
-        "body": "Hi {{1}}, this is Team Sarthi for {{2}}. Your order {{3}}: {{4}}. {{5}}. To confirm it, please pay {{6}} by UPI to {{7}} and reply DONE here once paid. The restaurant will check the payment and accept your order.",
-        "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "2 x Paneer Tikka, 1 x Butter Naan", "Total Rs 523.95 incl. Rs 24.95 GST. Delivery to 15 Shanti Nagar", "Rs 523.95", "fusionkitchen@okhdfcbank (The Fusion Kitchen) with K7M2PQ in the note"],
+        "body": (
+            "Hi {{1}}, thank you for ordering from *{{2}}*! 🙏\n\n"
+            "*Order {{3}}*\n{{4}}\n{{5}}\n\n"
+            "*To confirm your order, please pay {{6}} by UPI to {{7}}* and reply *DONE* here once paid. The restaurant "
+            "will check the payment and accept your order."
+        ),
+        "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "2 x Paneer Tikka, 1 x Butter Naan",
+                    "Total Rs 523.95 (incl. Rs 24.95 GST). Delivery to 15 Shanti Nagar", "Rs 523.95",
+                    "fusionkitchen@okhdfcbank (The Fusion Kitchen) with K7M2PQ in the note"],
         "footer": "Powered by Sarthi AI",
     },
     "order_accepted": {
-        "body": "Good news, {{1}}! {{2}} has accepted your order {{3}} and it should be ready in about {{4}} minutes. We will keep you posted here.",
+        "body": (
+            "Good news, {{1}}! 🎉\n\n"
+            "*{{2}}* has accepted your order *{{3}}*. It should be ready in about *{{4}} minutes*.\n\n"
+            "We'll keep you posted here."
+        ),
         "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "30"],
         "footer": "Powered by Sarthi AI",
     },
     "order_ready": {
-        "body": "Hi {{1}}, your order {{2}} is ready for pickup at {{3}}. See you soon!",
+        "body": "Hi {{1}}, your order *{{2}}* is *ready for pickup* at *{{3}}*. See you soon! 😊",
         "samples": ["Ravi", "K7M2PQ", "The Fusion Kitchen"],
         "footer": "Powered by Sarthi AI",
     },
     "order_dispatched": {
-        "body": "Hi {{1}}, your order {{2}} from {{3}} is on its way to you. {{4}} Thank you for your patience.",
+        "body": (
+            "Hi {{1}}, your order *{{2}}* from *{{3}}* is *on its way* 🛵\n\n"
+            "{{4}}\n\n"
+            "Thank you for your patience!"
+        ),
         "samples": ["Ravi", "K7M2PQ", "The Fusion Kitchen", "Your delivery partner is Suresh (98765 43210)."],
         "footer": "Powered by Sarthi AI",
     },
     "order_delivered": {
-        "body": "Your order {{1}} from {{2}} has been delivered. Enjoy your meal, {{3}}! Thank you for ordering with us, and see you again soon.",
+        "body": (
+            "Your order *{{1}}* from *{{2}}* has been delivered. 🍽️\n\n"
+            "Enjoy your meal, {{3}}, and thank you for ordering with us!"
+        ),
         "samples": ["K7M2PQ", "The Fusion Kitchen", "Ravi"],
         "footer": "Powered by Sarthi AI",
     },
     "order_delivered_review": {
-        "body": "Your order {{1}} from {{2}} has been delivered. Thanks for having us, {{3}}, and enjoy your meal! If you liked it, a quick Google review would mean a lot to {{4}}: {{5}} Thank you!",
+        "body": (
+            "Your order *{{1}}* from *{{2}}* has been delivered. 🍽️\n\n"
+            "Thanks for having us, {{3}}, and enjoy your meal! If you liked it, a quick Google review would mean a lot "
+            "to {{4}}:\n{{5}}\n\n"
+            "Thank you! 🙏"
+        ),
         "samples": ["K7M2PQ", "The Fusion Kitchen", "Ravi", "The Fusion Kitchen", "https://g.page/r/fusionkitchen/review"],
         "footer": "Powered by Sarthi AI",
     },
     "order_cancelled": {
-        "body": "Sorry {{1}}, {{2}} could not take your order {{3}}. Reason: {{4}}. Reply here and Team Sarthi will help you.",
+        "body": (
+            "Hi {{1}}, we're sorry: *{{2}}* could not take your order *{{3}}*.\n"
+            "*Reason:* {{4}}\n\n"
+            "To order again, just call the same number and we'll take your order."
+        ),
         "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "an item ran out"],
         "footer": "Powered by Sarthi AI",
     },

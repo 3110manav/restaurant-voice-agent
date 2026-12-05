@@ -31,15 +31,15 @@ TEMPLATES = {
     "rx_request": os.environ.get("WHATSAPP_TPL_RX_REQUEST", "sarthi_rx_request"),
     "order_update": os.environ.get("WHATSAPP_TPL_ORDER_UPDATE", "sarthi_order_update"),
     "rx_received": os.environ.get("WHATSAPP_TPL_RX_RECEIVED", "sarthi_rx_received"),
-    # the phone-order journey (app/phone/journey.py)
-    "order_receipt": os.environ.get("WHATSAPP_TPL_ORDER_RECEIPT", "sarthi_order_receipt"),
-    "order_receipt_prepaid": os.environ.get("WHATSAPP_TPL_ORDER_RECEIPT_PREPAID", "sarthi_order_receipt_prepaid"),
-    "order_accepted": os.environ.get("WHATSAPP_TPL_ORDER_ACCEPTED", "sarthi_order_accepted"),
-    "order_ready": os.environ.get("WHATSAPP_TPL_ORDER_READY", "sarthi_order_ready"),
-    "order_dispatched": os.environ.get("WHATSAPP_TPL_ORDER_DISPATCHED", "sarthi_order_dispatched"),
-    "order_delivered": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED", "sarthi_order_delivered"),
-    "order_delivered_review": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED_REVIEW", "sarthi_order_delivered_review"),
-    "order_cancelled": os.environ.get("WHATSAPP_TPL_ORDER_CANCELLED", "sarthi_order_cancelled"),
+    # the phone-order journey (app/phone/journey.py). _v2 (3 Dec): reworded; the unused v1 ones can be deleted in Meta.
+    "order_receipt": os.environ.get("WHATSAPP_TPL_ORDER_RECEIPT", "sarthi_order_receipt_v2"),
+    "order_receipt_prepaid": os.environ.get("WHATSAPP_TPL_ORDER_RECEIPT_PREPAID", "sarthi_order_receipt_prepaid_v2"),
+    "order_accepted": os.environ.get("WHATSAPP_TPL_ORDER_ACCEPTED", "sarthi_order_accepted_v2"),
+    "order_ready": os.environ.get("WHATSAPP_TPL_ORDER_READY", "sarthi_order_ready_v2"),
+    "order_dispatched": os.environ.get("WHATSAPP_TPL_ORDER_DISPATCHED", "sarthi_order_dispatched_v2"),
+    "order_delivered": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED", "sarthi_order_delivered_v2"),
+    "order_delivered_review": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED_REVIEW", "sarthi_order_delivered_review_v2"),
+    "order_cancelled": os.environ.get("WHATSAPP_TPL_ORDER_CANCELLED", "sarthi_order_cancelled_v2"),
 }
 
 MAX_ALERTS_PER_HOUR = int(os.environ.get("WHATSAPP_MAX_ALERTS_PER_HOUR", "60"))

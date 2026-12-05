@@ -22,7 +22,7 @@ Code: `app/phone/journey.py` (journey messages), `app/whatsapp/concierge.py` (me
 - [ ] **Production number:** replace the +1 555 test number (it reaches only up to 5 registered recipients) with a real Indian business number, display name "Sarthi", after business verification.
 - [ ] **Payment method** added in WhatsApp Manager (template messages are charged per message).
 - [ ] **App mode Live** in the developer portal (needs a privacy policy URL).
-- [ ] **Check the review template's category.** Meta may file `sarthi_order_delivered_review` under Marketing (it asks for a review). It still works but costs more; if needed, the review ask can become a separate message.
+- [ ] **Check the review template's category.** Meta may file `sarthi_order_delivered_review_v2` under Marketing (it asks for a review). It still works but costs more; if needed, the review ask can become a separate message.
 
 ---
 
@@ -82,17 +82,17 @@ Check their status:
 
 | Template | When it's sent |
 |---|---|
-| `sarthi_order_receipt` | Bill after the call: cash on delivery (UPI shown as an option) |
-| `sarthi_order_receipt_prepaid` | Bill after the call: pay first by UPI, reply DONE |
-| `sarthi_order_accepted` | The kitchen accepted (with its prep time) |
-| `sarthi_order_ready` | Ready for pickup (pickup orders only) |
-| `sarthi_order_dispatched` | On its way (rider name and number if the POS sends them) |
-| `sarthi_order_delivered` | Delivered: thanks, enjoy your meal |
-| `sarthi_order_delivered_review` | Delivered, for restaurants with a Google review link |
-| `sarthi_order_cancelled` | The kitchen cancelled, with the reason |
+| `sarthi_order_receipt_v2` | Bill after the call: cash on delivery (UPI shown as an option) |
+| `sarthi_order_receipt_prepaid_v2` | Bill after the call: pay first by UPI, reply DONE |
+| `sarthi_order_accepted_v2` | The kitchen accepted (with its prep time) |
+| `sarthi_order_ready_v2` | Ready for pickup (pickup orders only) |
+| `sarthi_order_dispatched_v2` | On its way (rider name and number if the POS sends them) |
+| `sarthi_order_delivered_v2` | Delivered: thanks, enjoy your meal |
+| `sarthi_order_delivered_review_v2` | Delivered, for restaurants with a Google review link |
+| `sarthi_order_cancelled_v2` | The kitchen cancelled, with the reason |
 | `sarthi_order_alert`, `sarthi_rx_order`, `sarthi_order_confirmation`, `sarthi_rx_request`, `sarthi_order_update`, `sarthi_rx_received` | Older ones, for stores chatting from their own number |
 
-The journey templates end with the footer **"Powered by Sarthi AI"**. A template's wording can't be edited after approval. To change it, edit `template_defs.py`, give it a new name in `app/whatsapp/notify.py` (or with the `WHATSAPP_TPL_*` variable), and submit again.
+The journey templates end with the footer **"Powered by Sarthi AI"**, and carry no disclaimers. The v1 versions (without `_v2`) were replaced before approval and can be deleted in WhatsApp Manager. A template's wording can't be edited after approval. To change it, edit `template_defs.py`, give it a new name in `app/whatsapp/notify.py` (or with the `WHATSAPP_TPL_*` variable), and submit again.
 
 ## 5. What each restaurant sets (owner dashboard)
 
