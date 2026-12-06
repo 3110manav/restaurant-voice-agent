@@ -46,6 +46,20 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+
+  /* Sarthi AI brand (docs/brand/tokens.css): charcoal + saffron, Inter. Used by the landing page. */
+  --font-brand: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-charcoal: #1c1c1e;
+  --color-charcoal-raised: #2a2a2e;
+  --color-charcoal-line: #3a3a3f;
+  --color-saffron: #f5a524;
+  --color-saffron-deep: #b9770e;
+  --color-ivory: #f6f4ef;
+  --color-ink: #1c1c1e;
+  --color-ink-muted: #55534f;
+  --color-ink-soft: #c9c6bf;
+  --color-accent-text: #8a5a08;
+  --color-line: #e4e0d8;
 }
 
 :root {
@@ -127,4 +141,89 @@
   html {
     @apply font-sans;
   }
+}
+/* ---------------------------------------------------------------- landing page -- */
+
+html {
+  scroll-behavior: smooth;
+}
+
+@keyframes sarthi-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+
+@keyframes sarthi-ring {
+  0% { transform: scale(0.85); opacity: 0; }
+  30% { opacity: 0.55; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+
+@keyframes sarthi-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* If the intro never gets to hide itself (JavaScript failed), it gets out of the way anyway. */
+@keyframes sarthi-intro-failsafe {
+  to { opacity: 0; visibility: hidden; pointer-events: none; }
+}
+
+.sarthi-marquee {
+  animation: sarthi-marquee 38s linear infinite;
+}
+.sarthi-marquee:hover {
+  animation-play-state: paused;
+}
+.sarthi-ring {
+  animation: sarthi-ring 3.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+.sarthi-spin-slow {
+  animation: sarthi-spin 60s linear infinite;
+}
+.sarthi-intro {
+  animation: sarthi-intro-failsafe 0.3s ease 4s forwards;
+}
+
+.sarthi-grid-bg {
+  background-image:
+    linear-gradient(to right, rgb(246 244 239 / 0.05) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(246 244 239 / 0.05) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 40%, #000 30%, transparent 75%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .sarthi-marquee,
+  .sarthi-ring,
+  .sarthi-spin-slow { animation: none; }
+}
+
+/* ------------------------------------------------------------ owner dashboard -- */
+
+/* The Sarthi AI look for the owner's login and dashboard (docs/brand): white panels on ivory,
+   charcoal buttons, saffron-deep focus rings, Inter. Wrap a page in .theme-sarthi to use it;
+   the shadcn components inside pick it up through their tokens. */
+.theme-sarthi {
+  /* font-sans and font-heading resolve through this variable, so the whole subtree switches to Inter. */
+  --font-geist-sans: var(--font-inter);
+  --background: #ffffff;
+  --foreground: #1c1c1e;
+  --card: #ffffff;
+  --card-foreground: #1c1c1e;
+  --popover: #ffffff;
+  --popover-foreground: #1c1c1e;
+  --primary: #1c1c1e;
+  --primary-foreground: #ffffff;
+  --secondary: #f6f4ef;
+  --secondary-foreground: #1c1c1e;
+  --muted: #f6f4ef;
+  --muted-foreground: #55534f;
+  --accent: #f6f4ef;
+  --accent-foreground: #1c1c1e;
+  --border: #e4e0d8;
+  --input: #e4e0d8;
+  --ring: #b9770e;
+  font-family: var(--font-brand);
+  color: var(--foreground);
 }

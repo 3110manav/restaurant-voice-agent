@@ -1,11 +1,12 @@
 "use client";
 
 import { Check, ChevronLeft, Mic, X } from "lucide-react";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
 import { ChatPanel } from "@/components/chat/chat-panel";
 import { GuestDesktop } from "@/components/guest/guest-desktop";
-import { Monogram, Stepper, VegMark, isStore, lineKey, lineLabel, placeholderFor, sum, useMenu, welcomeLine } from "@/components/guest/parts";
+import { Monogram, Stepper, VegMark, isStore, lineKey, lineLabel, menuOnlyLine, placeholderFor, sum, useMenu, welcomeLine } from "@/components/guest/parts";
 import { PhotoCredits } from "@/components/photo-credits";
 import { SpeechToggle } from "@/components/speech-toggle";
 import { BillStep, DoneStep } from "@/components/table/table-steps";
@@ -18,6 +19,7 @@ import { useIsMobile } from "@/hooks/use-is-mobile";
 import { useRealtimeCall } from "@/hooks/use-realtime-call";
 import { useTableSession, type TableSession } from "@/hooks/use-table-session";
 import type { CartLine, MenuItem, RestaurantInfo } from "@/lib/api";
+import { GUEST_FEATURES } from "@/lib/features";
 import type { Persona } from "@/lib/personas";
 import { cn, formatPrice } from "@/lib/utils";
 
@@ -48,7 +50,9 @@ export function GuestApp({ info, persona, tableNo }: { info: RestaurantInfo; per
 
   // A guest coming back to the tab mid-meal skips the welcome card.
   const returning = (table.table?.rounds ?? 0) > 0 || Boolean(table.table?.payment_method);
-  const current: Screen = screen === "welcome" && returning ? (table.table?.payment_method ? "done" : "order") : screen;
+  const resumed: Screen = screen === "welcome" && returning ? (table.table?.payment_method ? "done" : "order") : screen;
+  // Menu only (GUEST_FEATURES.ordering off): no order, bill or rating screens.
+  const current: Screen = GUEST_FEATURES.ordering || resumed === "welcome" ? resumed : "menu";
 
   async function beginCall() {
     if (await call.start()) setTalking(false);
@@ -120,13 +124,13 @@ export function GuestApp({ info, persona, tableNo }: { info: RestaurantInfo; per
         </div>
       )}
 
-      {call.connection && (
+      {GUEST_FEATURES.agent && call.connection && (
         <div className="fixed inset-x-0 bottom-24 z-40 mx-auto w-full max-w-md px-3">
           <CallStrip agentName={persona.agentName} connection={call.connection} onEnd={call.end} onFail={call.fail} />
         </div>
       )}
 
-      {talking && (
+      {GUEST_FEATURES.agent && talking && (
         <Overlay title={`Talk to ${persona.agentName}`} extra={<SpeechToggle />} onClose={() => setTalking(false)}>
           <ChatPanel
             persona={persona}
@@ -161,8 +165,8 @@ function Welcome({
   const store = isStore(info);
   return (
     <div className="flex min-h-dvh flex-col px-6 pt-5 pb-6">
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        <SpeechToggle />
+      <div className="flex min-h-9 flex-wrap items-center justify-end gap-2">
+        {GUEST_FEATURES.agent && <SpeechToggle />}
       </div>
       <div className="flex flex-1 flex-col justify-center gap-5">
         <Monogram info={info} className="size-16 text-3xl" />
@@ -172,17 +176,25 @@ function Welcome({
             {[info.cuisine, tableNo ? `Table ${tableNo}` : null].filter(Boolean).join(" · ")}
           </p>
         </div>
-        <p className="text-lg leading-snug">{welcomeLine(info, persona)}</p>
+        <p className="text-lg leading-snug">{GUEST_FEATURES.agent ? welcomeLine(info, persona) : menuOnlyLine(info)}</p>
       </div>
       <div className="flex flex-col gap-2.5">
-        <Button className="h-14 gap-2 text-base" onClick={onTalk}>
-          <Mic className="size-5" />
-          Talk to {persona.agentName}
-        </Button>
-        <Button variant="outline" className="h-12 text-base" onClick={onMenu}>
+        {GUEST_FEATURES.agent && (
+          <Button className="h-14 gap-2 text-base" onClick={onTalk}>
+            <Mic className="size-5" />
+            Talk to {persona.agentName}
+          </Button>
+        )}
+        <Button
+          variant={GUEST_FEATURES.agent ? "outline" : "default"}
+          className={GUEST_FEATURES.agent ? "h-12 text-base" : "h-14 text-base"}
+          onClick={onMenu}
+        >
           {store ? "See what's in stock" : "See the menu"}
         </Button>
-        <p className="mt-2 text-center text-xs text-muted-foreground">Powered by Sarthi</p>
+        <Link href="/" className="mt-2 text-center text-xs text-muted-foreground underline-offset-4 hover:underline">
+          Powered by Sarthi AI
+        </Link>
       </div>
     </div>
   );
@@ -239,6 +251,7 @@ function DishRow({
           {unavailable ? (
             <span className="text-xs text-muted-foreground">Not available</span>
           ) : (
+            GUEST_FEATURES.ordering &&
             variants.length === 0 && (
               <Stepper quantity={quantityOf(item.id)} label={item.name} onAdd={() => onAdd(item.id)} onRemove={() => onRemove(item.id)} />
             )
@@ -257,12 +270,14 @@ function DishRow({
             <span className="text-sm">
               {v.name} · <span className="font-medium">{formatPrice(v.price)}</span>
             </span>
-            <Stepper
-              quantity={quantityOf(item.id, v.name)}
-              label={`${item.name} (${v.name})`}
-              onAdd={() => onAdd(item.id, v.name)}
-              onRemove={() => onRemove(item.id, v.name)}
-            />
+            {GUEST_FEATURES.ordering && (
+              <Stepper
+                quantity={quantityOf(item.id, v.name)}
+                label={`${item.name} (${v.name})`}
+                onAdd={() => onAdd(item.id, v.name)}
+                onRemove={() => onRemove(item.id, v.name)}
+              />
+            )}
           </div>
         ))}
     </div>
@@ -339,7 +354,7 @@ function MenuScreen({
         ))}
       </nav>
 
-      <main className="flex-1 px-4 pb-32">
+      <main className={cn("flex-1 px-4", GUEST_FEATURES.ordering || GUEST_FEATURES.agent ? "pb-32" : "pb-10")}>
         {items === null ? (
           <div className="flex flex-col gap-3 py-4">
             {Array.from({ length: 6 }).map((_, i) => (
@@ -363,23 +378,29 @@ function MenuScreen({
         <PhotoCredits slug={info.slug} />
       </main>
 
-      <div className="fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-md px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-        <div className="flex gap-2 rounded-2xl border bg-background p-2 shadow-lg">
-          <Button
-            variant="outline"
-            className="size-14 shrink-0"
-            onClick={onTalk}
-            aria-label={`Talk to ${persona.agentName}`}
-            disabled={callLive}
-          >
-            <Mic className="size-5" />
-          </Button>
-          <Button className="h-14 flex-1 justify-between px-4 text-base" onClick={onOrder}>
-            <span>{dockLabel}</span>
-            {unsentCount > 0 && <span>{formatPrice(sum(waiting))}</span>}
-          </Button>
+      {(GUEST_FEATURES.agent || GUEST_FEATURES.ordering) && (
+        <div className="fixed inset-x-0 bottom-0 z-40 mx-auto w-full max-w-md px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <div className="flex gap-2 rounded-2xl border bg-background p-2 shadow-lg">
+            {GUEST_FEATURES.agent && (
+              <Button
+                variant="outline"
+                className="size-14 shrink-0"
+                onClick={onTalk}
+                aria-label={`Talk to ${persona.agentName}`}
+                disabled={callLive}
+              >
+                <Mic className="size-5" />
+              </Button>
+            )}
+            {GUEST_FEATURES.ordering && (
+              <Button className="h-14 flex-1 justify-between px-4 text-base" onClick={onOrder}>
+                <span>{dockLabel}</span>
+                {unsentCount > 0 && <span>{formatPrice(sum(waiting))}</span>}
+              </Button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </>
   );
 }

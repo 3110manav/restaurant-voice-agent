@@ -38,6 +38,13 @@ export function welcomeLine(info: RestaurantInfo, persona: Persona): string {
   return `Welcome! I'm ${name}, your waiter today. Order from the menu, or just tell me what you feel like eating, in Hindi, English or both.`;
 }
 
+/** The welcome line while the guest pages show the menu only (GUEST_FEATURES.agent off): no agent to talk to. */
+export function menuOnlyLine(info: RestaurantInfo): string {
+  if (info.business_type === "pharmacy") return "Browse our medicines and everyday health essentials.";
+  if (info.business_type === "kirana") return "Browse what's in stock today.";
+  return "Welcome! Take a look at our menu.";
+}
+
 /** An example of what to type, for the kind of place it is. */
 export function placeholderFor(info: RestaurantInfo, persona: Persona): string {
   if (info.business_type === "pharmacy") return "Add a Dolo 650 and two ORS sachets...";

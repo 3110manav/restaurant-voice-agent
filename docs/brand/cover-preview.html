@@ -1,0 +1,44 @@
+<!-- @dsCard height=288 -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+html,body{margin:0;background:var(--surface,#F6F4EF)}
+.cover{position:relative;width:960px;height:288px;overflow:hidden;background:var(--surface,#F6F4EF);font-family:Inter,system-ui,sans-serif}
+.cover svg{position:absolute;left:0;top:0}
+.slab{fill:var(--surface-inverse,#1C1C1E)}
+.saff{fill:var(--saffron,#F5A524)}
+.deep{fill:var(--saffron-deep,#B9770E)}
+.tint{fill:var(--ivory,#F6F4EF)}
+.wave{fill:none;stroke:var(--saffron,#F5A524);stroke-width:12;stroke-linecap:round}
+.text{position:absolute;left:48px;bottom:40px;max-width:440px}
+.name{margin:0;font-size:80px;line-height:.95;font-weight:800;letter-spacing:-2.5px;color:var(--ink,#1C1C1E)}
+.tag{margin:16px 0 0;font-size:14px;line-height:20px;color:var(--ink-muted,#55534F)}
+</style>
+</head>
+<body>
+<div class="cover">
+<svg width="960" height="288" viewBox="0 0 960 288" aria-hidden="true">
+<!--
+blocks: surface-inverse slab 256x288 (space-6 x4 by full height), saffron 160x144, saffron-deep 160x144, ivory disc as the wheel hub
+arrangement: one tall slab bleeding top and bottom with two stacked satellites on the right edge
+pattern: literal motif (voice wave), because the brand is a speaking chariot wheel: four sound-wave arcs radiating from a hub on the slab
+scales: arcs 48/80/112/144px apart by space-5 steps, hub r16 (space-3), stroke 12px, square block corners
+-->
+<rect class="slab" x="544" y="0" width="256" height="288"></rect>
+<rect class="saff" x="800" y="0" width="160" height="144"></rect>
+<rect class="deep" x="800" y="144" width="160" height="144"></rect>
+<path class="wave" d="M620.8 107.2 A48 48 0 0 1 620.8 180.8"></path>
+<path class="wave" d="M641.3 82.7 A80 80 0 0 1 641.3 205.3"></path>
+<path class="wave" d="M661.8 58.2 A112 112 0 0 1 661.8 229.8"></path>
+<path class="wave" d="M682.4 33.6 A144 144 0 0 1 682.4 254.4"></path>
+<circle class="tint" cx="590" cy="144" r="16"></circle>
+</svg>
+<div class="text">
+<h1 class="name">Sarthi AI</h1>
+<p class="tag">AI voice agents that guide MSMEs in the right direction.</p>
+</div>
+</div>
+</body>
+</html>

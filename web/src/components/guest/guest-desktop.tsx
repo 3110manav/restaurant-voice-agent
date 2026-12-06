@@ -4,7 +4,7 @@ import { Check, Mic, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import { ChatPanel } from "@/components/chat/chat-panel";
-import { Monogram, Stepper, VegMark, agentRole, isStore, lineKey, lineLabel, placeholderFor, sum, useMenu, welcomeLine } from "@/components/guest/parts";
+import { Monogram, Stepper, VegMark, agentRole, isStore, lineKey, lineLabel, menuOnlyLine, placeholderFor, sum, useMenu, welcomeLine } from "@/components/guest/parts";
 import { PhotoCredits } from "@/components/photo-credits";
 import { SpeechToggle } from "@/components/speech-toggle";
 import { BillStep, DoneStep } from "@/components/table/table-steps";
@@ -17,6 +17,7 @@ import type { ChatSession } from "@/hooks/use-chat-session";
 import type { useRealtimeCall } from "@/hooks/use-realtime-call";
 import type { TableSession } from "@/hooks/use-table-session";
 import type { MenuItem, RestaurantInfo } from "@/lib/api";
+import { GUEST_FEATURES } from "@/lib/features";
 import type { Persona } from "@/lib/personas";
 import { cn, formatPrice } from "@/lib/utils";
 
@@ -48,7 +49,10 @@ export function GuestDesktop({
   const [category, setCategory] = useState("All");
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState<View>("menu");
-  const view: View = picked === "menu" && table.table?.payment_method ? "done" : picked;
+  // Menu only (GUEST_FEATURES.ordering off): no bill or rating views.
+  const view: View = !GUEST_FEATURES.ordering ? "menu" : picked === "menu" && table.table?.payment_method ? "done" : picked;
+  // The right-hand column holds the order and the agent; with both hidden the menu takes the full width.
+  const sidePanel = GUEST_FEATURES.ordering || GUEST_FEATURES.agent;
 
   const categories = useMemo(() => {
     const counts = new Map<string, number>();
@@ -82,14 +86,25 @@ export function GuestDesktop({
             {[info.cuisine, info.tagline, tableNo ? `Table ${tableNo}` : null].filter(Boolean).join(" · ")}
           </p>
         </div>
-        <SpeechToggle />
-        <Button className="h-10 gap-2 px-4" onClick={() => void call.start()} disabled={call.connection !== null || call.isConnecting}>
-          <Mic className="size-4" />
-          Talk to {persona.agentName}
-        </Button>
+        {GUEST_FEATURES.agent && (
+          <>
+            <SpeechToggle />
+            <Button className="h-10 gap-2 px-4" onClick={() => void call.start()} disabled={call.connection !== null || call.isConnecting}>
+              <Mic className="size-4" />
+              Talk to {persona.agentName}
+            </Button>
+          </>
+        )}
       </header>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[240px_minmax(0,1fr)_420px] 2xl:grid-cols-[260px_minmax(0,1fr)_460px]">
+      <div
+        className={cn(
+          "grid min-h-0 flex-1",
+          sidePanel
+            ? "grid-cols-[minmax(0,1fr)_380px] xl:grid-cols-[240px_minmax(0,1fr)_420px] 2xl:grid-cols-[260px_minmax(0,1fr)_460px]"
+            : "grid-cols-1 xl:grid-cols-[240px_minmax(0,1fr)] 2xl:grid-cols-[260px_minmax(0,1fr)]"
+        )}
+      >
         <nav aria-label="Sections" className="hidden overflow-y-auto border-r px-3 py-5 xl:block">
           <p className="px-3 pb-2 text-xs font-semibold tracking-wide text-muted-foreground uppercase">{store ? "Aisles" : "Menu"}</p>
           <ul className="flex flex-col gap-0.5">
@@ -132,10 +147,16 @@ export function GuestDesktop({
             <div className="flex flex-col gap-6 p-6 xl:p-8">
               <section className="flex flex-col gap-5 rounded-2xl bg-primary/10 p-6">
                 <div className="max-w-3xl">
-                  <p className="text-sm font-medium text-primary">
-                    {persona.agentName} · {agentRole(info)}
-                  </p>
-                  <p className="mt-1 font-heading text-2xl leading-snug font-semibold">{welcomeLine(info, persona)}</p>
+                  {GUEST_FEATURES.agent ? (
+                    <>
+                      <p className="text-sm font-medium text-primary">
+                        {persona.agentName} · {agentRole(info)}
+                      </p>
+                      <p className="mt-1 font-heading text-2xl leading-snug font-semibold">{welcomeLine(info, persona)}</p>
+                    </>
+                  ) : (
+                    <p className="font-heading text-2xl leading-snug font-semibold">{menuOnlyLine(info)}</p>
+                  )}
                 </div>
                 <div className="relative w-full max-w-md">
                   <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
@@ -175,12 +196,14 @@ export function GuestDesktop({
               ) : failed ? (
                 <p className="py-10 text-muted-foreground">Couldn&apos;t load the list right now. Give it a minute and refresh.</p>
               ) : shown.length === 0 ? (
-                <p className="py-10 text-muted-foreground">Nothing matches that. Try another word, or ask {persona.agentName}.</p>
+                <p className="py-10 text-muted-foreground">
+                  Nothing matches that. Try another word{GUEST_FEATURES.agent ? `, or ask ${persona.agentName}` : ""}.
+                </p>
               ) : (
                 <ul className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-4">
                   {shown.map((item) => (
                     <li key={item.id}>
-                      <ItemCard item={item} store={store} quantityOf={quantityOf} onAdd={add} onRemove={remove} />
+                      <ItemCard item={item} store={store} ordering={GUEST_FEATURES.ordering} quantityOf={quantityOf} onAdd={add} onRemove={remove} />
                     </li>
                   ))}
                 </ul>
@@ -190,19 +213,23 @@ export function GuestDesktop({
           )}
         </main>
 
-        <aside className="flex min-h-0 flex-col gap-4 border-l bg-muted/30 p-4">
-          <OrderPanel
-            info={info}
-            persona={persona}
-            store={store}
-            session={session}
-            table={table}
-            onAdd={add}
-            onRemove={remove}
-            onBill={() => setPicked("bill")}
-          />
-          <AgentPanel info={info} persona={persona} session={session} call={call} />
-        </aside>
+        {sidePanel && (
+          <aside className="flex min-h-0 flex-col gap-4 border-l bg-muted/30 p-4">
+            {GUEST_FEATURES.ordering && (
+              <OrderPanel
+                info={info}
+                persona={persona}
+                store={store}
+                session={session}
+                table={table}
+                onAdd={add}
+                onRemove={remove}
+                onBill={() => setPicked("bill")}
+              />
+            )}
+            {GUEST_FEATURES.agent && <AgentPanel info={info} persona={persona} session={session} call={call} />}
+          </aside>
+        )}
       </div>
     </div>
   );
@@ -213,12 +240,15 @@ export function GuestDesktop({
 function ItemCard({
   item,
   store,
+  ordering,
   quantityOf,
   onAdd,
   onRemove,
 }: {
   item: MenuItem;
   store: boolean;
+  /** Show the add / remove steppers (off while the guest pages show the menu only). */
+  ordering: boolean;
   quantityOf: (id: string, variant?: string) => number;
   onAdd: (id: string, variant?: string) => void;
   onRemove: (id: string, variant?: string) => void;
@@ -253,7 +283,7 @@ function ItemCard({
                 {formatPrice(item.price)}
                 {spice && <span className="ml-2 text-xs font-normal text-muted-foreground capitalize">{spice}</span>}
               </p>
-              {!unavailable && (
+              {ordering && !unavailable && (
                 <Stepper compact quantity={quantityOf(item.id)} label={item.name} onAdd={() => onAdd(item.id)} onRemove={() => onRemove(item.id)} />
               )}
             </div>
@@ -264,13 +294,15 @@ function ItemCard({
                 <span className="text-sm">
                   {v.name} · <span className="font-medium">{formatPrice(v.price)}</span>
                 </span>
-                <Stepper
-                  compact
-                  quantity={quantityOf(item.id, v.name)}
-                  label={`${item.name} (${v.name})`}
-                  onAdd={() => onAdd(item.id, v.name)}
-                  onRemove={() => onRemove(item.id, v.name)}
-                />
+                {ordering && (
+                  <Stepper
+                    compact
+                    quantity={quantityOf(item.id, v.name)}
+                    label={`${item.name} (${v.name})`}
+                    onAdd={() => onAdd(item.id, v.name)}
+                    onRemove={() => onRemove(item.id, v.name)}
+                  />
+                )}
               </div>
             ))
           )}
