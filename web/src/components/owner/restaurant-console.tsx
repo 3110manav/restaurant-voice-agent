@@ -33,6 +33,8 @@ import { ConversationsTab } from "@/components/owner/conversations-tab";
 import { LoginForm } from "@/components/owner/login-form";
 import { MenuEditor } from "@/components/owner/menu-editor";
 import { OverviewTab } from "@/components/owner/overview-tab";
+import { SarthiLogo, SarthiMark } from "@/components/brand/sarthi-mark";
+import { RestaurantTile, SarthiTopBar } from "@/components/owner/owner-chrome";
 import { CustomersTab, ReportTab, TonightTab } from "@/components/owner/pilot-tabs";
 import { SettingsTab } from "@/components/owner/settings-tab";
 import { SupportTab } from "@/components/owner/support-tab";
@@ -78,7 +80,13 @@ const GROUPS = ["Today", "Insights", "Restaurant"];
 export function RestaurantConsole({ id }: { id: string }) {
   const { session, loading, configured } = useOwnerSession();
   if (!configured) return <p className="p-6 text-sm text-muted-foreground">Supabase isn&apos;t configured for the portal.</p>;
-  if (loading) return <Skeleton className="m-6 h-40" />;
+  if (loading) {
+    return (
+      <div className="theme-sarthi flex min-h-dvh items-center justify-center bg-ivory">
+        <SarthiMark variant="light" className="sarthi-spin-slow size-12 [animation-duration:2.4s]" title="Loading" />
+      </div>
+    );
+  }
   if (!session) return <LoginForm />;
   return <Console id={id} email={session.user.email ?? ""} />;
 }
@@ -124,13 +132,13 @@ function Switcher({ current, restaurants }: { current: OwnerRestaurant; restaura
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-2 rounded-lg border bg-background px-2.5 py-1.5 text-left text-xs text-muted-foreground hover:text-foreground"
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-left text-xs text-ink-soft hover:text-white"
         aria-expanded={open}
       >
         Switch restaurant <ChevronDown className="size-3.5" aria-hidden />
       </button>
       {open && (
-        <ul className="absolute z-30 mt-1 max-h-80 w-full overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg">
+        <ul className="absolute z-30 mt-1 max-h-80 w-full overflow-y-auto rounded-lg border bg-popover p-1 text-foreground shadow-lg">
           {restaurants.map((r) => (
             <li key={r.id}>
               <button
@@ -199,18 +207,21 @@ function Console({ id, email }: { id: string; email: string }) {
 
   if (error) {
     return (
-      <div className="mx-auto max-w-md p-6 text-sm">
+      <div className="theme-sarthi min-h-dvh bg-ivory">
+        <SarthiTopBar email={email} />
+        <div className="mx-auto max-w-md p-6 text-sm">
         <p className="text-destructive">{error}</p>
         <Link href="/owner" className="mt-3 inline-block underline underline-offset-4">
           Back to your restaurants
         </Link>
+        </div>
       </div>
     );
   }
   if (!menu) {
     return (
-      <div className="flex min-h-screen">
-        <Skeleton className="hidden h-screen w-64 rounded-none lg:block" />
+      <div className="theme-sarthi flex min-h-screen bg-ivory">
+        <div className="hidden h-screen w-64 bg-charcoal lg:block" />
         <div className="flex-1 space-y-4 p-8">
           <Skeleton className="h-10 w-72" />
           <Skeleton className="h-32" />
@@ -224,7 +235,7 @@ function Console({ id, email }: { id: string; email: string }) {
   const hq = restaurant.role === "hq";
   const isManager = restaurant.role === "owner" || restaurant.role === "manager";
   const canView = isManager || hq; // HQ sees everything an owner sees, read-only
-  const accent = isHexColor(restaurant.accent_color) ? restaurant.accent_color : "#1c1917";
+  const accent = isHexColor(restaurant.accent_color) ? restaurant.accent_color : "#1c1c1e";
   const current = SECTIONS.find((s) => s.key === section) ?? SECTIONS[0];
   const posName = pos ? (pos.provider === "petpooja" ? "Petpooja" : pos.provider) : null;
   const restricted = current.managers && !canView;
@@ -233,7 +244,7 @@ function Console({ id, email }: { id: string; email: string }) {
     <nav aria-label="Console sections" className="flex flex-col gap-5">
       {GROUPS.map((group) => (
         <div key={group}>
-          <p className="mb-1.5 px-2.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">{group}</p>
+          <p className="mb-1.5 px-2.5 text-[11px] font-bold tracking-[0.16em] text-white/40 uppercase">{group}</p>
           <ul className="flex flex-col gap-0.5">
             {SECTIONS.filter((s) => s.group === group).map((s) => {
               const Icon = s.icon;
@@ -245,13 +256,11 @@ function Console({ id, email }: { id: string; email: string }) {
                     onClick={() => setSection(s.key)}
                     aria-current={active ? "page" : undefined}
                     className={cn(
-                      "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
-                      active
-                        ? "bg-foreground/[0.06] font-medium text-foreground"
-                        : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
+                      "flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none",
+                      active ? "bg-white/10 font-semibold text-white" : "text-ink-soft hover:bg-white/5 hover:text-white"
                     )}
                   >
-                    <Icon className="size-4" style={active ? { color: accent } : undefined} aria-hidden />
+                    <Icon className={cn("size-4", active && "text-saffron")} aria-hidden />
                     {s.label}
                   </button>
                 </li>
@@ -264,20 +273,20 @@ function Console({ id, email }: { id: string; email: string }) {
   );
 
   return (
-    <div className="flex min-h-screen bg-muted/40">
-      {/* Sidebar (desktop) */}
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r bg-background lg:flex">
-        <div className="flex items-center gap-3 px-4 pt-5 pb-4">
-          <div
-            aria-hidden
-            className="flex size-10 shrink-0 items-center justify-center rounded-xl text-lg font-semibold shadow-sm"
-            style={{ background: accent, color: readableOn(accent) }}
-          >
-            {restaurant.name.trim().charAt(0).toUpperCase()}
-          </div>
+    <div className="theme-sarthi flex min-h-screen bg-ivory">
+      {/* Sidebar (desktop): the Sarthi AI brand on top, then the restaurant, then its sections. */}
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col bg-charcoal text-white lg:flex">
+        <div className="px-5 pt-5 pb-5">
+          <Link href="/owner" aria-label="Your restaurants" className="inline-flex rounded-md focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
+            <SarthiLogo variant="dark" />
+          </Link>
+        </div>
+        <div className="mx-3 mb-3 flex items-center gap-3 rounded-[14px] bg-white/5 p-3 ring-1 ring-white/10">
+          <RestaurantTile name={restaurant.name} color={accent} textColor={readableOn(accent)} className="size-10 text-lg" />
           <div className="min-w-0">
-            <p className="truncate text-sm leading-tight font-semibold">{restaurant.name}</p>
-            <p className="truncate text-xs text-muted-foreground">
+            <p className="truncate text-sm leading-tight font-semibold text-white">{restaurant.name}</p>
+            <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-ink-soft">
+              <span className={cn("size-1.5 rounded-full", restaurant.status === "live" ? "bg-saffron" : "bg-white/30")} />
               {restaurant.agent_name} · {restaurant.status === "live" ? "Live" : "Draft"}
             </p>
           </div>
@@ -286,35 +295,37 @@ function Console({ id, email }: { id: string; email: string }) {
           <Switcher current={restaurant} restaurants={restaurants} />
         </div>
         <div className="flex-1 overflow-y-auto px-3">{nav}</div>
-        <div className="space-y-1 border-t p-3 text-sm">
+        <div className="space-y-1 border-t border-white/10 p-3 text-sm">
           <Link
             href={`/r/${restaurant.slug}`}
             target="_blank"
-            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
+            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-ink-soft hover:bg-white/5 hover:text-white"
           >
             <ExternalLink className="size-4" aria-hidden /> Guest page
           </Link>
           <Link
             href="/owner"
-            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
+            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-ink-soft hover:bg-white/5 hover:text-white"
           >
             <LayoutDashboard className="size-4" aria-hidden /> All restaurants
           </Link>
           <button
             type="button"
             onClick={() => getSupabase().auth.signOut()}
-            className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground"
+            className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-ink-soft hover:bg-white/5 hover:text-white"
           >
             <LogOut className="size-4" aria-hidden /> Log out
           </button>
-          <p className="truncate px-2.5 pt-1 text-[11px] text-muted-foreground">{email}</p>
+          <p className="truncate px-2.5 pt-1 text-[11px] text-white/40">{email}</p>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {/* Phones and tablets: the Sarthi bar on top (the sidebar is hidden). */}
+        <SarthiTopBar email={email} className="relative lg:hidden" />
         {hq && (
-          <div className="flex items-center gap-2 bg-stone-900 px-6 py-2 text-xs text-stone-100">
-            <ShieldCheck className="size-3.5" aria-hidden />
+          <div className="flex items-center gap-2 bg-charcoal px-6 py-2 text-xs text-ivory lg:border-l lg:border-white/10">
+            <ShieldCheck className="size-3.5 text-saffron" aria-hidden />
             <span>
               <span className="font-medium">Sarthi HQ view</span> · read-only. Your visit is logged for {restaurant.name}.
             </span>
@@ -323,16 +334,10 @@ function Console({ id, email }: { id: string; email: string }) {
         <header className="sticky top-0 z-20 border-b bg-background/80 backdrop-blur">
           <div className="mx-auto flex w-full max-w-[1280px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
             <div className="flex min-w-0 items-center gap-3">
-              <div
-                aria-hidden
-                className="flex size-8 shrink-0 items-center justify-center rounded-lg text-sm font-semibold lg:hidden"
-                style={{ background: accent, color: readableOn(accent) }}
-              >
-                {restaurant.name.trim().charAt(0).toUpperCase()}
-              </div>
+              <RestaurantTile name={restaurant.name} color={accent} textColor={readableOn(accent)} className="size-8 rounded-lg text-sm lg:hidden" />
               <div className="min-w-0">
                 <p className="truncate text-xs text-muted-foreground lg:hidden">{restaurant.name}</p>
-                <h1 className="truncate text-base font-semibold">{current.label}</h1>
+                <h1 className="truncate text-lg font-extrabold tracking-[-0.02em]">{current.label}</h1>
               </div>
             </div>
             {pos && <PosPill pos={pos} />}
@@ -345,8 +350,8 @@ function Console({ id, email }: { id: string; email: string }) {
                 type="button"
                 onClick={() => setSection(s.key)}
                 className={cn(
-                  "shrink-0 rounded-full border px-3 py-1 text-xs",
-                  s.key === current.key ? "border-foreground bg-foreground text-background" : "bg-background text-muted-foreground"
+                  "shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-xs font-medium",
+                  s.key === current.key ? "border-charcoal bg-charcoal text-white" : "bg-background text-muted-foreground"
                 )}
               >
                 {s.label}

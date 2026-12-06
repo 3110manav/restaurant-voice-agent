@@ -1,0 +1,98 @@
+/* Sarthi AI Brand — generated from tokens.json */
+:root, [data-theme="light"] {
+  --charcoal: #1c1c1e; /* Primary brand colour. Dark grounds, headers, footers, the app icon background, and the logo on light grounds. */
+  --saffron: #f5a524; /* Accent brand colour. The wheel in the logo, highlights, pills, CTA buttons and key numbers on charcoal. Use sparingly: about 10% of any layout. */
+  --saffron-deep: #b9770e; /* Saffron for light grounds: sound waves in the logo, icons, rules and large display text on ivory. Not for body text (3:1 only). */
+  --ivory: #f6f4ef; /* Warm off-white. Light grounds, cards on charcoal, and the soft contrast colour in leaflets. */
+  --surface: #f6f4ef; /* Page background. */
+  --surface-raised: #ffffff; /* Cards and panels on surface. */
+  --surface-inverse: #1c1c1e; /* Bands that flip against the page: hero blocks, footer strips, the cover slab. */
+  --ink: #1c1c1e; /* Headings and body text on surface. */
+  --ink-muted: #55534f; /* Secondary text, captions, taglines on surface (passes 4.5:1 in both themes). */
+  --accent-text: #8a5a08; /* Saffron-toned text and section labels that must pass 4.5:1 on surface. */
+  --on-accent: #1c1c1e; /* Text and icons placed on saffron (buttons, pills). */
+  --line: #e4e0d8; /* Hairlines, card borders and dividers. */
+}
+[data-theme="dark"] {
+  --charcoal: #1c1c1e;
+  --saffron: #f5a524;
+  --saffron-deep: #b9770e;
+  --ivory: #f6f4ef;
+  --surface: #1c1c1e;
+  --surface-raised: #2a2a2e;
+  --surface-inverse: #f6f4ef;
+  --ink: #f6f4ef;
+  --ink-muted: #c9c6bf;
+  --accent-text: #f5a524;
+  --on-accent: #1c1c1e;
+  --line: #3a3a3f;
+}
+:root {
+  --space-1: 4px; /* Icon-to-text gaps. */
+  --space-2: 8px; /* Tight stacks, pill padding. */
+  --space-3: 16px; /* Card padding on small cards, gaps in grids. */
+  --space-4: 24px; /* Card padding, gaps between sections in a leaflet. */
+  --space-5: 32px; /* Section spacing. */
+  --space-6: 64px; /* Page margins on leaflets and slides. */
+  --radius-sm: 8px; /* Inputs, small tags. */
+  --radius-md: 14px; /* Cards and feature tiles. */
+  --radius-lg: 28px; /* App icon tile, large panels. */
+  --radius-pill: 999px; /* Pills, badges, CTA buttons. */
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --text-display: 800 56px/60px var(--font-sans);
+  --text-h1: 800 40px/46px var(--font-sans);
+  --text-h2: 700 28px/34px var(--font-sans);
+  --text-h3: 700 20px/28px var(--font-sans);
+  --text-body: 400 16px/24px var(--font-sans);
+  --text-small: 400 14px/20px var(--font-sans);
+  --text-label: 700 12px/16px var(--font-sans);
+}
+.display {
+  font-family: var(--font-sans);
+  font-size: 56px;
+  line-height: 60px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.h1 {
+  font-family: var(--font-sans);
+  font-size: 40px;
+  line-height: 46px;
+  font-weight: 800;
+  letter-spacing: 0;
+}
+.h2 {
+  font-family: var(--font-sans);
+  font-size: 28px;
+  line-height: 34px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.h3 {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.body {
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.small {
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.label {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 700;
+  letter-spacing: 0;
+}
