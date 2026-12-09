@@ -540,7 +540,9 @@ def calls_of_day(restaurant_id: str, day: str | None = None, outcome: str = "all
     restaurant = _restaurant_for(user_id, restaurant_id, editor=True)
     if day and call_log.parse_day(day) is None:
         raise HTTPException(status_code=422, detail="day must look like 2026-11-28")
-    return call_log.list_day(restaurant, call_log.parse_day(day), outcome, page)
+    result = call_log.list_day(restaurant, call_log.parse_day(day), outcome, page)
+    # What each call cost Sarthi is confidential: only Sarthi HQ sees it, never the restaurant's own people.
+    return call_log.with_costs(restaurant, result) if restaurant.get("role") == "hq" else result
 
 
 @router.get("/restaurants/{restaurant_id}/calls/{call_id}")
@@ -550,7 +552,7 @@ def call_detail(restaurant_id: str, call_id: str, user_id: str = Depends(current
     row = call_log.detail(restaurant, call_id)
     if row is None:
         raise HTTPException(status_code=404, detail="No such call")
-    return row
+    return call_log.call_with_cost(row) if restaurant.get("role") == "hq" else row
 
 
 @router.get("/restaurants/{restaurant_id}/calls/{call_id}/phone")

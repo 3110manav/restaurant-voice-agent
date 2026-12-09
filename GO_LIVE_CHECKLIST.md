@@ -3,9 +3,11 @@
 Restaurant phone orders through one Samvaad agent (Kabir) and our tool API (`app/samvaad/`).
 Setup steps: [SARVAM_SETUP.md](SARVAM_SETUP.md). Earlier pilot plan: [SARVAM_PILOT_CHECKLIST.md](SARVAM_PILOT_CHECKLIST.md).
 
-## Status on 4 Dec 2026 (demo Monday 7 Dec: The Fusion Kitchen and Fresh Press)
+## Status on 4 Dec 2026 (demo Monday 7 Dec: The Fusion Kitchen)
 
-Checked on 4 Dec against `main`, the database and the last 30 calls.
+Checked on 4 Dec against `main`, the database and the day's calls. **Primary goal: the core phone-ordering
+features go live first, with The Fusion Kitchen.** Fresh Press, WhatsApp and delivery riders are later scope
+(see "Later scope" at the end of this section).
 
 ### Done since 28 Nov
 
@@ -13,29 +15,27 @@ Checked on 4 Dec against `main`, the database and the last 30 calls.
 - [x] **All migrations run** (010 to 020): agent rules, opening hours, store numbers, Petpooja menu and orders,
       payment mode (each table or column checked in the database)
 - [x] **Petpooja** (Manav, PR #38): phone orders go to the POS; menu, stock and `store_open` come from Petpooja;
-      kitchen status (accepted, ready, dispatched) comes back. Live on **the-fusion-kitchen-sandbox** only
+      kitchen status (accepted, ready, dispatched) comes back. Live on **the-fusion-kitchen-sandbox**: its 602
+      dishes are linked, and all 5 test orders on 4 Dec reached Petpooja
 - [x] **Store closed gate**: no new order when the hours, Petpooja's `store_open` or a draft restaurant say closed
 - [x] **"Where is my order"**: `order_status` tool (Samvaad v001)
 - [x] **Samvaad config in the repo**: [samvaad/instructions/](samvaad/instructions/) (v001 full prompt, later versions
       as changes only) with a [CHANGELOG](samvaad/instructions/CHANGELOG.md)
-- [x] **Quantities (ECJV95, PR #42, merged 4 Dec)**: "das", "ten", "दस", "10.0" all read as 10; an unclear
-      quantity is asked, never guessed as 1; a second add of the same dish in the same reply replaces the first;
-      new `set_quantity` tool so the LLM never works out a difference
+- [x] **Quantities (ECJV95, PR #42)**: "das", "ten", "दस", "10.0" all read as 10; an unclear quantity is asked,
+      never guessed as 1; a second add of the same dish in the same reply replaces the first; `set_quantity` tool
 - [x] **Wrong bill number (ECJV95)**: a WhatsApp number the guest never said is sent back once to be repeated
-      (needs `transcript` = @Call Transcript on `set_order_details`)
-- [x] Greeting uses `@store_name`; `house_rules`, `resumed_order`, `add_note`, `add_special_request` and the
-      "call that got cut off" section are in the Samvaad prompt (v001)
-
-- [x] **Samvaad v002** live in Samvaad (4 Dec): quantity rules, `set_quantity`, the bill-number check
+- [x] **Samvaad v002** live in Samvaad (4 Dec)
+- [x] **Demo bugs (PR #44, live 4 Dec)**: a second read-back says only the change and the new total; the read-back
+      names the building ("Modi Space Ganges"); the call keeps its language; dropped cart offered in the greeting;
+      "all three" means one of each; "bill will come on WhatsApp in a minute" (B-001, 002, 003, 005, 007, 008, 010,
+      011, 016, 017). To retest after Samvaad v003
 
 ### 1. Edge cases (the call product is built; these are what can still go wrong on a call)
 
+Fixed on 4 Dec, retest after Samvaad v003:
+- [ ] **Address read out again** (B-001), **WhatsApp number repeated** (B-002), **Hindi to English** (B-011)
+
 Seen in test calls, still open:
-- [ ] **Address read out again** after the read-back (B-001: the short address cuts off the building name, and a
-      cart change repeats the full read-back)
-- [ ] **WhatsApp number repeated** after a cart change (B-002)
-- [ ] **Call switches from Hindi to English** mid-call; the whole call should stay in the guest's language (the
-      WhatsApp bill in English is fine)
 - [ ] **"2 naan mere liye, 2 wife ke liye"**: two adds of the same dish in one reply now count once (ECJV95 rule);
       the prompt says one add with the full quantity. Test it
 - [ ] **Background noise cuts the read-back** (order 6VE4F7): barge-in sensitivity and noise suppression in Samvaad
@@ -47,54 +47,59 @@ Not tested yet on a real call:
 - [ ] **Petpooja refuses or is down**: the order is saved, but does the owner hear it never reached the POS?
 - [ ] **Dish switched off in Petpooja mid-call**: said in one line, something similar offered
 - [ ] **Restaurant closes during a call**, or Petpooja says the store is closed
-- [ ] **Hidden caller ID** (no number to send the bill to)
-- [ ] **A delivery rider** calls the restaurant's number and reaches Kabir
 - [ ] **All lines busy**: what a caller hears when the Samvaad plan's call limit is full
 
 Handled already: dropped call resumes the cart, store closed, dish not on the menu, which size/which dish,
 quantity in any form, quantity changes, wrong bill number, missing bill number, "manager se baat" (ticket),
-"where is my order".
+"where is my order", notes on a dish ("without onion", "boneless").
 
-### 2. Monday demo (The Fusion Kitchen and Fresh Press)
+### 2. Monday demo (The Fusion Kitchen)
 
-- [ ] **Fresh Press set up**: not in the database yet. Menu (from Petpooja or entered), phone store (agent name,
-      owner WhatsApp), Petpooja link if it uses Petpooja, opening hours
-- [ ] **The Fusion Kitchen: real store or sandbox?** Only the sandbox is linked to Petpooja. If the real one,
-      connect its Petpooja outlet and set its hours
-- [ ] **Each call reaches the right restaurant**: Sarvam doesn't send the dialled number (none of the last 30 calls
-      had it). Use one Samvaad deployment per restaurant, each with its own `store_slug`
-- [ ] **Fix the three demo bugs**: address repeated, number repeated, Hindi to English
-- [ ] **Clean test data** (79 orders, 95 calls, 50 carts) or demo on fresh restaurants
+- [x] **Store for the demo**: `the-fusion-kitchen-sandbox` (the only one linked to Petpooja). On the call it is
+      "The Fusion Kitchen"; only the dashboard shows "Sandbox"
+- [x] **Fix the demo bugs** (PR #44, live)
+- [ ] **Samvaad v003**: seven edits, Greeting = `@greeting_line` (calls on 4 Dec still opened without the
+      restaurant's name), telephony and timeout settings. Then Commit
+- [ ] **The demo number reaches the sandbox**: one deployment with `store_slug` = `the-fusion-kitchen-sandbox`
 - [ ] **Rotate `SAMVAAD_TOOL_TOKEN`** (Render and Samvaad Secrets together)
-- [ ] **Rehearsal on a real phone** for each restaurant: order, change a quantity, address, confirm; KOT in
-      Petpooja; owner accepts
-- [ ] Demo phones and owners' phones message the WhatsApp test number on Monday morning (24-hour window)
+- [ ] **Clean test data** or tell the owner which orders are tests
+- [ ] **Rehearsal on a real phone** in Hindi: order, change a quantity, add a dish after the read-back, address,
+      confirm; the second read-back says only the change; the KOT is in Petpooja
 
-### 3. Real customers (before the first real order)
+### 3. Go live with The Fusion Kitchen (before the first real order)
 
 - [ ] **Go-live bar met** on 30–40 scripted calls: final cart right ≥ 98% simple / 93% medium / 85% complex; zero
       orders without a "haan"; zero made-up totals; read-back before every checkout
-- [ ] **A real number per restaurant** (Sarvam number, or forwarding from the restaurant's own number) and the right
-      restaurant answering each one
+- [ ] **Real store on Petpooja**: connect the real The Fusion Kitchen outlet (or move its number to the sandbox's
+      setup) so live orders reach its POS
+- [ ] **A real number** for the restaurant, answering as The Fusion Kitchen
 - [ ] **Samvaad plan with enough calls at once**: the limit is for the whole account (pay-as-you-go 4, Pro 10,
       Growth 30; confirm with Sarvam), not per agent
-- [ ] **WhatsApp**: valid token on Render; bill and owner-alert templates approved, then
-      `WHATSAPP_JOURNEY_TEMPLATES=1`; payment method in Meta. Without templates a new customer gets no bill
-- [ ] **WhatsApp business number** (business verification, a real Indian number named Sarthi) in place of the
-      +1 555 test number, which reaches only 5 numbers
-- [ ] **Owner's side tested end to end**: Accept / out of stock / ready / dispatched reach the customer
-- [ ] **Urgent calls**: a callback ticket with an owner alert, tested on a real call (live transfer later)
-- [ ] **Delivery riders**: the owner moves the Swiggy/Zomato contact to a staff number
+- [ ] **Owner's side tested end to end** in Petpooja: accept, ready, dispatched
+- [ ] **Urgent calls**: a callback ticket on the dashboard, tested on a real call (live transfer later)
 - [ ] **Security**: protect `/sarvam`; keys out of logs
-- [ ] **Alerts to us** when a tool, Petpooja or WhatsApp fails
+- [ ] **Alerts to us** when a tool or Petpooja fails
 - [ ] **Clean database**: no test orders or calls
 
-Can we go live right after the demo? A small pilot, yes: one restaurant, owner in the loop, once section 1's
-open bugs are fixed, the go-live bar is met, a real number and the right plan are in place. Orders still reach the
-kitchen through Petpooja even when a WhatsApp bill can't go. Opening to every customer waits on WhatsApp
-templates and the business number (Meta approval takes days).
+Orders reach the kitchen through Petpooja whether or not WhatsApp works, so the core product can go live with one
+restaurant before the later-scope items below.
 
-P1 and P2 below come after the pilot starts.
+### Later scope (P1 / P2, tested after the core goes live)
+
+- [ ] **P1 · WhatsApp**: valid token on Render (today's is rejected, error 190); bill and owner-alert templates
+      approved, then `WHATSAPP_JOURNEY_TEMPLATES=1`; payment method in Meta. Until then a new customer gets no bill
+      and the agent's "bill will come on WhatsApp" line should be softened (B-014, B-015)
+- [ ] **P1 · WhatsApp business number**: business verification, a real Indian number named Sarthi in place of the
+      +1 555 test number (5 recipients only)
+- [ ] **P1 · Hidden caller ID**: no number to send the bill to (with WhatsApp)
+- [ ] **P1 · Fresh Press**: menu, phone store, owner WhatsApp, Petpooja link, hours; then its own Samvaad
+      deployment and a real number
+- [ ] **P1 · More restaurants on one account**: Sarvam to send the dialled number (B-006), or one deployment per
+      restaurant
+- [ ] **P2 · Delivery riders**: owner moves the Swiggy/Zomato contact to a staff number; staff numbers skip Kabir;
+      a rider gets one line and the owner a WhatsApp
+
+P1 and P2 below (from 28 Nov) also come after the core goes live.
 
 ## Status on 28 Nov 2026 (branch `feature/28_nov`, for Manav's review)
 

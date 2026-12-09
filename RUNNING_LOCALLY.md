@@ -1,126 +1,157 @@
-# Sarthi - Local Run & Setup Guide
+# Running Sarthi locally
 
-A quick reference guide with ready-to-copy commands for running the Sarthi voice ordering agent locally.
+Copy-paste steps to run the app on your laptop. Each block is one terminal tab.
 
----
-
-## 📋 Quick Status Check
-
-Make sure you are in the project root directory:
-```bash
-cd /Users/work/Desktop/projects/voice-ordering-agent
-```
-
-Check that your `.env` file exists:
-```bash
-ls -la .env
-```
-*(Your API keys for Groq, Google Gemini, Sarvam AI, Supabase, and LiveKit are already pre-configured in `.env`)*
+Project folder: `/Users/mintoak/Desktop/restaurant-voice-agent`
 
 ---
 
-## 🚀 Running the Full Web App
+## Every time
 
-To run the web app, you will need **2 terminal tabs** (or 3 if you want LiveKit real-time voice calls).
-
-### Terminal 1: Backend API (FastAPI)
+### Tab 1: Backend API (FastAPI, port 8000)
 
 ```bash
-cd /Users/work/Desktop/projects/voice-ordering-agent
+cd /Users/mintoak/Desktop/restaurant-voice-agent
 source .venv/bin/activate
 uvicorn app.main:app --reload --port 8000
 ```
 
-- **Health check URL**: [http://localhost:8000/health](http://localhost:8000/health) (should return `{"status":"ok"}`)
-- **API Docs (Swagger)**: [http://localhost:8000/docs](http://localhost:8000/docs)
+Check it: open http://localhost:8000/health (should start with `{"status":"ok"`). API docs: http://localhost:8000/docs
 
----
+### Tab 2: Web app (Next.js, port 3000)
 
-### Terminal 2: Web Frontend (Next.js)
+Next.js 16 needs Node 20 or newer; your default Node is 18, so switch first.
 
 ```bash
-cd /Users/work/Desktop/projects/voice-ordering-agent/web
+cd /Users/mintoak/Desktop/restaurant-voice-agent/web
+nvm use 22
 npm run dev
 ```
 
-- **Web App URL**: [http://localhost:3000](http://localhost:3000)
-- **Staff Admin View**: [http://localhost:3000/admin](http://localhost:3000/admin)
+Open http://localhost:3000
 
-Once both are running, open **[http://localhost:3000](http://localhost:3000)** in Chrome/Safari to test:
-- 🛒 **Veer** (`/chat/quick-commerce`): Kirana / instant grocery shopping
-- 🍽️ **Kabir** (`/chat/waiter`, or a restaurant at `/r/<slug>?table=5`): Dine-in restaurant table service & bill
+| Page | URL |
+|---|---|
+| Home | http://localhost:3000 |
+| Samvaad browser test call (tool log, timer, cost) | http://localhost:3000/sarvam |
+| Owner console | http://localhost:3000/owner |
+| Staff admin | http://localhost:3000/admin |
+| A restaurant's ordering page | http://localhost:3000/r/borivali-biryani-centre |
+
+That's all you need for the web app and the `/sarvam` test page.
 
 ---
 
-### Terminal 3 (Optional): Real-time Voice Worker (LiveKit)
+## Only when you need it
 
-If you want to use the **phone icon** in the chat for full duplex, interruptible real-time voice calls:
+### Tab 3: Samvaad tools against your local backend (ngrok)
+
+Samvaad's tools normally point at the live Render server, so you don't need this for normal testing. Use it only to
+test **local, unpushed backend code** with the Samvaad agent.
 
 ```bash
-cd /Users/work/Desktop/projects/voice-ordering-agent
+ngrok http 8000
+```
+
+Copy the `https://….ngrok-free.app` address it prints, and in Samvaad replace the Render URL with it in every tool's
+URL. The ngrok inspector (every request and reply) is at http://localhost:4040. **Switch the tools back to the
+Render URL when you're done**, or real calls will fail once your laptop is off.
+
+### Tab 4: LiveKit realtime voice worker (the phone icon in the web chat)
+
+Needs the LiveKit packages, which are not installed in `.venv` yet. One-time install:
+
+```bash
+cd /Users/mintoak/Desktop/restaurant-voice-agent
+source .venv/bin/activate
+pip install -r requirements-livekit.txt
+```
+
+Then, each time:
+
+```bash
+cd /Users/mintoak/Desktop/restaurant-voice-agent
 source .venv/bin/activate
 python -m app.voice.livekit_worker dev
 ```
 
-*(Note: Push-to-talk mic inside the web chat works directly through Terminal 1 without needing this worker).*
+Push-to-talk in the web chat works without this worker.
 
 ---
 
-## 💻 Running Terminal CLIs (No Browser Needed)
-
-If you want to test the LLM agent and tools directly inside your terminal:
-
-### 1. Interactive Text Chat
+## Run the tests
 
 ```bash
-cd /Users/work/Desktop/projects/voice-ordering-agent
+cd /Users/mintoak/Desktop/restaurant-voice-agent
 source .venv/bin/activate
-
-# Choose any persona:
-python cli.py                  # Kabir (Restaurant Waiter)
-python cli.py quick_commerce   # Veer (Kirana)
+python -m pytest -q
 ```
 
-### 2. Push-to-Talk Voice in Terminal
+7 tests in `test_call_speech.py` and `test_worker_stores.py` fail until the LiveKit packages above are installed.
 
-*Uses your computer's microphone and speakers directly:*
+Type-check the web app:
 
 ```bash
-cd /Users/work/Desktop/projects/voice-ordering-agent
-source .venv/bin/activate
-
-python voice_cli.py                  # Kabir (Restaurant Waiter)
-python voice_cli.py quick_commerce   # Veer (Kirana)
+cd /Users/mintoak/Desktop/restaurant-voice-agent/web
+nvm use 22
+npx tsc --noEmit -p .
 ```
 
 ---
 
-## 🗣️ Things to Try (English & Hindi)
+## First-time setup (or after pulling new dependencies)
 
-| Persona | Sample Test Prompts |
-|---|---|
-| **Veer** (Kirana) | *"Add a Dove shampoo and AA batteries to my cart"*<br>*"Mujhe sar dard ke liye kuch chahiye"*<br>*"View cart"* |
-| **Kabir** (Waiter) | *"Can you bring a glass of cold water to table 4?"*<br>*"Bhaiya bill le aao please"*<br>*"This soup is cold, please reheat it"* |
+Run these if `uvicorn` or `npm run dev` complains about a missing module, or after a pull that changed
+`requirements.txt` or `web/package.json`.
+
+```bash
+cd /Users/mintoak/Desktop/restaurant-voice-agent
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+```bash
+cd /Users/mintoak/Desktop/restaurant-voice-agent/web
+nvm use 22
+npm install
+```
+
+Secrets live in `.env` (backend) and `web/.env.local` (web; `BACKEND_URL=http://localhost:8000`). Both already
+exist on this laptop. On a new machine, copy `.env.example` and `web/.env.example` and fill them in.
 
 ---
 
-## 🛠️ Troubleshooting & Helpers
+## Terminal-only (no browser)
 
-### Kill any running servers / free ports 8000 and 3000
-If you get `Address already in use` error:
+```bash
+cd /Users/mintoak/Desktop/restaurant-voice-agent
+source .venv/bin/activate
+python cli.py                 # text chat with Kabir (restaurant)
+python voice_cli.py           # push-to-talk voice with your mic and speakers
+```
+
+Add `quick_commerce` after either command for Veer (kirana).
+
+---
+
+## Troubleshooting
+
+**`Address already in use`** (an old server is still running):
+
 ```bash
 kill -9 $(lsof -ti :8000) 2>/dev/null
+```
+
+```bash
 kill -9 $(lsof -ti :3000) 2>/dev/null
 ```
 
-### Test Backend Directly with cURL
+**`npm run dev` fails with a Node version error:** you're on Node 18. Run `nvm use 22` in that tab, then try again.
+
+**Web app loads but shows no data / API errors:** Tab 1 isn't running, or crashed. Look at Tab 1 for the error.
+
+**Quick backend check:**
+
 ```bash
 curl -s http://localhost:8000/health
-```
-
-### Test Chat API with cURL
-```bash
-curl -X POST http://localhost:8000/chat \
-  -H "Content-Type: application/json" \
-  -d '{"session_id": "test1", "persona": "quick_commerce", "message": "Do you have shampoo?"}'
 ```
