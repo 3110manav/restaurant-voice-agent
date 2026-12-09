@@ -3,6 +3,7 @@
 import {
   ArrowDownRight,
   ArrowUpRight,
+  CalendarDays,
   ChefHat,
   Clock3,
   IndianRupee,
@@ -10,11 +11,13 @@ import {
   PhoneCall,
   Percent,
   ShoppingBag,
+  Hourglass,
   ShoppingCart,
   Timer,
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
+import { callLength } from "@/components/owner/call-transcript";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchOverview, type Kpi, type OwnerOverview } from "@/lib/owner-api";
 import { cn, formatPrice } from "@/lib/utils";
@@ -447,19 +450,34 @@ export function OverviewTab({ restaurantId, restaurantName }: { restaurantId: st
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       {!k || !data ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, i) => (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          {Array.from({ length: 10 }).map((_, i) => (
             <Skeleton key={i} className="h-28 rounded-2xl" />
           ))}
         </div>
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
             <KpiTile accent icon={<IndianRupee className="size-4" />} label="Revenue through Sarthi" value={rupees(k.revenue.value ?? 0)} kpi={k.revenue} />
             <KpiTile icon={<ShoppingBag className="size-4" />} label="Orders taken" value={String(k.orders.value ?? 0)} kpi={k.orders} />
+            <KpiTile
+              icon={<CalendarDays className="size-4" />}
+              label="Orders a day"
+              value={String(k.orders_per_day.value ?? 0)}
+              kpi={k.orders_per_day}
+              hint={`average over ${days} days`}
+            />
             <KpiTile icon={<Timer className="size-4" />} label="Staff time saved" value={duration(k.time_saved_minutes.value ?? 0)} kpi={k.time_saved_minutes} hint="on the phone" />
             <KpiTile icon={<Clock3 className="size-4" />} label="Average order" value={rupees(k.avg_order.value ?? 0)} kpi={k.avg_order} />
             <KpiTile icon={<PhoneCall className="size-4" />} label="Calls answered" value={String(k.calls.value ?? 0)} kpi={k.calls} />
+            <KpiTile
+              icon={<Hourglass className="size-4" />}
+              label="Order call length"
+              value={callLength(k.order_call_seconds.value)}
+              kpi={k.order_call_seconds}
+              inverse
+              hint="average call that placed an order"
+            />
             <KpiTile
               icon={<Percent className="size-4" />}
               label="Calls → orders"

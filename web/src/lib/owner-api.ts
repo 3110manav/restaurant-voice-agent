@@ -100,6 +100,10 @@ export interface OwnerOverview {
     orders: Kpi;
     revenue: Kpi;
     avg_order: Kpi;
+    /** Average orders a day over the period. */
+    orders_per_day: Kpi;
+    /** Average length in seconds of a call that ended in an order; null without one. */
+    order_call_seconds: Kpi;
     calls: Kpi;
     conversion: Kpi;
     time_saved_minutes: Kpi;
