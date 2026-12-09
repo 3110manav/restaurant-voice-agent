@@ -17,6 +17,7 @@ type CallCost = {
   started_at: string;
   restaurant: string;
   order_ref: string | null;
+  order_total: number | null;
   seconds: number | null;
   channel: string | null;
   billed_minutes: number | null;
@@ -41,7 +42,18 @@ const duration = (seconds: number) => {
   return `${s}s`;
 };
 
-type RestaurantSummary = { name: string; calls: number; orders: number; minutes: number; seconds: number; cost: number };
+type RestaurantSummary = {
+  name: string;
+  calls: number;
+  orders: number;
+  orderValue: number; // sum of order totals, for the average order
+  orderCallSeconds: number; // talk time of calls that placed an order
+  minutes: number;
+  seconds: number;
+  cost: number;
+};
+
+const EMPTY = { calls: 0, orders: 0, orderValue: 0, orderCallSeconds: 0, minutes: 0, seconds: 0, cost: 0 };
 
 // One row per restaurant: calls, orders placed, agent minutes billed, the time the agent spent on the phone in the
 // restaurant's place (time saved), and what it cost Sarthi.
@@ -49,9 +61,13 @@ function summarise(calls: CallCost[]): RestaurantSummary[] {
   const byName = new Map<string, RestaurantSummary>();
   for (const c of calls) {
     const name = c.restaurant || "Unknown";
-    const row = byName.get(name) ?? { name, calls: 0, orders: 0, minutes: 0, seconds: 0, cost: 0 };
+    const row = byName.get(name) ?? { name, ...EMPTY };
     row.calls += 1;
-    row.orders += c.order_ref ? 1 : 0;
+    if (c.order_ref) {
+      row.orders += 1;
+      row.orderValue += c.order_total ?? 0;
+      row.orderCallSeconds += c.seconds ?? 0;
+    }
     row.minutes += c.billed_minutes ?? 0;
     row.seconds += c.seconds ?? 0;
     row.cost += c.total_cost ?? 0;
@@ -67,6 +83,8 @@ export default function AdminCallsPage() {
   const [key, setKey] = useState("");
   const [draft, setDraft] = useState("");
   const [calls, setCalls] = useState<CallCost[] | null>(null);
+  // How many days the loaded calls cover (the backend's range, never before 9 Dec), for "orders a day".
+  const [rangeDays, setRangeDays] = useState(1);
   const [error, setError] = useState<string | null>(null);
   const [dayFrom, setDayFrom] = useState(FIRST_DAY);
   // Empty "To" means up to today; the backend works out today (India time), so the page never reads the clock while
@@ -92,6 +110,10 @@ export default function AdminCallsPage() {
         }
         setError(null);
         setCalls(data.calls);
+        if (data.day_from && data.day_to) {
+          const span = (Date.parse(data.day_to) - Date.parse(data.day_from)) / 86400000 + 1;
+          setRangeDays(Math.max(Math.round(span), 1));
+        }
       } catch {
         setError("Couldn't reach the server");
       }
@@ -127,11 +149,13 @@ export default function AdminCallsPage() {
           ...all,
           calls: all.calls + r.calls,
           orders: all.orders + r.orders,
+          orderValue: all.orderValue + r.orderValue,
+          orderCallSeconds: all.orderCallSeconds + r.orderCallSeconds,
           minutes: all.minutes + r.minutes,
           seconds: all.seconds + r.seconds,
           cost: all.cost + r.cost,
         }),
-        { name: "All restaurants", calls: 0, orders: 0, minutes: 0, seconds: 0, cost: 0 },
+        { name: "All restaurants", ...EMPTY },
       ),
     [summary],
   );
@@ -237,6 +261,9 @@ export default function AdminCallsPage() {
                   <TableHead>Restaurant</TableHead>
                   <TableHead className="text-right">Calls</TableHead>
                   <TableHead className="text-right">Orders placed</TableHead>
+                  <TableHead className="text-right">Orders a day</TableHead>
+                  <TableHead className="text-right">Avg order</TableHead>
+                  <TableHead className="text-right">Order call</TableHead>
                   <TableHead className="text-right">Agent minutes</TableHead>
                   <TableHead className="text-right">Time saved</TableHead>
                   <TableHead className="text-right">Cost</TableHead>
@@ -245,7 +272,7 @@ export default function AdminCallsPage() {
               <TableBody>
                 {summary.length === 0 && (
                   <TableRow>
-                    <TableCell colSpan={6} className="text-muted-foreground">No calls.</TableCell>
+                    <TableCell colSpan={9} className="text-muted-foreground">No calls.</TableCell>
                   </TableRow>
                 )}
                 {[...summary, ...(summary.length > 1 ? [overall] : [])].map((r) => (
@@ -253,6 +280,9 @@ export default function AdminCallsPage() {
                     <TableCell>{r.name}</TableCell>
                     <TableCell className="text-right">{r.calls}</TableCell>
                     <TableCell className="text-right">{r.orders}</TableCell>
+                    <TableCell className="text-right">{(r.orders / rangeDays).toFixed(1)}</TableCell>
+                    <TableCell className="text-right">{r.orders ? rupees(r.orderValue / r.orders) : "—"}</TableCell>
+                    <TableCell className="text-right">{r.orders ? duration(r.orderCallSeconds / r.orders) : "—"}</TableCell>
                     <TableCell className="text-right">{r.minutes}</TableCell>
                     <TableCell className="text-right">{duration(r.seconds)}</TableCell>
                     <TableCell className="text-right">{rupees(r.cost)}</TableCell>
@@ -262,7 +292,9 @@ export default function AdminCallsPage() {
             </Table>
           </div>
           <p className="text-xs text-muted-foreground">
-            Time saved: how long the agent was on the phone instead of the restaurant&apos;s staff. Agent minutes are the
+            Orders a day: over the {rangeDays} day{rangeDays === 1 ? "" : "s"} shown. Avg order: the bill incl. GST. Order
+            call: how long a call that placed an order takes, on average. Time saved: how long the agent was on the phone
+            instead of the restaurant&apos;s staff. Agent minutes are the
             billed minutes (each started minute). Cost is without GST.
           </p>
 

@@ -143,6 +143,7 @@ def _report_row(call: dict, order: dict | None, store_name: str) -> dict:
         "started_at": call["started_at"],
         "restaurant": store_name,
         "order_ref": (order or {}).get("payment_ref"),
+        "order_total": None if (order or {}).get("total") is None else float(order["total"]),
         "seconds": None if call.get("call_seconds") is None else round(float(call["call_seconds"])),
         "channel": call.get("channel"),
         "billed_minutes": call.get("billed_minutes"),
@@ -173,6 +174,11 @@ def _start_channels(interaction_ids: list[str], client) -> dict:
     return found
 
 
+def report_range(day_from: date | None = None, day_to: date | None = None) -> tuple[date, date]:
+    """The India days a report covers: from 9 Dec at the earliest, to today when no end is given."""
+    return max(day_from or REPORT_FROM, REPORT_FROM), day_to or datetime.now(IST).date()
+
+
 def cost_report(client, day_from: date | None = None, day_to: date | None = None) -> list[dict]:
     """Each call from `day_from` to `day_to` (India days, never before REPORT_FROM), newest first: its order ID, how
     many seconds it lasted, and what it cost (agent minutes, telephony pulses, total, GST not included).
@@ -181,8 +187,7 @@ def cost_report(client, day_from: date | None = None, day_to: date | None = None
     length and the active rates, and saved, so the database holds every call's cost. Its channel, if not recorded, is
     the one Samvaad sent when the call started (samvaad_starts); a browser call has a made-up caller ID, so that can't
     tell them apart. Without a start record it is priced as a phone call."""
-    day_from = max(day_from or REPORT_FROM, REPORT_FROM)
-    day_to = day_to or datetime.now(IST).date()
+    day_from, day_to = report_range(day_from, day_to)
     start = datetime.combine(day_from, datetime.min.time(), IST).isoformat()
     end = datetime.combine(day_to + timedelta(days=1), datetime.min.time(), IST).isoformat()
     calls = (
@@ -192,7 +197,7 @@ def cost_report(client, day_from: date | None = None, day_to: date | None = None
     if not calls:
         return []
     ids = [c["id"] for c in calls]
-    orders = {o["call_id"]: o for o in client.table("orders").select("payment_ref,call_id").in_("call_id", ids).execute().data}
+    orders = {o["call_id"]: o for o in client.table("orders").select("payment_ref,total,call_id").in_("call_id", ids).execute().data}
     stores = {s["id"]: s["name"] for s in client.table("phone_stores").select("id,name").execute().data}
     unpriced = [c for c in calls if c.get("total_cost") is None and c.get("ended_at")]
     started = _start_channels([c["interaction_id"] for c in unpriced if not c.get("channel") and c.get("interaction_id")], client)

@@ -128,11 +128,12 @@ def test_the_cost_report_starts_on_9_dec_and_prices_old_unpriced_calls(fake):
         # Still going: not priced yet.
         {"id": "live", "store_id": "s1", "started_at": "2026-12-09T14:00:00+05:30", "ended_at": None, "metrics": []},
     ]
-    fake.tables["orders"] = [{"payment_ref": "EQAG6Y", "call_id": "diet"}]
+    fake.tables["orders"] = [{"payment_ref": "EQAG6Y", "total": 63.0, "call_id": "diet"}]
     fake.tables["samvaad_starts"] = [{"interaction_id": "i-diet", "body": {"channel": "browser"}}]
     rows = {r["id"]: r for r in call_cost.cost_report(fake, day_to=call_cost.REPORT_FROM)}
     assert set(rows) == {"diet", "ph", "live"}
-    assert rows["diet"]["order_ref"] == "EQAG6Y" and rows["diet"]["seconds"] == 71
+    assert rows["diet"]["order_ref"] == "EQAG6Y" and rows["diet"]["order_total"] == 63.0 and rows["diet"]["seconds"] == 71
+    assert rows["ph"]["order_total"] is None
     assert (rows["diet"]["billed_minutes"], rows["diet"]["agent_cost"], rows["diet"]["telephony_cost"],
             rows["diet"]["total_cost"], rows["diet"]["agent_rate"]) == (2, 7.0, 0, 7.0, 3.5)
     assert (rows["ph"]["telephony_pulses"], rows["ph"]["telephony_cost"], rows["ph"]["total_cost"]) == (4, 0.8, 7.8)
@@ -156,3 +157,5 @@ def test_the_cost_endpoint_needs_the_admin_key(fake, monkeypatch):
     assert http.get("/admin/call-costs?day_from=yesterday", headers={"X-Admin-Key": "k"}).status_code == 422
     body = http.get("/admin/call-costs", headers={"X-Admin-Key": "k"}).json()
     assert body["calls"] == [] and body["from"] == "2026-12-09"
+    body = http.get("/admin/call-costs?day_from=2026-12-01&day_to=2026-12-12", headers={"X-Admin-Key": "k"}).json()
+    assert (body["day_from"], body["day_to"]) == ("2026-12-09", "2026-12-12")  # never before 9 Dec

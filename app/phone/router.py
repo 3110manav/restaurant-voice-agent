@@ -104,11 +104,14 @@ def admin_call_costs(
         except ValueError:
             raise HTTPException(status_code=422, detail=f"{name} must look like 2026-12-09") from None
 
+    first, last = call_cost.report_range(day(day_from, "day_from"), day(day_to, "day_to"))
     try:
-        calls = call_cost.cost_report(repository._c(), day(day_from, "day_from"), day(day_to, "day_to"))
+        calls = call_cost.cost_report(repository._c(), first, last)
     except repository.NotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    return {"calls": calls, "from": call_cost.REPORT_FROM.isoformat(), "pricing": call_cost.active_pricing()}
+    # day_from/day_to: the range actually covered (for "orders a day"); from: the first day there is data for.
+    return {"calls": calls, "from": call_cost.REPORT_FROM.isoformat(), "day_from": first.isoformat(),
+            "day_to": last.isoformat(), "pricing": call_cost.active_pricing()}
 
 
 @router.get("/admin/calls")
