@@ -1,6 +1,13 @@
 import type { TranscriptLine } from "@/lib/owner-api";
 import { cn } from "@/lib/utils";
 
+/** How long a call lasted, as the owner reads it: "45 s", "1 min 23 s", "2 min". */
+export function callLength(seconds: number | null | undefined): string {
+  if (seconds == null) return "—";
+  const s = Math.round(seconds);
+  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60 ? `${s % 60} s` : ""}`.trim();
+}
+
 /** A phone call as a chat: the guest on the right, Kabir on the left. */
 export function CallTranscript({ lines, empty }: { lines: TranscriptLine[]; empty?: string }) {
   if (lines.length === 0) {

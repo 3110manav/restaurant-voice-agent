@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { usePolling } from "@/components/owner/activity-tabs";
-import { CallTranscript } from "@/components/owner/call-transcript";
+import { CallTranscript, callLength } from "@/components/owner/call-transcript";
 import { Pager } from "@/components/owner/support-tab";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,11 +47,7 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour:
 const longDay = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: IST });
 
-function length(seconds: number | null): string {
-  if (seconds == null) return "—";
-  const s = Math.round(seconds);
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60 ? `${s % 60} s` : ""}`.trim();
-}
+const length = callLength;
 
 /** "Ritvik Doshi", or what kind of caller this was when there is no name. */
 function callerName(caller: CallCaller): string {
