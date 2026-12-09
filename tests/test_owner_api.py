@@ -173,3 +173,14 @@ def test_pos_dishes_keep_their_pos_fields(client, monkeypatch):
                       headers=bearer("good-owner"))
     assert ok.status_code == 200 and saved == [{"is_bestseller": True, "long_description": "Smoky"}]
     assert client.delete("/owner/restaurants/r1/dishes/pos-dish", headers=bearer("good-owner")).status_code == 409
+
+
+def test_only_sarthi_hq_sees_what_a_call_cost(hq_admin, monkeypatch):
+    from app import call_log
+    monkeypatch.setattr(call_log, "list_day", lambda r, day, outcome, page: {"day": "2026-12-09", "totals": {},
+                                                                              "calls": [{"id": "c1"}]})
+    monkeypatch.setattr(call_log, "with_costs", lambda r, result: {**result, "calls": [{"id": "c1", "cost": {"total": 7.8}}]})
+    owner = hq_admin.get("/owner/restaurants/r1/calls", headers=bearer("good-owner")).json()
+    assert "cost" not in owner["calls"][0]  # the restaurant never sees Sarthi's cost
+    hq = hq_admin.get("/owner/restaurants/r1/calls", headers=bearer("good-stranger")).json()
+    assert hq["calls"][0]["cost"] == {"total": 7.8}

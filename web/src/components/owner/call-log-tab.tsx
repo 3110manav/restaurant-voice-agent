@@ -66,6 +66,9 @@ function callerNumber(caller: CallCaller): string {
   return "No caller ID (browser test bed)";
 }
 
+// A call's cost to Sarthi, in rupees and paise (₹7.80). Only Sarthi HQ ever receives it.
+const paise = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
     <div className="flex flex-col gap-0.5 rounded-lg border bg-background px-4 py-3">
@@ -130,7 +133,7 @@ export function CallLogTab({ restaurantId }: { restaurantId: string }) {
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className={cn("grid grid-cols-2 gap-3", totals?.cost ? "md:grid-cols-6" : "md:grid-cols-5")}>
         <Stat
           label="Calls"
           value={totals ? String(totals.calls) : "—"}
@@ -144,6 +147,13 @@ export function CallLogTab({ restaurantId }: { restaurantId: string }) {
           value={totals ? length(totals.average_seconds) : "—"}
           hint={totals ? `${totals.total_minutes} min in all` : undefined}
         />
+        {totals?.cost && (
+          <Stat
+            label="Call cost (Sarthi HQ)"
+            value={paise(totals.cost.total)}
+            hint={`${totals.cost.priced_calls} priced call${totals.cost.priced_calls === 1 ? "" : "s"} · excl. GST`}
+          />
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -206,6 +216,7 @@ function CallRow({ call, active, onPick }: { call: CallLogRow; active: boolean; 
       <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>
           {clock(call.started_at)} · {length(call.seconds)}
+          {call.cost ? ` · ${paise(call.cost.total)}` : ""}
         </span>
         <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", OUTCOME_STYLE[call.outcome])}>{call.outcome_label}</span>
       </span>
@@ -299,6 +310,16 @@ function CallPanel({ restaurantId, callId }: { restaurantId: string; callId: str
           {length(call.seconds)}
           {call.turns ? ` · the guest spoke ${call.turns} time${call.turns > 1 ? "s" : ""}` : ""}
         </p>
+        {call.cost && (
+          <p className="text-xs text-muted-foreground" title="What this call cost Sarthi. Visible to Sarthi HQ only.">
+            Cost to Sarthi: agent {paise(call.cost.agent)}
+            {call.cost.minutes != null ? ` (${call.cost.minutes} min)` : ""}
+            {" + "}telephony {paise(call.cost.telephony)}
+            {call.cost.channel === "browser" ? " (browser call)" : call.cost.pulses != null ? ` (${call.cost.pulses} pulses)` : ""}
+            {" = "}
+            <span className="font-medium text-foreground">{paise(call.cost.total)}</span> · excl. GST
+          </p>
+        )}
         {failed && <p className="text-sm text-destructive">{failed}</p>}
       </header>
 

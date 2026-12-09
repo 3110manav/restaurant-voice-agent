@@ -529,6 +529,17 @@ export interface CallLogRow {
   turns: number;
   /** The guest's first words. */
   preview: string;
+  /** What the call cost Sarthi (agent + telephony, GST not included). Sent to Sarthi HQ only; absent for owners. */
+  cost?: CallCost | null;
+}
+
+export interface CallCost {
+  agent: number;
+  telephony: number;
+  total: number;
+  minutes: number | null;
+  pulses: number | null;
+  channel: string | null;
 }
 
 export interface CallLogDay {
@@ -546,6 +557,8 @@ export interface CallLogDay {
     order_value: number;
     average_seconds: number | null;
     total_minutes: number;
+    /** The day's call cost to Sarthi. Sarthi HQ only. */
+    cost?: { total: number; priced_calls: number };
   };
   calls: CallLogRow[];
 }

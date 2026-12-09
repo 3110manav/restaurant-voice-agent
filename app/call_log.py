@@ -8,6 +8,7 @@ Every filter (day, outcome, page) is a database filter, so a busy restaurant get
 read only light columns. Reads retry once on a dropped connection. Days are India days (IST). Numbers are masked everywhere else, like the rest of the board. A call from Samvaad's
 browser test bed has no caller ID: it says so ("Test call") and shows the number the guest gave, if any.
 """
+import logging
 from datetime import date, datetime, timedelta, timezone
 
 from app.customers.phone import normalize_phone
@@ -18,8 +19,12 @@ from app.phone.messages import english
 from app.phone.tickets import CATEGORIES
 from app.transcripts import call_transcript
 
+logger = logging.getLogger("sarthi.call_log")
+
 IST = timezone(timedelta(hours=5, minutes=30))
 PAGE_SIZE = 50
+# What each call cost Sarthi (migration 021). Shown to Sarthi HQ only, never to the restaurant: see with_costs.
+COST_COLUMNS = "id,channel,billed_minutes,agent_cost,telephony_pulses,telephony_cost,total_cost"
 TOTALS_SCAN = 20000  # a day's calls read for the totals, light columns only
 EMPTY_TOTALS = {"calls": 0, "ordered": 0, "callback": 0, "no_order": 0, "test_calls": 0, "order_value": 0,
                 "average_seconds": None, "total_minutes": 0}
@@ -154,6 +159,48 @@ def list_day(restaurant: dict, day: date | None = None, outcome: str = "all", pa
     orders, tickets, customers = _linked(restaurant, calls)
     rows = [_summary_row(c, orders.get(c["id"]), tickets.get(c["id"]), customers) for c in calls]
     return {**base, "totals": _totals(restaurant, stores, day), "calls": rows, "has_more": has_more}
+
+
+def _cost(row: dict) -> dict | None:
+    if row.get("total_cost") is None:
+        return None
+    return {
+        "agent": float(row.get("agent_cost") or 0),
+        "telephony": float(row.get("telephony_cost") or 0),
+        "total": float(row["total_cost"]),
+        "minutes": row.get("billed_minutes"),
+        "pulses": row.get("telephony_pulses"),
+        "channel": row.get("channel"),
+    }
+
+
+def with_costs(restaurant: dict, result: dict) -> dict:
+    """Sarthi's cost of each call on a Call log page (`cost` on each row) and the day's total (`totals.cost`). For
+    Sarthi HQ only: the caller checks the viewer's role, since what a call costs Sarthi is confidential. Its own queries,
+    so without migration 021 the page simply has no costs."""
+    try:
+        rows = {r["id"]: r for r in _in("phone_calls", "id", [c["id"] for c in result.get("calls") or []], COST_COLUMNS)}
+        for call in result.get("calls") or []:
+            call["cost"] = _cost(rows.get(call["id"], {}))
+        stores = _store_ids(restaurant)
+        day = parse_day(result.get("day") or "") or today()
+        if stores:
+            costs = _calls_of_day(stores, day, "total_cost").limit(TOTALS_SCAN).execute().data
+            priced = [float(c["total_cost"]) for c in costs if c.get("total_cost") is not None]
+            result.setdefault("totals", {})["cost"] = {"total": round(sum(priced), 2), "priced_calls": len(priced)}
+    except Exception:
+        logger.warning("couldn't read call costs (migration 021 not run?)", exc_info=True)
+    return result
+
+
+def call_with_cost(row: dict) -> dict:
+    """One call's detail with its cost, for Sarthi HQ (see with_costs)."""
+    try:
+        found = _in("phone_calls", "id", [row["id"]], COST_COLUMNS)
+        row["cost"] = _cost(found[0]) if found else None
+    except Exception:
+        logger.warning("couldn't read the cost of call %s", row.get("id"), exc_info=True)
+    return row
 
 
 def _call(restaurant: dict, call_id: str) -> dict | None:
