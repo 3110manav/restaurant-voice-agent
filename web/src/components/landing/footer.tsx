@@ -99,6 +99,14 @@ export function LandingFooter() {
 
         <div className="mt-16 flex flex-col gap-3 border-t border-charcoal-line pt-8 sm:flex-row sm:items-center sm:justify-between">
           <p className="font-brand text-xs text-ink-soft">© 2026 Sarthi AI. All rights reserved.</p>
+          <nav aria-label="Legal" className="flex gap-5 font-brand text-xs text-ink-soft">
+            <Link href="/privacy" className="rounded-sm hover:text-white focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
+              Privacy Policy
+            </Link>
+            <Link href="/terms" className="rounded-sm hover:text-white focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
+              Terms of Service
+            </Link>
+          </nav>
           <p className="font-brand text-xs text-ink-soft">Your business, in the right direction.</p>
         </div>
       </div>
