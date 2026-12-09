@@ -60,8 +60,6 @@ function summarise(calls: CallCost[]): RestaurantSummary[] {
   return [...byName.values()].sort((a, b) => b.calls - a.calls);
 }
 
-const istToday = () => new Date().toLocaleDateString("en-CA", { timeZone: IST });
-
 const when = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: IST });
 
@@ -71,7 +69,9 @@ export default function AdminCallsPage() {
   const [calls, setCalls] = useState<CallCost[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [dayFrom, setDayFrom] = useState(FIRST_DAY);
-  const [dayTo, setDayTo] = useState(istToday);
+  // Empty "To" means up to today; the backend works out today (India time), so the page never reads the clock while
+  // it's prerendered.
+  const [dayTo, setDayTo] = useState("");
   const [search, setSearch] = useState("");
   const [ordersOnly, setOrdersOnly] = useState(false);
   const [restaurant, setRestaurant] = useState("");
@@ -79,7 +79,8 @@ export default function AdminCallsPage() {
   const load = useCallback(
     async (adminKey: string) => {
       try {
-        const params = new URLSearchParams({ day_from: dayFrom, day_to: dayTo });
+        const params = new URLSearchParams({ day_from: dayFrom });
+        if (dayTo) params.set("day_to", dayTo);
         const res = await fetch(`/api/admin/call-costs?${params}`, {
           cache: "no-store",
           headers: { "X-Admin-Key": adminKey },
@@ -205,7 +206,7 @@ export default function AdminCallsPage() {
               <Input
                 type="date"
                 min={FIRST_DAY}
-                max={dayTo}
+                max={dayTo || undefined}
                 value={dayFrom}
                 onChange={(event) => setDayFrom(event.target.value || FIRST_DAY)}
                 className="w-40"
@@ -217,7 +218,7 @@ export default function AdminCallsPage() {
                 type="date"
                 min={dayFrom}
                 value={dayTo}
-                onChange={(event) => setDayTo(event.target.value || istToday())}
+                onChange={(event) => setDayTo(event.target.value)}
                 className="w-40"
               />
             </label>
