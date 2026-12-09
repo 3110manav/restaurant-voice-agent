@@ -6,17 +6,20 @@ GET /pay/{token}            The customer's pay page, opened from WhatsApp on the
 GET /pay/{token}/qr.png     That order's QR.
 GET /admin/calls            The test view's data. Holds customers' numbers and addresses, so it needs
                             the X-Admin-Key header to match ADMIN_API_KEY, and is off without it.
+GET /admin/call-costs       Each call's order ID, length in seconds and cost (agent + telephony, GST not
+                            included), from 9 Dec 2026. Same admin key: what a call costs Sarthi is confidential.
 """
 import hmac
 import html
 import logging
 import os
+from datetime import date
 
 from fastapi import APIRouter, Header, HTTPException, Response
 from fastapi.responses import HTMLResponse
 
 from app.currency import format_price
-from app.phone import repository, upi, whatsapp
+from app.phone import call_cost, repository, upi, whatsapp
 
 logger = logging.getLogger("sarthi.phone.router")
 
@@ -80,13 +83,37 @@ def pay_qr(token: str) -> Response:
     return Response(upi.qr_png(uri), media_type="image/png", headers={"Cache-Control": "no-store"})
 
 
-@router.get("/admin/calls")
-def admin_calls(x_admin_key: str | None = Header(default=None)) -> dict:
+def _check_admin_key(x_admin_key: str | None) -> None:
     expected = os.environ.get("ADMIN_API_KEY")
     if not expected:
         raise HTTPException(status_code=503, detail="Set ADMIN_API_KEY on the API to use this view")
     if not x_admin_key or not hmac.compare_digest(x_admin_key, expected):
         raise HTTPException(status_code=401, detail="Wrong admin key")
+
+
+@router.get("/admin/call-costs")
+def admin_call_costs(
+    day_from: str | None = None, day_to: str | None = None, x_admin_key: str | None = Header(default=None)
+) -> dict:
+    """Each call's order ID, seconds and cost, newest first. Days are India days (YYYY-MM-DD), never before 9 Dec."""
+    _check_admin_key(x_admin_key)
+
+    def day(value: str | None, name: str) -> date | None:
+        try:
+            return date.fromisoformat(value) if value else None
+        except ValueError:
+            raise HTTPException(status_code=422, detail=f"{name} must look like 2026-12-09") from None
+
+    try:
+        calls = call_cost.cost_report(repository._c(), day(day_from, "day_from"), day(day_to, "day_to"))
+    except repository.NotConfiguredError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"calls": calls, "from": call_cost.REPORT_FROM.isoformat(), "pricing": call_cost.active_pricing()}
+
+
+@router.get("/admin/calls")
+def admin_calls(x_admin_key: str | None = Header(default=None)) -> dict:
+    _check_admin_key(x_admin_key)
     try:
         calls = repository.list_calls()
     except repository.NotConfiguredError as exc:
