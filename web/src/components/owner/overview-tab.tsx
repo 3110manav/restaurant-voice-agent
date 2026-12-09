@@ -3,7 +3,6 @@
 import {
   ArrowDownRight,
   ArrowUpRight,
-  CalendarDays,
   ChefHat,
   Clock3,
   IndianRupee,
@@ -450,23 +449,16 @@ export function OverviewTab({ restaurantId, restaurantName }: { restaurantId: st
 
       {error && <p className="text-sm text-destructive">{error}</p>}
       {!k || !data ? (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-          {Array.from({ length: 10 }).map((_, i) => (
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {Array.from({ length: 9 }).map((_, i) => (
             <Skeleton key={i} className="h-28 rounded-2xl" />
           ))}
         </div>
       ) : (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <KpiTile accent icon={<IndianRupee className="size-4" />} label="Revenue through Sarthi" value={rupees(k.revenue.value ?? 0)} kpi={k.revenue} />
             <KpiTile icon={<ShoppingBag className="size-4" />} label="Orders taken" value={String(k.orders.value ?? 0)} kpi={k.orders} />
-            <KpiTile
-              icon={<CalendarDays className="size-4" />}
-              label="Orders a day"
-              value={String(k.orders_per_day.value ?? 0)}
-              kpi={k.orders_per_day}
-              hint={`average over ${days} days`}
-            />
             <KpiTile icon={<Timer className="size-4" />} label="Staff time saved" value={duration(k.time_saved_minutes.value ?? 0)} kpi={k.time_saved_minutes} hint="on the phone" />
             <KpiTile icon={<Clock3 className="size-4" />} label="Average order" value={rupees(k.avg_order.value ?? 0)} kpi={k.avg_order} />
             <KpiTile icon={<PhoneCall className="size-4" />} label="Calls answered" value={String(k.calls.value ?? 0)} kpi={k.calls} />

@@ -145,8 +145,6 @@ def build(restaurant: dict, days: int = 30, now: datetime | None = None) -> dict
             "change": _pct_change(revenue(cur_orders) / len(cur_orders) if cur_orders else 0,
                                   revenue(prev_orders) / len(prev_orders) if prev_orders else 0),
         },
-        "orders_per_day": {"value": round(len(cur_orders) / days, 1),
-                           "change": _pct_change(len(cur_orders), len(prev_orders))},
         "order_call_seconds": {
             "value": order_call_seconds(cur_calls),
             "change": _pct_change(order_call_seconds(cur_calls) or 0, order_call_seconds(prev_calls) or 0)

@@ -42,7 +42,6 @@ def test_overview(monkeypatch):
     assert k["orders"]["change"] == 100.0  # 2 now vs 1 in the 30 days before
     assert k["calls"]["value"] == 2 and k["conversion"]["value"] == 50.0
     assert k["time_saved_minutes"]["value"] == 4.0
-    assert k["orders_per_day"]["value"] == 0.1  # 2 orders over 30 days
     assert k["order_call_seconds"]["value"] == 180  # the ordered call: 3 minutes, start to end
     assert k["order_call_seconds"]["change"] is None  # no order calls in the period before
     assert k["dropped_carts"]["value"] == 1 and k["dropped_carts"]["amount"] == 450  # empty carts don't count
@@ -69,7 +68,6 @@ def test_order_call_length_prefers_sarvams_figure_and_skips_calls_without_an_ord
     monkeypatch.setattr(db, "get_client", lambda: fake)
     k = owner_overview.build({"id": "r1", "slug": "fusion"}, days=7, now=NOW)["kpis"]
     assert k["order_call_seconds"]["value"] == round((71 + 120) / 2)
-    assert k["orders_per_day"]["value"] == 0
 
 
 def test_no_order_calls_means_no_length(monkeypatch):
