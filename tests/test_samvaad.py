@@ -1463,3 +1463,66 @@ def test_the_suggestion_says_all_three_means_one_of_each():
                      {"kind": "pairing", "drinks": ["Sweet Lassi"], "sides": ["Butter Naan"], "desserts": [],
                       "promo": None}.items() if name in fields})
     assert "ONE of each dish" in offer.hint and "never a quantity" in offer.hint
+
+
+# ----------------------------------------------------------------- call cost --
+
+PRICING = {"plan": "pay_as_you_go", "label": "Pay as you go", "agent_rate_per_min": 3.5, "telephony_pulse_seconds": 30,
+           "telephony_rate_per_pulse": 0.2, "gst_rate": 0.18, "is_active": True}
+
+
+@pytest.fixture
+def priced(fake):
+    from app.phone import call_cost
+    fake.tables["call_pricing"] = [dict(PRICING)]
+    call_cost.clear_cache()
+    yield fake
+    call_cost.clear_cache()
+
+
+def test_a_finished_phone_call_is_priced_from_its_length(api, priced):
+    tool(api, "view_cart")
+    api.post("/samvaad/end", json={"interaction_id": "call-1", "call_length": 120}, headers=AUTH)
+    call = priced.tables["phone_calls"][0]
+    # The sheet's 2-minute example: 2 x ₹3.50 + 4 pulses x ₹0.20.
+    assert (call["channel"], call["billed_minutes"], call["agent_cost"], call["telephony_pulses"],
+            call["telephony_cost"], call["total_cost"]) == ("phone", 2, 7.0, 4, 0.8, 7.8)
+    assert call["call_seconds"] == 120 and call["pricing"]["agent_rate_per_min"] == 3.5
+    assert call["outcome"] == "abandoned" and call["metrics"] == [{"call_length": 120}]  # the log is saved as before
+
+
+def test_a_browser_call_has_no_telephony_cost(api, priced):
+    tool(api, "view_cart", channel="browser")
+    api.post("/samvaad/end", json={"interaction_id": "call-1", "call_length": 90}, headers=AUTH)
+    call = priced.tables["phone_calls"][0]
+    assert call["channel"] == "browser" and call["telephony_cost"] == 0 and call["total_cost"] == 7.0
+
+
+def test_sarvams_webhook_length_prices_a_call_the_end_tool_left_unpriced(api, priced):
+    tool(api, "view_cart")
+    api.post("/samvaad/end", json={"interaction_id": "call-1"}, headers=AUTH)  # the end tool, no length
+    assert priced.tables["phone_calls"][0].get("total_cost") is None
+    api.post("/samvaad/end", json={"interaction_id": "call-1", "duration": 5}, headers=AUTH)
+    assert priced.tables["phone_calls"][0]["total_cost"] == 3.7
+    # A later webhook doesn't price it again.
+    api.post("/samvaad/end", json={"interaction_id": "call-1", "duration": 600}, headers=AUTH)
+    assert priced.tables["phone_calls"][0]["total_cost"] == 3.7
+
+
+def test_without_rates_the_call_log_is_saved_and_nothing_is_priced(api, fake):
+    from app.phone import call_cost
+    call_cost.clear_cache()  # no call_pricing table: migration 021 not run
+    tool(api, "view_cart")
+    api.post("/samvaad/end", json={"interaction_id": "call-1", "transcript": "hi", "call_length": 120}, headers=AUTH)
+    call = fake.tables["phone_calls"][0]
+    assert call["turns"] == [{"transcript": "hi"}] and call["outcome"] == "abandoned"
+    assert call.get("total_cost") is None
+    call_cost.clear_cache()
+
+
+def test_the_browser_page_gets_the_rates_only_for_a_live_call(api, priced):
+    assert "pricing" not in api.get("/samvaad/browser/cart/call-1").json()
+    tool(api, "view_cart", channel="browser")
+    body = api.get("/samvaad/browser/cart/call-1").json()
+    assert body["pricing"]["agent_rate_per_min"] == 3.5 and body["pricing"]["telephony_pulse_seconds"] == 30
+    assert body["channel"] == "browser"

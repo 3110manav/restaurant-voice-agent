@@ -29,7 +29,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from app.phone import carts, repository
+from app.phone import call_cost, carts, repository
 from app.phone import quantity as quantities
 from app.samvaad.session import SamvaadSession, StoreNotFound, sessions
 
@@ -388,10 +388,28 @@ def _log_ended_call(interaction_id: str, transcript, extra: dict) -> bool:
             except Exception:
                 logger.warning("no restaurant for store %s", call["store_id"])
         save_call_log(call["id"], restaurant_id, interaction_id, call.get("caller"), transcript, extra or None)
+        _price_ended_call(call["id"], interaction_id, extra)
         return True
     except Exception:
         logger.warning("couldn't save the end of call %s", interaction_id, exc_info=True)
         return False
+
+
+def _price_ended_call(call_id: str, interaction_id: str, extra: dict) -> None:
+    """Sarvam's webhook brings the length after the end tool closed the call: price it now, unless the end tool's
+    call_length already did. Its own queries, so a missing migration 021 only skips the price."""
+    from app.samvaad.session import save_call_cost
+
+    seconds = call_cost.length_from(extra)
+    if seconds is None:
+        return
+    try:
+        rows = repository._c().table("phone_calls").select("total_cost,channel").eq("id", call_id).limit(1).execute().data
+    except Exception:
+        logger.info("couldn't read the cost of call %s (migration 021 not run?)", interaction_id)
+        return
+    if rows and rows[0].get("total_cost") is None:
+        save_call_cost(call_id, interaction_id, seconds, rows[0].get("channel"))
 
 
 # ------------------------------------------------------------- browser side --
@@ -429,9 +447,12 @@ def browser_cart(interaction_id: str) -> dict:
     if session is None:
         return {"active": False, "cart": [], "cart_summary": "empty", "cart_total": "₹0", "order_placed": False,
                 "tools": []}
+    # The active rates from call_pricing, so the page shows the cost the call is running up. Only for a live call,
+    # which only that browser knows the id of: the rates are not handed to anyone who asks.
+    pricing = call_cost.active_pricing()
     with session.lock:
         return {"active": True, "store_name": session.store["name"], **session.snapshot(),
-                "tools": list(session.tool_log)}
+                "tools": list(session.tool_log), "pricing": pricing, "channel": session.channel}
 
 
 @router.get("/browser/orgs/{org_id}/workspaces/{workspace_id}/apps/{app_id}/url")
