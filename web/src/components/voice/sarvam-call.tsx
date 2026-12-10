@@ -55,17 +55,38 @@ interface CallVersion {
   asked_version: number | null; // null: none pinned, so Sarvam used its latest committed version
 }
 
+// The active plan's rates, from the call_pricing table (migration 021). Never hard-coded here: a price change is an
+// edit to that table.
+interface Pricing {
+  plan: string;
+  label: string;
+  agent_rate_per_min: number;
+  telephony_pulse_seconds: number;
+  telephony_rate_per_pulse: number;
+  gst_rate: number;
+}
+
 interface LiveCart {
   active: boolean;
   cart: CartLine[];
   cart_total: string;
   order_placed: boolean;
   tools?: ToolCall[];
+  pricing?: Pricing | null;
 }
 
-// Sarvam Voice Agents, pay as you go: ₹3.50 a minute for the agent, browser or phone (Dec 2026 price list).
-// Phone calls add telephony on top; the browser has none. An estimate only: Sarvam's dashboard has the bill.
-const RUPEES_PER_MINUTE = 3.5;
+// What a call this long costs, the same sums as the backend (app/phone/call_cost.py) and the Call Cost Calculator
+// sheet: every started minute for the agent, every started pulse for telephony. GST not included.
+function callCost(seconds: number, p: Pricing) {
+  const s = Math.max(seconds, 0);
+  const minutes = Math.ceil(s / 60);
+  const pulses = Math.ceil(s / p.telephony_pulse_seconds);
+  const agent = Math.round(minutes * p.agent_rate_per_min * 100) / 100;
+  const telephony = Math.round(pulses * p.telephony_rate_per_pulse * 100) / 100;
+  return { minutes, pulses, agent, telephony, total: Math.round((agent + telephony) * 100) / 100 };
+}
+
+const paise = (n: number) => `₹${n.toFixed(2)}`;
 
 function clock(seconds: number): string {
   const m = Math.floor(seconds / 60);
@@ -102,11 +123,44 @@ const STATUS: Record<string, string> = {
 };
 
 function micError(error: unknown): string {
-  const name = error instanceof Error ? error.name : "";
-  if (name === "NotAllowedError") return "Microphone access was blocked. Allow it in the browser and try again.";
-  if (name === "NotFoundError") return "No microphone was found.";
-  if (name === "NotReadableError") return "The microphone is being used by another app.";
+  // Only the browser's own microphone errors (DOMException) mean the mic; Sarvam's SDK also throws a "NotFoundError"
+  // when the agent can't be found, which isn't a microphone problem.
+  if (typeof DOMException !== "undefined" && error instanceof DOMException) {
+    if (error.name === "NotAllowedError") return "Microphone access was blocked. Allow it in the browser and try again.";
+    if (error.name === "NotFoundError") return "No microphone was found.";
+    if (error.name === "NotReadableError") return "The microphone is being used by another app.";
+  }
+  if (error instanceof Error && error.name === "NotFoundError") {
+    return `Sarvam couldn't find this agent (${error.message || "not found"}). Check SARVAM_APP_ID and that the agent has a committed version.`;
+  }
   return error instanceof Error ? error.message : "Couldn't start the call.";
+}
+
+// Where the call's cost comes from. This page makes browser calls, which have no phone line, so their cost is the
+// agent minutes alone. Below that, what the same minutes would cost on a phone call (agent + telephony pulses), the bill
+// a real restaurant call runs up.
+function CostBreakdown({ seconds, pricing }: { seconds: number; pricing: Pricing }) {
+  const c = callCost(seconds, pricing);
+  return (
+    <dl className="grid grid-cols-[auto_auto] gap-x-4 gap-y-0.5 text-xs tabular-nums text-muted-foreground">
+      <dt>Agent ({pricing.label})</dt>
+      <dd className="text-right">
+        {c.minutes} min × {paise(pricing.agent_rate_per_min)} = <span className="text-foreground">{paise(c.agent)}</span>
+      </dd>
+      <dt className="font-medium text-foreground">This browser call</dt>
+      <dd className="text-right font-medium text-foreground">{paise(c.agent)}</dd>
+
+      <dt className="col-span-2 mt-2 border-t pt-1.5 text-[11px] uppercase tracking-wide">If this were a phone call</dt>
+      <dt>+ Telephony</dt>
+      <dd className="text-right">
+        {c.pulses} × {pricing.telephony_pulse_seconds}s pulse × {paise(pricing.telephony_rate_per_pulse)} ={" "}
+        {paise(c.telephony)}
+      </dd>
+      <dt>Phone call total</dt>
+      <dd className="text-right">{paise(c.total)}</dd>
+      <dt className="col-span-2 mt-1 text-[11px]">Every started minute and pulse is billed. GST not included.</dt>
+    </dl>
+  );
 }
 
 function rupees(amount: number): string {
@@ -125,6 +179,8 @@ export function SarvamCall() {
   // When the call connected, and how long it has run (kept after hanging up, so the last call's length shows).
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const [seconds, setSeconds] = useState(0);
+  // The rates the backend sent with the live cart, kept after hanging up so the last call's cost stays on screen.
+  const [pricing, setPricing] = useState<Pricing | null>(null);
   const [callVersion, setCallVersion] = useState<CallVersion | null>(null);
   const agentRef = useRef<ConversationAgent | null>(null);
   const transcriptRef = useRef<HTMLDivElement | null>(null);
@@ -182,7 +238,11 @@ export function SarvamCall() {
       if (!id) return;
       try {
         const response = await fetch(`/api/sarvam/cart/${encodeURIComponent(id)}`, { cache: "no-store" });
-        if (response.ok) setCart(await response.json());
+        if (response.ok) {
+          const data: LiveCart = await response.json();
+          setCart(data);
+          if (data.pricing) setPricing(data.pricing);
+        }
       } catch {
         /* the next tick tries again */
       }
@@ -197,6 +257,7 @@ export function SarvamCall() {
     setCart(null);
     setStartedAt(null);
     setSeconds(0);
+    setPricing(null);
     setCallVersion(null);
     setState(AgentState.CONNECTING);
     const userIdentifier = `web-${crypto.randomUUID()}`;
@@ -298,15 +359,20 @@ export function SarvamCall() {
         <AgentOrb className="size-40" state={ORB[state] ?? "idle"} />
         <p className="text-sm text-muted-foreground" aria-live="polite">{STATUS[state] ?? state}</p>
         {startedAt !== null && (
-          <div className="flex items-center gap-3 rounded-full border px-4 py-1.5 text-sm tabular-nums">
-            <span className="flex items-center gap-1.5 font-medium">
-              <Clock className="size-3.5" />
-              {clock(seconds)}
-              {!inCall && <span className="font-normal text-muted-foreground">(ended)</span>}
-            </span>
-            <span className="text-muted-foreground" title={`Estimate at ₹${RUPEES_PER_MINUTE}/min; Sarvam's dashboard has the real bill`}>
-              ≈ ₹{((Math.max(seconds, 1) / 60) * RUPEES_PER_MINUTE).toFixed(2)}
-            </span>
+          <div className="flex flex-col items-center gap-1.5">
+            <div className="flex items-center gap-3 rounded-full border px-4 py-1.5 text-sm tabular-nums">
+              <span className="flex items-center gap-1.5 font-medium">
+                <Clock className="size-3.5" />
+                {clock(seconds)}
+                {!inCall && <span className="font-normal text-muted-foreground">(ended)</span>}
+              </span>
+              {pricing ? (
+                <span className="font-semibold">{paise(callCost(seconds, pricing).agent)}</span>
+              ) : (
+                <span className="text-muted-foreground">cost: waiting for rates</span>
+              )}
+            </div>
+            {pricing && <CostBreakdown seconds={seconds} pricing={pricing} />}
           </div>
         )}
         {callVersion && (

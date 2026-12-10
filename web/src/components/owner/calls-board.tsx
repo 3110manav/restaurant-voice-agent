@@ -3,7 +3,7 @@
 import { useCallback, useState } from "react";
 
 import { usePolling } from "@/components/owner/activity-tabs";
-import { CallTranscript } from "@/components/owner/call-transcript";
+import { CallTranscript, callLength } from "@/components/owner/call-transcript";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -203,7 +203,9 @@ export function CallsBoardView({
 }) {
   const orders = (data?.orders ?? []).filter((o) => SHOW_TABLE_ORDERS || o.channel !== "table");
   const [reading, setReading] = useState<BoardOrder | null>(null);
-  const [transcript, setTranscript] = useState<{ callId: string; lines: TranscriptLine[] } | { callId: string; error: string } | null>(null);
+  const [transcript, setTranscript] = useState<
+    { callId: string; lines: TranscriptLine[]; seconds: number | null } | { callId: string; error: string } | null
+  >(null);
 
   async function readCall(order: BoardOrder) {
     if (!order.call || !restaurantId) return;
@@ -212,7 +214,7 @@ export function CallsBoardView({
     const callId = order.call.id;
     try {
       const call = await fetchCallDetail(restaurantId, callId);
-      setTranscript({ callId, lines: call.transcript });
+      setTranscript({ callId, lines: call.transcript, seconds: call.seconds });
     } catch (err) {
       setTranscript({ callId, error: (err as Error).message });
     }
@@ -309,7 +311,13 @@ export function CallsBoardView({
                 ) : "error" in transcript ? (
                   <p className="text-sm text-destructive">{transcript.error}</p>
                 ) : (
-                  <CallTranscript lines={transcript.lines} />
+                  <>
+                    <p className="mb-3 text-sm">
+                      <span className="text-muted-foreground">Call length:</span>{" "}
+                      <span className="font-medium">{callLength(transcript.seconds)}</span>
+                    </p>
+                    <CallTranscript lines={transcript.lines} />
+                  </>
                 )}
               </div>
             </>

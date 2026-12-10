@@ -11,6 +11,7 @@ import { useOwnerSession } from "@/components/owner/use-owner-session";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isHexColor, readableOn } from "@/lib/brand";
+import { guestPageUrl } from "@/lib/merchant-host";
 import {
   AuthRequiredError,
   createRestaurant,
@@ -141,7 +142,7 @@ function RestaurantCard({ r }: { r: OwnerRestaurant }) {
           Open dashboard <ArrowRight className="size-4" aria-hidden="true" />
         </Link>
         <Link
-          href={`/r/${r.slug}`}
+          href={guestPageUrl(r.slug, { rootDomain: process.env.NEXT_PUBLIC_MERCHANT_DOMAIN })}
           target="_blank"
           className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line px-4 text-sm font-semibold text-ink transition-colors hover:bg-ivory focus-visible:ring-2 focus-visible:ring-saffron-deep focus-visible:outline-none"
         >

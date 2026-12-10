@@ -47,7 +47,7 @@ def build(restaurant: dict, days: int = 30, now: datetime | None = None) -> dict
     ]
     stores = [s["id"] for s in client.table("phone_stores").select("id").eq("restaurant_slug", restaurant["slug"]).execute().data]
     calls = (
-        client.table("phone_calls").select("id, outcome, started_at, ended_at").in_("store_id", stores)
+        client.table("phone_calls").select("id, outcome, started_at, ended_at, metrics").in_("store_id", stores)
         .gte("started_at", prev_start.isoformat()).execute().data
         if stores else []
     )
@@ -77,6 +77,25 @@ def build(restaurant: dict, days: int = 30, now: datetime | None = None) -> dict
             if c.get("started_at") and c.get("ended_at"):
                 total += max((_at(c["ended_at"]) - _at(c["started_at"])).total_seconds(), 0)
         return round(total / 60, 1)
+
+    def order_call_seconds(rows):
+        """How long a call that ended in an order lasts, on average: Sarvam's own call length when it sent one,
+        else start to end. None without such calls."""
+        lengths = []
+        for c in rows:
+            if c.get("outcome") != "ordered":
+                continue
+            length = next((m.get(k) for m in c.get("metrics") or [] if isinstance(m, dict)
+                           for k in ("call_length", "duration") if m.get(k) not in (None, "")), None)
+            try:
+                length = float(length) if length is not None else None
+            except (TypeError, ValueError):
+                length = None
+            if length is None and c.get("started_at") and c.get("ended_at"):
+                length = max((_at(c["ended_at"]) - _at(c["started_at"])).total_seconds(), 0)
+            if length is not None:
+                lengths.append(length)
+        return round(sum(lengths) / len(lengths)) if lengths else None
 
     def dropped(rows):
         hits = [c for c in rows if c["status"] in _DROPPED and (c.get("closed_reason") or "") != "empty"]
@@ -125,6 +144,11 @@ def build(restaurant: dict, days: int = 30, now: datetime | None = None) -> dict
             "value": round(revenue(cur_orders) / len(cur_orders), 2) if cur_orders else 0,
             "change": _pct_change(revenue(cur_orders) / len(cur_orders) if cur_orders else 0,
                                   revenue(prev_orders) / len(prev_orders) if prev_orders else 0),
+        },
+        "order_call_seconds": {
+            "value": order_call_seconds(cur_calls),
+            "change": _pct_change(order_call_seconds(cur_calls) or 0, order_call_seconds(prev_calls) or 0)
+            if order_call_seconds(prev_calls) else None,
         },
         "calls": {"value": len(cur_calls), "change": _pct_change(len(cur_calls), len(prev_calls))},
         "conversion": {"value": conversion,

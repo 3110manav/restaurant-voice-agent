@@ -32,7 +32,7 @@ from app.customers import returning
 from app.customers.phone import normalize_phone
 from app.menu import repository as menu_repository
 from app.menu.snapshot import _norm, _sound
-from app.phone import carts, hours, numbers, repository
+from app.phone import call_cost, carts, hours, numbers, repository
 from app.phone.call import _menu_and_restaurant, is_database_store
 from app.phone.ordering import PhoneOrder
 
@@ -238,6 +238,11 @@ class SamvaadSession:
                 repository.update_call(self.call_id, called_number=self.called_number)
             except Exception:
                 logger.info("couldn't record the dialled number of call %s", self.interaction_id)
+        if self.call_id:
+            try:  # phone or browser, so the call is priced right even if only Sarvam's webhook ends it (migration 021)
+                repository.update_call(self.call_id, channel=self.channel)
+            except Exception:
+                logger.info("couldn't record the channel of call %s", self.interaction_id)
         self.order = PhoneOrder(
             self.store, numbers.canonical(self.caller), persona,
             call_id=self.call_id, restaurant_id=restaurant_id, session_id=f"samvaad:{self.interaction_id}",
@@ -1101,6 +1106,21 @@ class SamvaadSession:
             fields["end_reason"] = str(extra["end_reason"])[:100]
         save_call_log(self.call_id, self.restaurant_id, self.interaction_id, self.caller, transcript, extra, fields,
                       self.language)
+        save_call_cost(self.call_id, self.interaction_id, call_cost.length_from(extra), self.channel)
+
+
+def save_call_cost(call_id: str, interaction_id: str, seconds, channel: str | None) -> bool:
+    """The call's cost from its length and the active rates (app/phone/call_cost.py), on its phone_calls row. Its own
+    update, so a missing migration or price table never stops the transcript and outcome from being saved."""
+    try:
+        fields = call_cost.call_fields(seconds, channel)
+        if fields is None:
+            return False
+        repository.update_call(call_id, **fields)
+        return True
+    except Exception:
+        logger.warning("couldn't save the cost of Samvaad call %s", interaction_id, exc_info=True)
+        return False
 
 
 def save_call_log(call_id: str, restaurant_id: str | None, interaction_id: str, caller: str | None, transcript=None,

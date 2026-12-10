@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { usePolling } from "@/components/owner/activity-tabs";
-import { CallTranscript } from "@/components/owner/call-transcript";
+import { CallTranscript, callLength } from "@/components/owner/call-transcript";
 import { Pager } from "@/components/owner/support-tab";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,11 +47,7 @@ const clock = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour:
 const longDay = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", timeZone: IST });
 
-function length(seconds: number | null): string {
-  if (seconds == null) return "—";
-  const s = Math.round(seconds);
-  return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60 ? `${s % 60} s` : ""}`.trim();
-}
+const length = callLength;
 
 /** "Ritvik Doshi", or what kind of caller this was when there is no name. */
 function callerName(caller: CallCaller): string {
@@ -65,6 +61,9 @@ function callerNumber(caller: CallCaller): string {
   if (caller.source === "given") return `${caller.phone} (number given, no caller ID)`;
   return "No caller ID (browser test bed)";
 }
+
+// A call's cost to Sarthi, in rupees and paise (₹7.80). Only Sarthi HQ ever receives it.
+const paise = (n: number) => `₹${n.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
 function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
   return (
@@ -130,7 +129,7 @@ export function CallLogTab({ restaurantId }: { restaurantId: string }) {
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className={cn("grid grid-cols-2 gap-3", totals?.cost ? "md:grid-cols-6" : "md:grid-cols-5")}>
         <Stat
           label="Calls"
           value={totals ? String(totals.calls) : "—"}
@@ -144,6 +143,13 @@ export function CallLogTab({ restaurantId }: { restaurantId: string }) {
           value={totals ? length(totals.average_seconds) : "—"}
           hint={totals ? `${totals.total_minutes} min in all` : undefined}
         />
+        {totals?.cost && (
+          <Stat
+            label="Call cost (Sarthi HQ)"
+            value={paise(totals.cost.total)}
+            hint={`${totals.cost.priced_calls} priced call${totals.cost.priced_calls === 1 ? "" : "s"} · excl. GST`}
+          />
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -206,6 +212,7 @@ function CallRow({ call, active, onPick }: { call: CallLogRow; active: boolean; 
       <span className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
         <span>
           {clock(call.started_at)} · {length(call.seconds)}
+          {call.cost ? ` · ${paise(call.cost.total)}` : ""}
         </span>
         <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium", OUTCOME_STYLE[call.outcome])}>{call.outcome_label}</span>
       </span>
@@ -299,6 +306,16 @@ function CallPanel({ restaurantId, callId }: { restaurantId: string; callId: str
           {length(call.seconds)}
           {call.turns ? ` · the guest spoke ${call.turns} time${call.turns > 1 ? "s" : ""}` : ""}
         </p>
+        {call.cost && (
+          <p className="text-xs text-muted-foreground" title="What this call cost Sarthi. Visible to Sarthi HQ only.">
+            Cost to Sarthi: agent {paise(call.cost.agent)}
+            {call.cost.minutes != null ? ` (${call.cost.minutes} min)` : ""}
+            {" + "}telephony {paise(call.cost.telephony)}
+            {call.cost.channel === "browser" ? " (browser call)" : call.cost.pulses != null ? ` (${call.cost.pulses} pulses)` : ""}
+            {" = "}
+            <span className="font-medium text-foreground">{paise(call.cost.total)}</span> · excl. GST
+          </p>
+        )}
         {failed && <p className="text-sm text-destructive">{failed}</p>}
       </header>
 

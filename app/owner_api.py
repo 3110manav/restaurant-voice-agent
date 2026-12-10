@@ -177,6 +177,14 @@ def _check_restaurant_fields(fields: dict) -> None:
         raise HTTPException(status_code=422, detail="Table time before Sarthi must be 1 to 600 minutes")
 
 
+# Our own subdomains of the merchant domain (web/src/lib/merchant-host.ts keeps the same list): a new restaurant
+# never gets one as its slug, because <slug>.sarthivoice.in is its guest page. It gets "-2" etc. instead.
+RESERVED_SLUGS = frozenset({
+    "www", "dev", "api", "api-dev", "app", "admin", "owner", "hq", "mail", "email", "status", "docs", "help",
+    "support", "blog", "staging", "test", "demo", "static", "assets", "cdn",
+})
+
+
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return slug[:48] or "restaurant"
@@ -223,7 +231,7 @@ def create_restaurant(body: RestaurantIn, user_id: str = Depends(current_user_id
     restaurant = None
     for attempt in range(1, 8):
         slug = base if attempt == 1 else f"{base}-{attempt}"
-        if repository.get_restaurant_by_slug(slug):
+        if slug in RESERVED_SLUGS or repository.get_restaurant_by_slug(slug):
             continue
         restaurant = repository.create_restaurant(user_id, name, slug, (body.cuisine or "").strip() or None)
         break
@@ -540,7 +548,9 @@ def calls_of_day(restaurant_id: str, day: str | None = None, outcome: str = "all
     restaurant = _restaurant_for(user_id, restaurant_id, editor=True)
     if day and call_log.parse_day(day) is None:
         raise HTTPException(status_code=422, detail="day must look like 2026-11-28")
-    return call_log.list_day(restaurant, call_log.parse_day(day), outcome, page)
+    result = call_log.list_day(restaurant, call_log.parse_day(day), outcome, page)
+    # What each call cost Sarthi is confidential: only Sarthi HQ sees it, never the restaurant's own people.
+    return call_log.with_costs(restaurant, result) if restaurant.get("role") == "hq" else result
 
 
 @router.get("/restaurants/{restaurant_id}/calls/{call_id}")
@@ -550,7 +560,7 @@ def call_detail(restaurant_id: str, call_id: str, user_id: str = Depends(current
     row = call_log.detail(restaurant, call_id)
     if row is None:
         raise HTTPException(status_code=404, detail="No such call")
-    return row
+    return call_log.call_with_cost(row) if restaurant.get("role") == "hq" else row
 
 
 @router.get("/restaurants/{restaurant_id}/calls/{call_id}/phone")
