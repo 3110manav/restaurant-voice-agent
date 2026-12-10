@@ -52,6 +52,7 @@ def _short_address(address: str) -> str:
 
 def _line_text(line: dict) -> str:
     return (f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "")
+            + (" + " + ", ".join(a["name"] for a in line["addons"]) if line.get("addons") else "")
             + (f" ({line['note']})" if line.get("note") else ""))
 
 
@@ -121,6 +122,10 @@ class PhoneOrder:
         self.heard_number: str | None = None
         self.heard_requests: str | None = None
         self.order_id: str | None = None
+        self.payment_ref: str | None = None  # the placed order's short reference, as the guest's bill shows it
+        # Orders already placed earlier in this call (QA TC-10-11: "one more order, for my office"), oldest first, as
+        # (order id, reference). The current order is order_id; these stay placed and are never touched again.
+        self.placed_orders: list[tuple[str, str]] = []
         self.callback_reason: str | None = None
         # Who this is, for the owner's dashboard. The caller ID from the phone network is verified; a number the
         # guest only told us is not (the caller of a browser demo is never verified, see SamvaadSession).
@@ -145,6 +150,9 @@ class PhoneOrder:
         self.whatsapp_asked = False
         self.total_unconfirmed = False  # the call transcript never had the total in it (see SamvaadSession.place)
         self.ticket_id: str | None = None  # the support ticket a call back opened (owner's Callbacks tab)
+        # The live menu (LiveMenu or StoreCatalog), so stock is checked again before the order is read back and before
+        # it is placed: a dish the kitchen switched off mid-call never reaches the POS (QA TC-06-05). None skips it.
+        self.menu = None
 
     @property
     def takes_upi(self) -> bool:
@@ -423,7 +431,51 @@ class PhoneOrder:
         en.append(f"Now {p['total_en'][0].lower()}{p['total_en'][1:]}" if en else p["total_en"])
         return "। ".join(hi) + f"। {ask_hi}", ". ".join(en) + f". {ask_en}"
 
+    def _drop_sold_out(self) -> list[str]:
+        """Take off the cart the dishes the kitchen switched off (or removed) since they were added, and return their
+        names. A menu that can't be read never blocks an order: the dishes stay and the POS has the last word."""
+        if self.menu is None or not self.cart:
+            return []
+        try:
+            gone = [line for line in self.cart
+                    if (dish := self.menu.get(line["id"])) is None or dish.get("is_available") is False]
+        except Exception:
+            logger.warning("couldn't re-check stock for call %s", self.call_id, exc_info=True)
+            return []
+        if not gone:
+            return []
+        keys = {(line["id"], line.get("variant")) for line in gone}
+        for line in gone:
+            self.cart.remove(line)
+        if self.heard_cart is not None:
+            # Said once, in the sorry line: the changed read-back that follows doesn't say "removed" again.
+            self.heard_cart = [line for line in self.heard_cart if (line.get("id"), line.get("variant")) not in keys]
+        self.read_back = None  # the guest heard an order with these in it: they hear it again without them
+        return list(dict.fromkeys(line["name"] for line in gone))
+
+    def _sold_out_reply(self, names: list[str]) -> str:
+        """What the guest hears when dishes ran out mid-call: sorry, then the order read back without them."""
+        joined = ", ".join(names)
+        sorry_hi = f"माफ़ कीजिए, {joined} अभी-अभी ख़त्म हो गया है, इसलिए हटा दिया है।"
+        sorry_en = f"Sorry, {joined} has just run out, so I've taken it off."
+        note = (f"SOLD OUT, taken off the cart: {joined}. The kitchen switched it off during the call. Never say it "
+                "was added or will come. If the guest wants something instead, find a similar dish with search_menu.")
+        if not self.cart:
+            self._say(f"{sorry_hi} आप इसकी जगह कुछ और लेना चाहेंगे?", f"{sorry_en} Would you like something else instead?")
+            return f"{note} The cart is now empty. Say exactly this to the guest: {self.spoken}"
+        result = self.prepare_read_back()
+        if self.spoken is None:
+            self._say(sorry_hi, sorry_en)
+            return f"{note} Tell the guest exactly this first: {self.spoken} Then: {result}"
+        self.spoken = f"{sorry_hi if self.language == 'hi' else sorry_en} {self.spoken}"
+        if self.read_back_words is not None and self.read_back is not None:
+            self.read_back_words = self.spoken
+        return f"{note} Read back to the customer: {self.spoken} Only call checkout after they say yes in their next message."
+
     def prepare_read_back(self) -> str:
+        sold_out = self._drop_sold_out()
+        if sold_out:
+            return self._sold_out_reply(sold_out)
         blocker = self._blocker()
         if blocker == _CONTACT:
             return self._ask_contact()
@@ -475,6 +527,31 @@ class PhoneOrder:
         self.read_back_words, self.read_back_details = self.spoken, self._details()
         return f"Read back to the customer: {self.spoken} Only call checkout after they say yes in their next message."
 
+    def start_new_order(self) -> str | None:
+        """After an order is placed, the guest asks for more in the same call: a second, separate order starts (QA
+        TC-10-11). The placed order stays as it is, already with the kitchen. The new one starts with an empty cart
+        and goes through everything again: its own read-back with the full order, its own yes, total and bill. Who is
+        ordering, where it goes and the bill's number carry over, and are read back for the guest to confirm.
+        Returns the placed order's reference, or None when nothing was placed yet."""
+        if not self.order_id:
+            return None
+        ref = self.payment_ref or self.order_id[:8]
+        self.placed_orders.append((self.order_id, ref))
+        self.cart.clear()  # in place: the agent's tools share this list
+        self.order_id = self.payment_ref = None
+        self.read_back, self.read_back_turn = None, -1
+        self.read_back_words = self.read_back_details = self.read_back_full = None
+        self.heard_cart = self.heard_where = self.heard_number = self.heard_requests = None
+        self.special_requests = []
+        self.total_unconfirmed = False
+        self.spoken = None
+        return ref
+
+    @property
+    def ordered_in_call(self) -> bool:
+        """At least one order was placed on this call (the current one, or one before it)."""
+        return bool(self.order_id or self.placed_orders)
+
     def _bill_line(self) -> tuple[str, str]:
         """Where the bill goes: "this number" for the number they're calling from (no digits read out), a number the
         guest told us in full, digit by digit, to catch a number misheard."""
@@ -490,6 +567,11 @@ class PhoneOrder:
         if self.order_id:
             self._say("ऑर्डर पक्का हो चुका है। बिल व्हाट्सएप पर आ जाएगा। धन्यवाद!", "Your order is already placed, and the bill will come on WhatsApp. Thank you!")
             return "Order placed already."
+        sold_out = self._drop_sold_out()
+        if sold_out:
+            # Ran out after the read-back: never placed with a dish the kitchen can't make. The guest hears the order
+            # again without it and says yes again.
+            return f"Order not placed yet. {self._sold_out_reply(sold_out)}"
         blocker = self._blocker()
         if blocker:
             self._ask_for_whatsapp(blocker)
@@ -519,7 +601,9 @@ class PhoneOrder:
             "channel": "call",
             "special_requests": self.special_text() or None,
             "order_type": self.order_type,
-            "address": self.address if self.order_type == "delivery" else None,
+            # In English letters, as the bill shows it: the dashboard and Petpooja's KOT got "साई दर्शन, बोरीवली" when
+            # speech-to-text wrote the address in Hindi script (QA TC-17-06). An English address is kept as it is.
+            "address": messages.english(self.address) if self.order_type == "delivery" else None,
             "language": self.language,
             "payment_ref": _payment_ref(),
             "payment_mode": "upi_first" if self.pay_first else "cod",
@@ -562,6 +646,7 @@ class PhoneOrder:
             )
             return "The order could NOT be saved because of a system problem. The store will call them back."
         self.order_id = order["id"]
+        self.payment_ref = order["payment_ref"]
         try:  # not in place_phone_order's columns: saved right after it
             repository.set_order_fields(order["id"], {"payment_mode": order["payment_mode"]})
         except Exception:

@@ -25,13 +25,14 @@ from datetime import datetime, timedelta, timezone
 from app.agent import promotions
 from app.agent.salesflow import HINT_PREFIX, SalesState, dessert_offer
 from app import agent_config
-from app.agent.tools import build_tools
+from app.agent.tools import _pick_variant, add_item_to_cart, build_tools
 from app.currency import format_price
 from app.customers import repository as customers
 from app.customers import returning
 from app.customers.phone import normalize_phone
 from app.menu import repository as menu_repository
 from app.menu.snapshot import _norm, _sound
+from app.phone import addons as dish_addons
 from app.phone import call_cost, carts, hours, numbers, repository
 from app.phone.call import _menu_and_restaurant, is_database_store
 from app.phone.ordering import PhoneOrder
@@ -226,6 +227,8 @@ class SamvaadSession:
         self._pending: dict | None = None
         self._held: list[dict] = []
         self.sales = SalesState(settings=promotions.settings(getattr(self.menu, "restaurant", None)))
+        # Each dish's Petpooja add-ons (a choice like Dry / Gravy, or a paid extra), read once per call (QA TC-07-04)
+        self.addons = dish_addons.load(restaurant_id)
         persona = _PERSONA[self.store["business_type"]]
         try:
             self.call_id = repository.start_call(
@@ -248,6 +251,7 @@ class SamvaadSession:
             call_id=self.call_id, restaurant_id=restaurant_id, session_id=f"samvaad:{self.interaction_id}",
         )
         self.order.language = self.language
+        self.order.menu = self.menu  # stock is checked again at the read-back and at checkout (QA TC-06-05)
         # A browser demo's "caller" is whatever the page said; only a phone call's comes from the network.
         self.order.caller_verified = bool(numbers.canonical(self.caller)) and self.channel == "phone"
         self.order.collect_contact = True  # name and the bill's number in one question, so one read-back is enough
@@ -374,7 +378,7 @@ class SamvaadSession:
             "address": self.order.address or None,
             "special_requests": self.order.special_text() or None,
             "status": status,
-            "order_id": self.order.order_id,
+            "order_id": self.order.order_id or (self.order.placed_orders[-1][0] if self.order.placed_orders else None),
             "closed_at": repository.now_iso() if ordered else None,
             "closed_reason": "ordered" if ordered else None,
             "last_activity_at": repository.now_iso(),
@@ -383,10 +387,11 @@ class SamvaadSession:
     def _persist(self, status: str | None = None) -> None:
         """Save the cart (off the call's path) unless nothing changed. `status` is for the end of a call;
         otherwise a cart is 'ordered' once the order exists and 'open' until then."""
-        if not (self.cart or self.order.special_requests or self.order.order_id):
+        if not (self.cart or self.order.special_requests or self.order.ordered_in_call):
             return  # nothing worth keeping yet
         self._ensure_customer()
-        row = self._cart_row(status or ("ordered" if self.order.order_id else "open"))
+        # A call that placed an order stays "ordered" while a second order is taken: its cart is never a dropped one.
+        row = self._cart_row(status or ("ordered" if self.order.ordered_in_call else "open"))
         key = json.dumps({k: v for k, v in row.items() if k != "last_activity_at"}, sort_keys=True, default=str)
         now = time.monotonic()
         if key != self._cart_key or now - self._cart_saved_at >= CART_REFRESH_SECONDS:
@@ -620,9 +625,28 @@ class SamvaadSession:
         self.order.spoken = hindi if self.language == "hi" else english
         return "NOT ADDED: the store is closed now, so no order can be taken. Do not take the order."
 
+    def _refuse_not_sold(self, asked: str) -> dict | None:
+        """A guest asking about a drink or line a phone order never sells hears why (QA TC-06-07, TC-06-08)."""
+        not_sold = getattr(self.menu, "not_sold", None)
+        why = not_sold(asked) if not_sold and asked.strip() else None
+        if not why:
+            return None
+        if why == "alcohol":
+            self.order._say("माफ़ कीजिए, फ़ोन पर शराब या बियर का ऑर्डर नहीं लेते। कोई मॉकटेल या कोल्ड ड्रिंक लेंगे?",
+                            "Sorry, we don't take orders for alcohol on the phone. Would you like a mocktail or a soft drink?")
+        else:
+            self.order._say(f"माफ़ कीजिए, {asked} फ़ोन ऑर्डर में नहीं मिलता। और कुछ लेंगे?",
+                            f"Sorry, {asked} isn't available on phone orders. Anything else?")
+        return self._reply(f"NOT SOLD on a phone order: {asked}. Never add or offer it, and never offer another "
+                           "alcoholic drink.")
+
     def search_menu(self, query: str, language: str | None = None) -> dict:
         self._turn(language)
         result = self._tool("search_menu", {"query": query})
+        if not result.lstrip().startswith("- "):
+            refused = self._refuse_not_sold(query)
+            if refused:
+                return refused
         if result.lstrip().startswith("- "):
             # Samvaad's LLM sometimes searched for a dish the guest ordered and then never added it.
             result += (
@@ -637,7 +661,15 @@ class SamvaadSession:
 
     def item_details(self, name: str, language: str | None = None) -> dict:
         self._turn(language)
-        return self._reply(self._tool("get_item_details", {"name": name}))
+        result = self._tool("get_item_details", {"name": name})
+        if result.startswith("Couldn't find"):
+            return self._refuse_not_sold(name) or self._reply(result)
+        dish = self.menu.find_by_name(name) if self.addons else None
+        extras = self.addons.describe(dish["id"]) if dish else ""
+        if extras:
+            result += (f"\nAdd-ons: {extras}. Prices are already in the bill when added: pass what the guest picks as the "
+                       "note of add_to_cart (for example note \"gravy\" or \"extra cheese\").")
+        return self._reply(result)
 
     def add(self, items: list[dict], language: str | None = None) -> dict:
         self._turn(language)
@@ -667,9 +699,12 @@ class SamvaadSession:
         note = self._repeat_note(repeats, "added")
         if not lines:
             return self._reply(note + (f"\n{self._ask_quantity(unclear)}" if unclear else ""))
+        second = self._start_second_order()
         corrected = self._undo_same_turn_adds(lines)
         before = {(line["id"], line.get("variant")): line["quantity"] for line in self.cart}
-        result = self._not_on_menu(self._tool("add_to_cart", {"items": lines}), before)
+        lines, with_addons, choices = self._add_with_addons(lines)
+        result = "\n".join(filter(None, [with_addons, self._tool("add_to_cart", {"items": lines}) if lines else ""]))
+        result = self._not_on_menu(result, before)
         self._settle_carried(before)
         now = time.monotonic()
         for line in self.cart:
@@ -682,10 +717,93 @@ class SamvaadSession:
             result = (f"CORRECTED: {corrected} was added a moment ago in the same reply; it was replaced by this add, "
                       f"not added to it.\n{result}")
         result = f"{note}\n{result}" if note else result
+        result = f"{second}\n{result}" if second else result
         self._say_cart_count(before)
+        if choices:
+            result += f"\n{self._ask_choice(choices, before)}"
         if unclear:
             result += f"\n{self._ask_quantity(unclear, also_added=True)}"
         return self._reply(result + self._address_hint())
+
+    def _start_second_order(self) -> str:
+        """A dish asked for after the order was placed starts a second order in the same call (QA TC-10-11). Before,
+        checkout answered "order placed already" and the guest's second order was silently lost. Returns the note
+        for the agent, or ''."""
+        ref = self.order.start_new_order()
+        if not ref:
+            return ""
+        self.read_back_at = None
+        self._readback_refused = False
+        self._recent_changes.clear()
+        self._last_adds.clear()
+        self._carried.clear()
+        return (f"NEW ORDER: order {ref} is already placed and stays exactly as it is. This starts a second, separate "
+                "order with its own bill. Take it as usual: when the guest has finished, call read_back_order, and "
+                "checkout only after their yes. Never add these dishes to the first order or say they were.")
+
+    def _add_with_addons(self, lines: list[dict]) -> tuple[list[dict], str, list[tuple]]:
+        """Dishes with Petpooja add-ons are added here (QA TC-07-04); the rest go to the shared add_to_cart as before.
+        What the guest said with the dish (passed as its note) picks the add-ons: "gravy", "mint", "extra cheese".
+        A required choice not yet made holds the dish back, and the guest is asked. Returns (lines for the shared add,
+        this add's result, [(dish, groups still to choose)])."""
+        if not self.addons:
+            return lines, "", []
+        rest, said, choices = [], [], []
+        for line in lines:
+            dish = self.menu.find_by_name(line["name"])
+            variants = (dish or {}).get("variants") or []
+            size = _pick_variant(variants, line["variant"]) if variants else None
+            size_name = size["name"] if size else None
+            if dish is None or (variants and size is None) or not self.addons.for_dish(dish["id"], size_name):
+                rest.append(line)  # not a dish with add-ons, or its size is still to be asked: the shared add's job
+                continue
+            picked, missing, note = self.addons.pick(dish["id"], size_name, line["note"])
+            if missing:
+                choices.append((dish, missing))
+                continue
+            made: list[dict] = []
+            message = add_item_to_cart(made, dish, line["quantity"], size_name, note=note)
+            if not made:
+                said.append(message)  # unavailable, too many...: said as the shared add would say it
+                continue
+            new = made[0]
+            if picked:
+                dish_addons.set_on_line(new, picked)
+            same = next((l for l in self.cart if dish_addons.key(l) == dish_addons.key(new)), None)
+            if same:
+                same["quantity"] += new["quantity"]
+                if new.get("note"):
+                    same["note"] = f"{same['note']}; {new['note']}"[:160] if same.get("note") else new["note"]
+                said.append(f"Updated {self._label(same)} + {dish_addons.label(same)} to {same['quantity']} in the cart."
+                            if same.get("addons") else f"Updated {self._label(same)} to {same['quantity']} in the cart.")
+            else:
+                self.cart.append(new)
+                extra = f" + {dish_addons.label(new)}" if new.get("addons") else ""
+                said.append(f"Added {new['quantity']} x {self._label(new)}{extra} to the cart.")
+        return rest, "\n".join(said), choices
+
+    def _ask_choice(self, choices: list[tuple], before: dict) -> str:
+        """Exact words asking for a dish's required choice ("Veg Manchurian dry, semi gravy ya gravy?"), after saying
+        what did go in."""
+        asks_hi, asks_en, notes = [], [], []
+        for dish, groups in choices:
+            for group in groups:
+                options = [a["name"] for a in group["items"]]
+                asks_hi.append(f"{dish['name']} {', '.join(options[:-1])} या {options[-1]}?" if len(options) > 1
+                               else f"{dish['name']} {options[0]}?")
+                asks_en.append(f"Would you like the {dish['name']} {', '.join(options[:-1])} or {options[-1]}?"
+                               if len(options) > 1 else f"{dish['name']} {options[0]}?")
+                notes.append(f"{dish['name']} ({group['name'].rstrip(':')}: {', '.join(options)})")
+        ask = " ".join(asks_hi) if self.language == "hi" else " ".join(asks_en)
+        if self.order.spoken:
+            self.order.spoken = f"{self.order.spoken.removesuffix(' और कुछ?').removesuffix(' Anything else?')} {ask}"
+        else:
+            added = [line for line in self.cart if line["quantity"] > before.get((line["id"], line.get("variant")), 0)]
+            done = ", ".join(f"{line['quantity']} {self._label(line)}" for line in added)
+            lead = (f"{done} जोड़ दिया। " if self.language == "hi" else f"I've added {done}. ") if done else ""
+            self.order.spoken = lead + ask
+        return (f"NOT ADDED yet, a choice is needed: {'; '.join(notes)}. Ask the guest which one, then call add_to_cart "
+                "for that dish again with their choice as the note (for example note \"gravy\").")
 
     @staticmethod
     def _label(line: dict) -> str:
@@ -825,6 +943,12 @@ class SamvaadSession:
                 kept.append(line)
         if not missing:
             return result
+        # Alcohol and billing lines are on the POS menu but never sold on a call: the guest hears why, not "not on
+        # our menu" (QA TC-06-07, TC-06-08).
+        not_sold = getattr(self.menu, "not_sold", None)
+        refused = {name: not_sold(name) for name in missing} if not_sold else {}
+        refused = {name: why for name, why in refused.items() if why}
+        missing = [name for name in missing if name not in refused]
         added = [
             f"{line['quantity'] - before.get((line['id'], line.get('variant')), 0)} {line['name']}"
             + (f" {line['variant']}" if line.get("variant") else "")
@@ -844,22 +968,63 @@ class SamvaadSession:
             for dish in close:
                 if dish["name"] not in alternatives and len(alternatives) < 2:
                     alternatives.append(dish["name"])
-        names = ", ".join(missing)
-        if self.language == "hi":
-            words = (f"{', '.join(added)} जोड़ दिया। " if added else "") + f"माफ़ कीजिए, {names} हमारे मेन्यू में नहीं है।"
-            words += f" इसकी जगह {', '.join(alternatives)} ले सकते हैं।" if alternatives else " और कुछ लेंगे?"
+        hi, en = [f"{', '.join(added)} जोड़ दिया।"] if added else [], [f"I've added {', '.join(added)}."] if added else []
+        notes = []
+        if refused:
+            drinks = ", ".join(name for name, why in refused.items() if why == "alcohol")
+            other = ", ".join(name for name, why in refused.items() if why != "alcohol")
+            if drinks:
+                hi.append("माफ़ कीजिए, फ़ोन पर शराब या बियर का ऑर्डर नहीं लेते।")
+                en.append("Sorry, we don't take orders for alcohol on the phone.")
+            if other:
+                hi.append(f"माफ़ कीजिए, {other} फ़ोन ऑर्डर में नहीं मिलता।")
+                en.append(f"Sorry, {other} isn't available on phone orders.")
+            notes.append(f"NOT ADDED, never sold on a phone order: {', '.join(refused)}. Never tell the guest these were "
+                         "added, and never offer another alcoholic drink; a mocktail or soft drink is fine.")
+        if missing:
+            names = ", ".join(missing)
+            hi.append(f"माफ़ कीजिए, {names} हमारे मेन्यू में नहीं है।")
+            en.append(f"Sorry, {names} isn't on our menu.")
+            notes.append(f"NOT ADDED, not on the menu: {names}. Never tell the guest these were added.")
+        if alternatives:
+            hi.append(f"इसकी जगह {', '.join(alternatives)} ले सकते हैं।")
+            en.append(f"Instead, you could have {', '.join(alternatives)}.")
         else:
-            words = (f"I've added {', '.join(added)}. " if added else "") + f"Sorry, {names} isn't on our menu."
-            words += f" Instead, you could have {', '.join(alternatives)}." if alternatives else " Anything else?"
-        self.order.spoken = words
-        kept.insert(0, f"NOT ADDED, not on the menu: {names}. Never tell the guest these were added.")
-        return "\n".join(kept)
+            hi.append("और कुछ लेंगे?")
+            en.append("Anything else?")
+        self.order.spoken = " ".join(hi) if self.language == "hi" else " ".join(en)
+        return "\n".join(notes + kept)
 
     def add_note(self, name: str, note: str, variant: str = "", language: str | None = None) -> dict:
         """A change to a dish already in the cart ("biryani without beans"). It is saved on that cart line, so
         it is read back, shown to the owner and printed on the kitchen's WhatsApp ticket."""
         self._turn(language)
-        return self._gate() or self._reply(self._tool("add_note", {"name": name, "note": note, "variant": variant}))
+        gate = self._gate()
+        if gate:
+            return gate
+        changed = self._addons_from_note(name, note, variant)
+        if changed:
+            line, rest = changed
+            done = f"Updated {self._label(line)} + {dish_addons.label(line)} in the cart."
+            if not rest:
+                return self._reply(done)
+            return self._reply(f"{done}\n" + self._tool("add_note", {"name": name, "note": rest, "variant": variant}))
+        return self._reply(self._tool("add_note", {"name": name, "note": note, "variant": variant}))
+
+    def _addons_from_note(self, name: str, note: str, variant: str) -> tuple[dict, str] | None:
+        """A note on a dish in the cart that names one of its add-ons ("make it gravy", "extra cheese") changes the
+        add-on and the price, not only the kitchen's note (QA TC-07-04). (line, what is left of the note) or None."""
+        if not self.addons:
+            return None
+        matches = self._cart_matches(name, variant)
+        if len(matches) != 1:
+            return None
+        line = matches[0]
+        picked, _, rest = self.addons.pick(line["id"], line.get("variant"), note)
+        if not picked:
+            return None
+        dish_addons.set_on_line(line, picked)
+        return line, rest
 
     def remove(self, name: str, quantity: int | None = 1, variant: str = "", language: str | None = None) -> dict:
         self._turn(language)
@@ -1057,6 +1222,7 @@ class SamvaadSession:
             return self._reply(unheard)
         self._ensure_customer()  # so the order is saved with who ordered it
         result = self.order.checkout()
+        self._mark_read_back()  # a dish ran out and the order was read back again: its yes is waited for too
         self._remember_address()
         return self._reply(result, order_id=self.order.order_id)
 
@@ -1096,11 +1262,11 @@ class SamvaadSession:
         return self._reply(self.order.request_callback(reason, category))
 
     def close(self, transcript=None, extra: dict | None = None) -> None:
-        if not self.order.order_id:
+        if not self.order.ordered_in_call:
             self._persist(status="abandoned")  # items in the cart and no order: the store can win this caller back
         if not self.call_id:
             return
-        outcome = "ordered" if self.order.order_id else ("callback" if self.order.callback_reason else "abandoned")
+        outcome = "ordered" if self.order.ordered_in_call else ("callback" if self.order.callback_reason else "abandoned")
         fields = {"outcome": outcome, "ended_at": repository.now_iso()}
         if extra and extra.get("end_reason"):
             fields["end_reason"] = str(extra["end_reason"])[:100]

@@ -133,6 +133,13 @@ def _quantity(value, default: int | None = 1) -> int | None:
     return quantities.parse(value)
 
 
+def _words(value) -> str:
+    """A list of words, or one word, as one string ("" for nothing)."""
+    if isinstance(value, (list, tuple)):
+        return " ".join(str(v) for v in value if v)
+    return str(value or "")
+
+
 def _items(call: ToolCall) -> list[dict]:
     """add_to_cart takes `items` (a list, or that list as JSON text) or one item in item_name/quantity/variant."""
     raw = call.items
@@ -148,7 +155,9 @@ def _items(call: ToolCall) -> list[dict]:
         if isinstance(entry, dict):
             items.append({"name": entry.get("name") or entry.get("item_name") or "",
                           "quantity": _quantity(entry.get("quantity")), "variant": entry.get("variant") or "",
-                          "note": entry.get("note") or ""})
+                          # Add-ons, if the agent's tool sends them apart from the note (app/phone/addons.py)
+                          "note": " ".join(filter(None, [str(entry.get("note") or ""),
+                                                         _words(entry.get("addons"))]))})
     name = _clean(call.item_name) or _clean(call.name)
     if name:
         items.append({"name": name, "quantity": _quantity(call.quantity), "variant": _clean(call.variant) or "",

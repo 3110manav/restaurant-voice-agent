@@ -89,6 +89,8 @@ def _medicine_note(item: dict) -> str:
 
 def _line_label(line: dict) -> str:
     label = f"{line['name']} ({line['variant']})" if line.get("variant") else line["name"]
+    if line.get("addons"):  # Petpooja add-ons chosen on a phone order (app/phone/addons.py)
+        label += " + " + ", ".join(a["name"] for a in line["addons"])
     return f"{label}, {line['note']}" if line.get("note") else label
 
 

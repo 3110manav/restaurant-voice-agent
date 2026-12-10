@@ -41,8 +41,9 @@ SOUND_CUTOFF = 90
 
 
 def _norm(text: str) -> str:
-    """Lower case, punctuation gone, and Hindi script in Roman letters ("पनीर टिक्का" -> "paneer tikka")."""
-    return " ".join(re.sub(r"[^\w\s]", " ", to_roman(text).lower()).split())
+    """Lower case, punctuation gone, and Hindi script in Roman letters ("पनीर टिक्का" -> "paneer tikka"). "&" is read
+    as "and": a guest says "Salt and Pepper Mushroom" for the menu's "Salt & Pepper Mushromm" (QA TC-02-05)."""
+    return " ".join(re.sub(r"[^\w\s]", " ", to_roman(text).lower().replace("&", " and ")).split())
 
 
 def _sound(text: str) -> str:
