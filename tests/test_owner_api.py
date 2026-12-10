@@ -114,6 +114,19 @@ def test_slugify():
     assert owner_api._slugify("   ") == "restaurant"
 
 
+def test_new_restaurant_never_takes_a_reserved_subdomain(client, monkeypatch):
+    monkeypatch.setattr(repository, "get_restaurant_by_slug", lambda slug: None)
+    made = []
+    monkeypatch.setattr(
+        repository, "create_restaurant",
+        lambda uid, name, slug, cuisine: made.append(slug) or {"id": "new", "slug": slug, "name": name},
+    )
+    r = client.post("/owner/restaurants", json={"name": "Dev"}, headers=bearer("good-owner"))
+    assert r.status_code == 200 and r.json()["restaurant"]["slug"] == "dev-2"
+    r = client.post("/owner/restaurants", json={"name": "Spice Garden"}, headers=bearer("good-owner"))
+    assert r.json()["restaurant"]["slug"] == "spice-garden"
+
+
 def test_customer_visits_are_for_owners_and_scoped_to_the_restaurant(client, monkeypatch):
     from app.table import repository as table_repository
 
