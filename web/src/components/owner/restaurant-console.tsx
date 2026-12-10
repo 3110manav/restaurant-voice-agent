@@ -20,12 +20,14 @@ import {
   ClipboardList,
   CalendarClock,
   BarChart3,
+  FileSignature,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { OrdersTab, RequestsTab } from "@/components/owner/activity-tabs";
+import { AgreementTab } from "@/components/owner/agreement-tab";
 import { AgentSettingsTab } from "@/components/owner/agent-settings";
 import { CallLogTab } from "@/components/owner/call-log-tab";
 import { CallsBoardTab, DroppedCartsTab } from "@/components/owner/calls-board";
@@ -45,6 +47,7 @@ import { guestPageUrl } from "@/lib/merchant-host";
 import {
   AuthRequiredError,
   fetchOwnerMenu,
+  fetchOwnerNdas,
   fetchPosInfo,
   listRestaurantsWithAccess,
   type OwnerMenu,
@@ -71,6 +74,7 @@ const ALL_SECTIONS: Section[] = [
   { key: "menu", label: "Menu", icon: UtensilsCrossed, group: "Restaurant", managers: true },
   { key: "agent", label: "AI agent", icon: Bot, group: "Restaurant", managers: true },
   { key: "settings", label: "Settings", icon: Settings2, group: "Restaurant", managers: true },
+  { key: "agreement", label: "Agreement", icon: FileSignature, group: "Restaurant" },
 ];
 
 // The table-QR pilot is parked while the product is phone ordering; build with NEXT_PUBLIC_TABLE_PILOT=1 to bring its tabs back.
@@ -170,6 +174,18 @@ function Console({ id, email }: { id: string; email: string }) {
   const [section, setSection] = useState("overview");
   const [pos, setPos] = useState<PosInfo | null>(null);
   const [restaurants, setRestaurants] = useState<OwnerRestaurant[]>([]);
+  const [nda, setNda] = useState<{ signed: number | null; pending: number | null } | null>(null);
+
+  const loadNda = useCallback(() => {
+    fetchOwnerNdas(id)
+      .then((list) =>
+        setNda({
+          signed: list.find((n) => n.status === "signed")?.version ?? null,
+          pending: list.find((n) => n.status === "pending")?.version ?? null,
+        })
+      )
+      .catch(() => undefined); // older backend without agreements: no banner, no lock
+  }, [id]);
 
   const reload = useCallback(async () => {
     try {
@@ -190,6 +206,16 @@ function Console({ id, email }: { id: string; email: string }) {
       .catch(() => undefined);
     listRestaurantsWithAccess()
       .then((r) => !cancelled && setRestaurants(r.restaurants))
+      .catch(() => undefined);
+    fetchOwnerNdas(id)
+      .then(
+        (list) =>
+          !cancelled &&
+          setNda({
+            signed: list.find((n) => n.status === "signed")?.version ?? null,
+            pending: list.find((n) => n.status === "pending")?.version ?? null,
+          })
+      )
       .catch(() => undefined);
     return () => {
       cancelled = true;
@@ -362,6 +388,30 @@ function Console({ id, email }: { id: string; email: string }) {
         </header>
 
         <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-5 p-4 sm:p-6">
+          {nda?.pending && current.key !== "agreement" && (
+            <div className="flex flex-col gap-3 rounded-[14px] bg-charcoal px-5 py-4 text-white sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3">
+                <FileSignature className="mt-0.5 size-5 shrink-0 text-saffron" aria-hidden />
+                <div>
+                  <p className="text-[15px] font-semibold">
+                    {nda.signed ? `Sarthi sent an updated agreement (v${nda.pending})` : "Your agreement with Sarthi is ready to sign"}
+                  </p>
+                  <p className="text-sm text-ink-soft">
+                    {nda.signed
+                      ? `Version ${nda.signed} stays in force until you sign the new one.`
+                      : `${restaurant.agent_name} starts taking calls once it's signed.`}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSection("agreement")}
+                className="h-10 shrink-0 cursor-pointer rounded-full bg-saffron px-4 text-sm font-semibold text-charcoal hover:bg-[#ffb43d]"
+              >
+                Review and sign
+              </button>
+            </div>
+          )}
           {restricted ? (
             <p className="text-sm text-muted-foreground">Only owners and managers can see {current.label.toLowerCase()}.</p>
           ) : (
@@ -379,7 +429,23 @@ function Console({ id, email }: { id: string; email: string }) {
               {current.key === "customers" && <CustomersTab restaurant={restaurant} />}
               {current.key === "conversations" && <ConversationsTab restaurant={restaurant} />}
               {current.key === "report" && <ReportTab restaurant={restaurant} />}
-              {current.key === "settings" && <SettingsTab restaurant={restaurant} onChanged={reload} readOnly={hq} />}
+              {current.key === "settings" && (
+                <SettingsTab
+                  restaurant={restaurant}
+                  onChanged={reload}
+                  readOnly={hq}
+                  liveBlocked={nda && !nda.signed ? "You can go live once the agreement with Sarthi is signed (see Agreement)." : null}
+                />
+              )}
+              {current.key === "agreement" && (
+                <AgreementTab
+                  restaurant={restaurant}
+                  onSigned={() => {
+                    loadNda();
+                    void reload();
+                  }}
+                />
+              )}
             </>
           )}
         </main>

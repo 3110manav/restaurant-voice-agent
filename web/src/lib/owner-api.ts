@@ -1,6 +1,7 @@
 import type { AdminOrder, AdminRequest, CartLine, MenuItem } from "@/lib/api";
 import type { CornerStyle, HeadingStyle, ThemeMode } from "@/lib/brand";
 import { getSupabase } from "@/lib/supabase";
+import type { Nda, SignatureStyle } from "@/lib/team-api";
 
 export interface OwnerRestaurant {
   id: string;
@@ -28,6 +29,8 @@ export interface OwnerRestaurant {
   suggest_pairings?: boolean | null;
   promote_bestsellers?: boolean | null;
   promote_new_items?: boolean | null;
+  /** The agreement with Sarthi (migration 022): the latest signed version, and one waiting for a signature. */
+  nda?: { signed_version: number | null; pending_version: number | null } | null;
 }
 
 export interface OwnerMenu {
@@ -173,6 +176,14 @@ export const retryPosOrder = (restaurantId: string, orderId: string) =>
   });
 
 export const fetchOwnerMenu = (id: string) => ownerFetch<OwnerMenu>(`restaurants/${id}/menu`);
+
+export const fetchOwnerNdas = (restaurantId: string) =>
+  ownerFetch<{ ndas: Nda[] }>(`restaurants/${restaurantId}/nda`).then((r) => r.ndas);
+
+export const signOwnerNda = (restaurantId: string, ndaId: string, input: { signer_name: string; signature_style: SignatureStyle }) =>
+  ownerFetch<{ nda: Nda }>(`restaurants/${restaurantId}/nda/${ndaId}/sign`, { method: "POST", body: { ...input, agree: true } }).then(
+    (r) => r.nda
+  );
 
 export const saveDish = (restaurantId: string, dishId: string | null, dish: DishInput) =>
   ownerFetch<{ dish: MenuItem; embedding_synced: boolean }>(

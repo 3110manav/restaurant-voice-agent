@@ -75,6 +75,7 @@ from app.phone.router import router as phone_router  # noqa: E402
 from app.rag.menu_store import GROCERY_PATH, MenuStore  # noqa: E402
 from app.samvaad.router import router as samvaad_router  # noqa: E402
 from app.pos.admin_api import router as pos_admin_router  # noqa: E402
+from app.team_api import router as team_router  # noqa: E402
 from app.pos.petpooja import sync as petpooja_sync  # noqa: E402
 from app.pos.petpooja.webhooks import router as petpooja_router  # noqa: E402
 from app.table.service import unplaced  # noqa: E402
@@ -124,6 +125,7 @@ app.include_router(phone_router)
 app.include_router(whatsapp_router)
 app.include_router(samvaad_router)
 app.include_router(pos_admin_router)
+app.include_router(team_router)
 app.include_router(petpooja_router)
 
 # Two catalogs: the food menu (waiter) and a separate grocery catalog for
