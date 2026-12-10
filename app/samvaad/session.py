@@ -621,9 +621,28 @@ class SamvaadSession:
         self.order.spoken = hindi if self.language == "hi" else english
         return "NOT ADDED: the store is closed now, so no order can be taken. Do not take the order."
 
+    def _refuse_not_sold(self, asked: str) -> dict | None:
+        """A guest asking about a drink or line a phone order never sells hears why (QA TC-06-07, TC-06-08)."""
+        not_sold = getattr(self.menu, "not_sold", None)
+        why = not_sold(asked) if not_sold and asked.strip() else None
+        if not why:
+            return None
+        if why == "alcohol":
+            self.order._say("माफ़ कीजिए, फ़ोन पर शराब या बियर का ऑर्डर नहीं लेते। कोई मॉकटेल या कोल्ड ड्रिंक लेंगे?",
+                            "Sorry, we don't take orders for alcohol on the phone. Would you like a mocktail or a soft drink?")
+        else:
+            self.order._say(f"माफ़ कीजिए, {asked} फ़ोन ऑर्डर में नहीं मिलता। और कुछ लेंगे?",
+                            f"Sorry, {asked} isn't available on phone orders. Anything else?")
+        return self._reply(f"NOT SOLD on a phone order: {asked}. Never add or offer it, and never offer another "
+                           "alcoholic drink.")
+
     def search_menu(self, query: str, language: str | None = None) -> dict:
         self._turn(language)
         result = self._tool("search_menu", {"query": query})
+        if not result.lstrip().startswith("- "):
+            refused = self._refuse_not_sold(query)
+            if refused:
+                return refused
         if result.lstrip().startswith("- "):
             # Samvaad's LLM sometimes searched for a dish the guest ordered and then never added it.
             result += (
@@ -638,7 +657,10 @@ class SamvaadSession:
 
     def item_details(self, name: str, language: str | None = None) -> dict:
         self._turn(language)
-        return self._reply(self._tool("get_item_details", {"name": name}))
+        result = self._tool("get_item_details", {"name": name})
+        if result.startswith("Couldn't find"):
+            return self._refuse_not_sold(name) or self._reply(result)
+        return self._reply(result)
 
     def add(self, items: list[dict], language: str | None = None) -> dict:
         self._turn(language)
@@ -826,6 +848,12 @@ class SamvaadSession:
                 kept.append(line)
         if not missing:
             return result
+        # Alcohol and billing lines are on the POS menu but never sold on a call: the guest hears why, not "not on
+        # our menu" (QA TC-06-07, TC-06-08).
+        not_sold = getattr(self.menu, "not_sold", None)
+        refused = {name: not_sold(name) for name in missing} if not_sold else {}
+        refused = {name: why for name, why in refused.items() if why}
+        missing = [name for name in missing if name not in refused]
         added = [
             f"{line['quantity'] - before.get((line['id'], line.get('variant')), 0)} {line['name']}"
             + (f" {line['variant']}" if line.get("variant") else "")
@@ -845,16 +873,32 @@ class SamvaadSession:
             for dish in close:
                 if dish["name"] not in alternatives and len(alternatives) < 2:
                     alternatives.append(dish["name"])
-        names = ", ".join(missing)
-        if self.language == "hi":
-            words = (f"{', '.join(added)} जोड़ दिया। " if added else "") + f"माफ़ कीजिए, {names} हमारे मेन्यू में नहीं है।"
-            words += f" इसकी जगह {', '.join(alternatives)} ले सकते हैं।" if alternatives else " और कुछ लेंगे?"
+        hi, en = [f"{', '.join(added)} जोड़ दिया।"] if added else [], [f"I've added {', '.join(added)}."] if added else []
+        notes = []
+        if refused:
+            drinks = ", ".join(name for name, why in refused.items() if why == "alcohol")
+            other = ", ".join(name for name, why in refused.items() if why != "alcohol")
+            if drinks:
+                hi.append("माफ़ कीजिए, फ़ोन पर शराब या बियर का ऑर्डर नहीं लेते।")
+                en.append("Sorry, we don't take orders for alcohol on the phone.")
+            if other:
+                hi.append(f"माफ़ कीजिए, {other} फ़ोन ऑर्डर में नहीं मिलता।")
+                en.append(f"Sorry, {other} isn't available on phone orders.")
+            notes.append(f"NOT ADDED, never sold on a phone order: {', '.join(refused)}. Never tell the guest these were "
+                         "added, and never offer another alcoholic drink; a mocktail or soft drink is fine.")
+        if missing:
+            names = ", ".join(missing)
+            hi.append(f"माफ़ कीजिए, {names} हमारे मेन्यू में नहीं है।")
+            en.append(f"Sorry, {names} isn't on our menu.")
+            notes.append(f"NOT ADDED, not on the menu: {names}. Never tell the guest these were added.")
+        if alternatives:
+            hi.append(f"इसकी जगह {', '.join(alternatives)} ले सकते हैं।")
+            en.append(f"Instead, you could have {', '.join(alternatives)}.")
         else:
-            words = (f"I've added {', '.join(added)}. " if added else "") + f"Sorry, {names} isn't on our menu."
-            words += f" Instead, you could have {', '.join(alternatives)}." if alternatives else " Anything else?"
-        self.order.spoken = words
-        kept.insert(0, f"NOT ADDED, not on the menu: {names}. Never tell the guest these were added.")
-        return "\n".join(kept)
+            hi.append("और कुछ लेंगे?")
+            en.append("Anything else?")
+        self.order.spoken = " ".join(hi) if self.language == "hi" else " ".join(en)
+        return "\n".join(notes + kept)
 
     def add_note(self, name: str, note: str, variant: str = "", language: str | None = None) -> dict:
         """A change to a dish already in the cart ("biryani without beans"). It is saved on that cart line, so

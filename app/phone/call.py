@@ -12,6 +12,7 @@ from app.customers.session import start_session
 from app.menu.snapshot import LiveMenu, menu_cache
 from app.phone import numbers, repository
 from app.phone.catalog import StoreCatalog
+from app.phone.not_sold import PhoneMenu
 from app.phone.ordering import PhoneOrder
 
 logger = logging.getLogger("sarthi.phone.call")
@@ -49,7 +50,8 @@ def _menu_and_restaurant(store: dict) -> tuple[object, str | None]:
     menu = menu_cache.get(store["restaurant_slug"])
     if menu is None:
         raise LookupError(f"restaurant {store['restaurant_slug']!r} not found")
-    return LiveMenu(store["restaurant_slug"]), menu.restaurant["id"]
+    # Without the bar and billing lines a phone order never sells (app/phone/not_sold.py, QA TC-06-07/08).
+    return PhoneMenu(LiveMenu(store["restaurant_slug"])), menu.restaurant["id"]
 
 
 class PhoneCall:
