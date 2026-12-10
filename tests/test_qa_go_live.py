@@ -369,3 +369,27 @@ def test_a_call_that_ordered_is_never_counted_as_dropped(api, fake):
     session.close()
     assert fake.tables["carts"][-1]["status"] == "ordered"
     assert session.order.placed_orders and fake.tables["carts"][-1]["order_id"] == fake.tables["orders"][0]["id"]
+
+
+# ------------------------------- already handled in code: kept as regression tests for QA's list --
+
+
+def test_tc_08_06_nothing_is_read_back_until_delivery_or_pickup_is_said(api, fake):
+    tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 2}])
+    body = tool(api, "read_back_order")
+    assert body["result"] == "Ask whether this is delivery or pickup, then call set_order_details."
+    assert tool(api, "checkout")["result"].startswith("Order not placed yet. Ask whether this is delivery or pickup")
+    assert not fake.tables.get("orders")
+
+
+def test_tc_19_07_another_restaurants_dish_is_never_added(api, fake):
+    body = tool(api, "add_to_cart", items=[{"name": "Pav Bhaji", "quantity": 1}])
+    assert "NOT ADDED, not on the menu: Pav Bhaji" in body["result"]
+    assert "Pav Bhaji हमारे मेन्यू में नहीं है" in body["say"] and not _cart()
+
+
+def test_tc_22_02_a_browser_call_never_offers_someone_elses_last_order(api, fake):
+    # A browser call's "caller" is whatever the page says, so it is never matched to a customer's history.
+    response = api.post("/samvaad/start", json={"interaction_id": "web-1", "store_slug": "spice-route",
+                                                "caller": "+919000000002", "channel": "browser"}, headers=AUTH)
+    assert response.json()["last_order"] == "none"
