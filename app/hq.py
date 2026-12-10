@@ -50,6 +50,10 @@ def is_platform_admin(user_id: str) -> bool:
     except Exception:
         logger.warning("platform_admins lookup failed (migration 019 applied?)", exc_info=True)
         found = False
+    if not found:  # an active admin on the Sarthi team (migration 022) is HQ too
+        from app import team
+
+        found = team.is_admin_user(user_id)
     with _lock:
         _admins[user_id] = (now + _ADMIN_TTL, found)
     return found

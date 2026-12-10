@@ -18,6 +18,11 @@ async function relay(request: Request, { params }: { params: Promise<{ path: str
   const headers: Record<string, string> = {};
   const auth = request.headers.get("authorization");
   if (auth) headers.authorization = auth;
+  // Kept with an NDA signature as evidence of where it was signed from (the IP Vercel saw, and the browser).
+  const forwardedFor = request.headers.get("x-forwarded-for");
+  if (forwardedFor) headers["x-forwarded-for"] = forwardedFor;
+  const userAgent = request.headers.get("user-agent");
+  if (userAgent) headers["user-agent"] = userAgent;
   const hasBody = !["GET", "HEAD", "DELETE"].includes(request.method);
   if (hasBody) headers["content-type"] = "application/json";
 
