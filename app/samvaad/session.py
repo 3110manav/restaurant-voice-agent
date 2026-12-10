@@ -25,13 +25,14 @@ from datetime import datetime, timedelta, timezone
 from app.agent import promotions
 from app.agent.salesflow import HINT_PREFIX, SalesState, dessert_offer
 from app import agent_config
-from app.agent.tools import build_tools
+from app.agent.tools import _pick_variant, add_item_to_cart, build_tools
 from app.currency import format_price
 from app.customers import repository as customers
 from app.customers import returning
 from app.customers.phone import normalize_phone
 from app.menu import repository as menu_repository
 from app.menu.snapshot import _norm, _sound
+from app.phone import addons as dish_addons
 from app.phone import call_cost, carts, hours, numbers, repository
 from app.phone.call import _menu_and_restaurant, is_database_store
 from app.phone.ordering import PhoneOrder
@@ -226,6 +227,8 @@ class SamvaadSession:
         self._pending: dict | None = None
         self._held: list[dict] = []
         self.sales = SalesState(settings=promotions.settings(getattr(self.menu, "restaurant", None)))
+        # Each dish's Petpooja add-ons (a choice like Dry / Gravy, or a paid extra), read once per call (QA TC-07-04)
+        self.addons = dish_addons.load(restaurant_id)
         persona = _PERSONA[self.store["business_type"]]
         try:
             self.call_id = repository.start_call(
@@ -660,6 +663,11 @@ class SamvaadSession:
         result = self._tool("get_item_details", {"name": name})
         if result.startswith("Couldn't find"):
             return self._refuse_not_sold(name) or self._reply(result)
+        dish = self.menu.find_by_name(name) if self.addons else None
+        extras = self.addons.describe(dish["id"]) if dish else ""
+        if extras:
+            result += (f"\nAdd-ons: {extras}. Prices are already in the bill when added: pass what the guest picks as the "
+                       "note of add_to_cart (for example note \"gravy\" or \"extra cheese\").")
         return self._reply(result)
 
     def add(self, items: list[dict], language: str | None = None) -> dict:
@@ -692,7 +700,9 @@ class SamvaadSession:
             return self._reply(note + (f"\n{self._ask_quantity(unclear)}" if unclear else ""))
         corrected = self._undo_same_turn_adds(lines)
         before = {(line["id"], line.get("variant")): line["quantity"] for line in self.cart}
-        result = self._not_on_menu(self._tool("add_to_cart", {"items": lines}), before)
+        lines, with_addons, choices = self._add_with_addons(lines)
+        result = "\n".join(filter(None, [with_addons, self._tool("add_to_cart", {"items": lines}) if lines else ""]))
+        result = self._not_on_menu(result, before)
         self._settle_carried(before)
         now = time.monotonic()
         for line in self.cart:
@@ -706,9 +716,75 @@ class SamvaadSession:
                       f"not added to it.\n{result}")
         result = f"{note}\n{result}" if note else result
         self._say_cart_count(before)
+        if choices:
+            result += f"\n{self._ask_choice(choices, before)}"
         if unclear:
             result += f"\n{self._ask_quantity(unclear, also_added=True)}"
         return self._reply(result + self._address_hint())
+
+    def _add_with_addons(self, lines: list[dict]) -> tuple[list[dict], str, list[tuple]]:
+        """Dishes with Petpooja add-ons are added here (QA TC-07-04); the rest go to the shared add_to_cart as before.
+        What the guest said with the dish (passed as its note) picks the add-ons: "gravy", "mint", "extra cheese".
+        A required choice not yet made holds the dish back, and the guest is asked. Returns (lines for the shared add,
+        this add's result, [(dish, groups still to choose)])."""
+        if not self.addons:
+            return lines, "", []
+        rest, said, choices = [], [], []
+        for line in lines:
+            dish = self.menu.find_by_name(line["name"])
+            variants = (dish or {}).get("variants") or []
+            size = _pick_variant(variants, line["variant"]) if variants else None
+            size_name = size["name"] if size else None
+            if dish is None or (variants and size is None) or not self.addons.for_dish(dish["id"], size_name):
+                rest.append(line)  # not a dish with add-ons, or its size is still to be asked: the shared add's job
+                continue
+            picked, missing, note = self.addons.pick(dish["id"], size_name, line["note"])
+            if missing:
+                choices.append((dish, missing))
+                continue
+            made: list[dict] = []
+            message = add_item_to_cart(made, dish, line["quantity"], size_name, note=note)
+            if not made:
+                said.append(message)  # unavailable, too many...: said as the shared add would say it
+                continue
+            new = made[0]
+            if picked:
+                dish_addons.set_on_line(new, picked)
+            same = next((l for l in self.cart if dish_addons.key(l) == dish_addons.key(new)), None)
+            if same:
+                same["quantity"] += new["quantity"]
+                if new.get("note"):
+                    same["note"] = f"{same['note']}; {new['note']}"[:160] if same.get("note") else new["note"]
+                said.append(f"Updated {self._label(same)} + {dish_addons.label(same)} to {same['quantity']} in the cart."
+                            if same.get("addons") else f"Updated {self._label(same)} to {same['quantity']} in the cart.")
+            else:
+                self.cart.append(new)
+                extra = f" + {dish_addons.label(new)}" if new.get("addons") else ""
+                said.append(f"Added {new['quantity']} x {self._label(new)}{extra} to the cart.")
+        return rest, "\n".join(said), choices
+
+    def _ask_choice(self, choices: list[tuple], before: dict) -> str:
+        """Exact words asking for a dish's required choice ("Veg Manchurian dry, semi gravy ya gravy?"), after saying
+        what did go in."""
+        asks_hi, asks_en, notes = [], [], []
+        for dish, groups in choices:
+            for group in groups:
+                options = [a["name"] for a in group["items"]]
+                asks_hi.append(f"{dish['name']} {', '.join(options[:-1])} या {options[-1]}?" if len(options) > 1
+                               else f"{dish['name']} {options[0]}?")
+                asks_en.append(f"Would you like the {dish['name']} {', '.join(options[:-1])} or {options[-1]}?"
+                               if len(options) > 1 else f"{dish['name']} {options[0]}?")
+                notes.append(f"{dish['name']} ({group['name'].rstrip(':')}: {', '.join(options)})")
+        ask = " ".join(asks_hi) if self.language == "hi" else " ".join(asks_en)
+        if self.order.spoken:
+            self.order.spoken = f"{self.order.spoken.removesuffix(' और कुछ?').removesuffix(' Anything else?')} {ask}"
+        else:
+            added = [line for line in self.cart if line["quantity"] > before.get((line["id"], line.get("variant")), 0)]
+            done = ", ".join(f"{line['quantity']} {self._label(line)}" for line in added)
+            lead = (f"{done} जोड़ दिया। " if self.language == "hi" else f"I've added {done}. ") if done else ""
+            self.order.spoken = lead + ask
+        return (f"NOT ADDED yet, a choice is needed: {'; '.join(notes)}. Ask the guest which one, then call add_to_cart "
+                "for that dish again with their choice as the note (for example note \"gravy\").")
 
     @staticmethod
     def _label(line: dict) -> str:
@@ -904,7 +980,32 @@ class SamvaadSession:
         """A change to a dish already in the cart ("biryani without beans"). It is saved on that cart line, so
         it is read back, shown to the owner and printed on the kitchen's WhatsApp ticket."""
         self._turn(language)
-        return self._gate() or self._reply(self._tool("add_note", {"name": name, "note": note, "variant": variant}))
+        gate = self._gate()
+        if gate:
+            return gate
+        changed = self._addons_from_note(name, note, variant)
+        if changed:
+            line, rest = changed
+            done = f"Updated {self._label(line)} + {dish_addons.label(line)} in the cart."
+            if not rest:
+                return self._reply(done)
+            return self._reply(f"{done}\n" + self._tool("add_note", {"name": name, "note": rest, "variant": variant}))
+        return self._reply(self._tool("add_note", {"name": name, "note": note, "variant": variant}))
+
+    def _addons_from_note(self, name: str, note: str, variant: str) -> tuple[dict, str] | None:
+        """A note on a dish in the cart that names one of its add-ons ("make it gravy", "extra cheese") changes the
+        add-on and the price, not only the kitchen's note (QA TC-07-04). (line, what is left of the note) or None."""
+        if not self.addons:
+            return None
+        matches = self._cart_matches(name, variant)
+        if len(matches) != 1:
+            return None
+        line = matches[0]
+        picked, _, rest = self.addons.pick(line["id"], line.get("variant"), note)
+        if not picked:
+            return None
+        dish_addons.set_on_line(line, picked)
+        return line, rest
 
     def remove(self, name: str, quantity: int | None = 1, variant: str = "", language: str | None = None) -> dict:
         self._turn(language)

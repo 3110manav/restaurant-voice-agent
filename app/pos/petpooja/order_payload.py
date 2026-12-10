@@ -111,7 +111,10 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
             if addon is None:
                 raise PayloadError(f"add-on {a.get('pos_addon_id')} isn't on the POS menu")
             line_addons.append({**addon, "quantity": int(a.get("quantity") or 1)})
-        unit = _num(raw.get("price")) + sum(a["price"] * a["quantity"] for a in line_addons)
+        # A phone order's line price already includes its add-ons (app/phone/addons.py), so every total there is price x
+        # quantity; anything else gives the size price alone.
+        extra = 0.0 if raw.get("price_includes_addons") else sum(a["price"] * a["quantity"] for a in line_addons)
+        unit = _num(raw.get("price")) + extra
         lines.append({"raw": raw, "dish": dish, "variant": variant, "qty": qty, "unit": unit, "addons": line_addons})
 
     if not lines:

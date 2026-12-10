@@ -146,3 +146,101 @@ def test_the_bar_is_hidden_from_search_and_suggestions():
     assert menu.get("kf") is None and menu.get("naan")["name"] == "Butter Naan"
     assert menu.find_by_name("Kingfisher Ultra") is None
     assert all(reason(d) is None for d in menu.search("beer", k=8))
+
+
+# ------------------------------------------- TC-07-04: Petpooja add-ons (choices and paid extras) --
+
+from app.phone import addons as dish_addons  # noqa: E402
+from app.pos.petpooja import order_payload  # noqa: E402
+from tests.test_petpooja_orders import NOW, Creds, ctx as pos_ctx, order as pos_order  # noqa: E402
+
+MANCHURIAN = {"id": "manch", "name": "Veg Manchurian", "category": "Veg Chinese Cuisine", "price": 300, "veg": True}
+TYPE = {"name": "Type:", "min": 1, "max": 1, "variant": "", "items": [
+    {"pos_addon_id": "dry", "name": "Dry", "price": 0.0, "is_available": True},
+    {"pos_addon_id": "semi", "name": "Semi Gravy", "price": 0.0, "is_available": True},
+    {"pos_addon_id": "gravy", "name": "Gravy", "price": 0.0, "is_available": True},
+]}
+TOPPINGS = {"name": "Extra Toppings", "min": 0, "max": 2, "variant": "", "items": [
+    {"pos_addon_id": "cheese", "name": "Extra Cheese", "price": 40.0, "is_available": True},
+    {"pos_addon_id": "jalapeno", "name": "Jalapeno", "price": 30.0, "is_available": False},
+]}
+
+
+@pytest.fixture
+def addon_menu(fake, monkeypatch):
+    monkeypatch.setattr(samvaad_session, "_menu_and_restaurant",
+                        lambda store: (StoreCatalog(MENU + [MANCHURIAN]), "rest-1"))
+    monkeypatch.setattr(samvaad_session.dish_addons, "load",
+                        lambda rid: dish_addons.DishAddons({"manch": [TYPE], "pizza": [TOPPINGS]}))
+
+
+def _cart():
+    return samvaad_session.sessions.get("call-1").cart
+
+
+def test_a_required_choice_is_asked_before_the_dish_goes_in(api, addon_menu):
+    body = tool(api, "add_to_cart", items=[{"name": "Veg Manchurian", "quantity": 1}, {"name": "Butter Naan", "quantity": 2}])
+    assert "NOT ADDED yet, a choice is needed: Veg Manchurian (Type: Dry, Semi Gravy, Gravy)" in body["result"]
+    assert body["say"] == "2 Butter Naan जोड़ दिया। Veg Manchurian Dry, Semi Gravy या Gravy?"
+    assert [line["id"] for line in _cart()] == ["naan"]
+    # The guest says "gravy": the agent adds the dish again with the choice as its note.
+    tool(api, "add_to_cart", items=[{"name": "Veg Manchurian", "quantity": 1, "note": "gravy"}])
+    line = next(line for line in _cart() if line["id"] == "manch")
+    assert [a["pos_addon_id"] for a in line["addons"]] == ["gravy"] and line["price"] == 300
+    assert "note" not in line  # the choice is an add-on now, not a note
+
+
+def test_semi_gravy_is_not_read_as_gravy(api, addon_menu):
+    tool(api, "add_to_cart", items=[{"name": "Veg Manchurian", "quantity": 1, "note": "semi gravy"}])
+    assert [a["name"] for a in _cart()[0]["addons"]] == ["Semi Gravy"]
+
+
+def test_a_paid_extra_is_priced_into_the_line_and_the_read_back(api, addon_menu, fake):
+    tool(api, "add_to_cart", items=[{"name": "Margherita Pizza", "variant": "Large", "quantity": 2, "note": "extra cheese, well done"}])
+    line = _cart()[0]
+    assert line["price"] == 490 and line["price_includes_addons"] is True  # 450 + 40
+    assert [a["name"] for a in line["addons"]] == ["Extra Cheese"] and line["note"] == "well done"
+    tool(api, "set_order_details", order_type="pickup")
+    body = tool(api, "set_order_details", order_type="pickup", customer_name="Priya")
+    if "dessert" in body["result"]:  # the one dessert suggestion goes first; the guest says no
+        body = tool(api, "read_back_order")
+    assert "2 Margherita Pizza Large + Extra Cheese (well done)" in body["say"] and "980" in body["say"]
+    assert tool(api, "checkout")["result"].startswith("Order placed")
+    saved = fake.tables["orders"][0]
+    assert saved["total"] == 980 and saved["items"][0]["addons"][0]["pos_addon_id"] == "cheese"
+    owner = next(m for m in fake.tables["message_outbox"] if m["kind"] == "owner_order")
+    assert "2 x Margherita Pizza (Large) + Extra Cheese" in owner["body"]["text"]
+
+
+def test_an_add_on_out_of_stock_is_left_as_a_note(api, addon_menu):
+    tool(api, "add_to_cart", items=[{"name": "Margherita Pizza", "variant": "Regular", "quantity": 1, "note": "jalapeno"}])
+    line = _cart()[0]
+    assert "addons" not in line and line["note"] == "jalapeno" and line["price"] == 250
+
+
+def test_a_note_on_a_dish_already_in_the_cart_changes_its_add_on(api, addon_menu):
+    tool(api, "add_to_cart", items=[{"name": "Veg Manchurian", "quantity": 1, "note": "dry"}])
+    body = tool(api, "add_note", item_name="Veg Manchurian", note="gravy")
+    assert body["result"].startswith("Updated Veg Manchurian + Gravy")
+    assert [a["name"] for a in _cart()[0]["addons"]] == ["Gravy"]  # replaced in its group, not added to it
+
+
+def test_item_details_lists_the_add_ons(api, addon_menu):
+    body = tool(api, "get_item_details", item_name="Margherita Pizza")
+    assert "Add-ons: Extra Toppings (optional): Extra Cheese +₹40" in body["result"]
+    assert "Jalapeno" not in body["result"]  # out of stock
+
+
+def test_dishes_without_add_ons_are_added_exactly_as_before(api, addon_menu):
+    tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 2, "note": "extra butter"}])
+    assert _cart() == [{"id": "naan", "name": "Butter Naan", "price": 60, "quantity": 2, "note": "extra butter"}]
+
+
+def test_the_pos_gets_the_size_price_and_the_add_on_once():
+    line = {"id": "d-pizza", "name": "Margherita Pizza", "price": 500, "quantity": 1, "variant": "Large",
+            "addons": [{"pos_addon_id": "a1", "name": "Extra Cheese", "price": 50, "quantity": 1}],
+            "price_includes_addons": True}
+    payload, summary = order_payload.build(pos_order([line]), pos_ctx(), Creds, "https://cb", NOW)
+    item = payload["orderinfo"]["OrderInfo"]["OrderItem"]["details"][0]
+    assert item["price"] == "500.00" and item["AddonItem"]["details"][0]["id"] == "a1"  # not 550
+    assert summary["total"] == 525.0  # same as the size price + add-on sent the old way

@@ -52,6 +52,7 @@ def _short_address(address: str) -> str:
 
 def _line_text(line: dict) -> str:
     return (f"{line['quantity']} {line['name']}" + (f" {line['variant']}" if line.get("variant") else "")
+            + (" + " + ", ".join(a["name"] for a in line["addons"]) if line.get("addons") else "")
             + (f" ({line['note']})" if line.get("note") else ""))
 
 
