@@ -111,6 +111,50 @@ def test_packing_delivery_and_their_taxes():
     assert d["total"] == "273.00"  # 200 + 10 tax + 20 + 1 + 40 + 2
 
 
+def test_every_item_says_whether_its_price_includes_tax():
+    """Petpooja, 9 Dec review of order G9S8FK: tax_inclusive was missing on the items (it was sent only when true)."""
+    menu = ctx()
+    menu["dishes"]["d-cake"] = {"name": "Chocolate Cake", "pos_item_id": "103",
+                                "pos_data": {"tax_ids": ["t1", "t2"], "tax_inclusive": True}, "variants": {}}
+    payload, _ = order_payload.build(order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 200, "quantity": 1},
+                                            {"id": "d-cake", "name": "Chocolate Cake", "price": 315, "quantity": 1}]),
+                                     menu, Creds, "https://cb", NOW)
+    info = payload["orderinfo"]["OrderInfo"]
+    tikka, cake = info["OrderItem"]["details"]
+    assert tikka["tax_inclusive"] is False and [t["amount"] for t in tikka["item_tax"]] == ["5.00", "5.00"]
+    # As in Petpooja's sample: an inclusive item carries no item_tax, its tax is in the order's Tax list only.
+    assert cake["tax_inclusive"] is True and cake["item_tax"] == [] and cake["final_price"] == "315.00"
+    assert [t["tax"] for t in info["Tax"]["details"]] == ["12.50", "12.50"]  # 5 from the tikka + 7.50 inside the cake
+    assert info["Order"]["details"]["total"] == "525.00"  # 200 + 10 tax + 315 (its tax already in the price)
+
+
+def test_discount_total_is_exactly_the_sum_of_the_item_discounts():
+    payload, _ = order_payload.build(
+        order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 101, "quantity": 3},
+               {"id": "d-pizza", "name": "Margherita Pizza", "price": 333, "quantity": 1}],
+              pos_discount={"type": "P", "value": 7}),
+        ctx(), Creds, "https://cb", NOW)
+    info = payload["orderinfo"]["OrderInfo"]
+    items = info["OrderItem"]["details"]
+    assert all(float(i["final_price"]) == round(float(i["price"]) - float(i["item_discount"]), 2) for i in items)
+    item_discounts = sum(float(i["item_discount"]) * int(i["quantity"]) for i in items)
+    assert info["Order"]["details"]["discount_total"] == f"{item_discounts:.2f}"
+
+
+def test_charges_carry_their_gst_split_and_the_restaurants_prep_time():
+    charges = {"packaging_applicable_on": "ITEM", "calculatetaxonpacking": 1, "pc_taxes_id": "t1,t2",
+               "deliverycharge": "40", "calculatetaxondelivery": 1, "dc_taxes_id": "t1,t2", "minimum_prep_time": "25"}
+    payload, _ = order_payload.build(order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 100, "quantity": 2}]),
+                                     ctx(**charges), Creds, "https://cb", NOW)
+    d = payload["orderinfo"]["OrderInfo"]["Order"]["details"]
+    assert d["dc_gst_details"] == [{"gst_liable": "vendor", "amount": "0.00"}, {"gst_liable": "restaurant", "amount": "2.00"}]
+    assert d["pc_gst_details"] == [{"gst_liable": "vendor", "amount": "0.00"}, {"gst_liable": "restaurant", "amount": "1.00"}]
+    assert d["min_prep_time"] == 25 and d["urgent_order"] is False
+    plain, _ = order_payload.build(order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 100, "quantity": 1}]),
+                                   ctx(), Creds, "https://cb", NOW)
+    assert "min_prep_time" not in plain["orderinfo"]["OrderInfo"]["Order"]["details"]  # no prep time on the menu
+
+
 def test_pickup_has_no_delivery_and_a_placeholder_address():
     payload, _ = order_payload.build(order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 100, "quantity": 1}],
                                            order_type="pickup", address=None),
