@@ -109,6 +109,9 @@ def test_packing_delivery_and_their_taxes():
     assert d["packing_charges"] == "20.00" and d["pc_tax_percentage"] == "5" and d["pc_tax_amount"] == "1.00"
     assert d["delivery_charges"] == "40.00" and d["dc_tax_amount"] == "2.00"
     assert d["total"] == "273.00"  # 200 + 10 tax + 20 + 1 + 40 + 2
+    # Petpooja (11 Dec): GST collected on packing and delivery is part of tax_total; the Tax list is the items' only.
+    assert d["tax_total"] == "13.00"  # 10 on the items + 1 on packing + 2 on delivery
+    assert [t["tax"] for t in payload["orderinfo"]["OrderInfo"]["Tax"]["details"]] == ["5.00", "5.00"]
 
 
 def test_every_item_says_whether_its_price_includes_tax():
@@ -123,12 +126,12 @@ def test_every_item_says_whether_its_price_includes_tax():
     info = payload["orderinfo"]["OrderInfo"]
     tikka, cake = info["OrderItem"]["details"]
     assert tikka["tax_inclusive"] is False and [t["amount"] for t in tikka["item_tax"]] == ["5.00", "5.00"]
-    # As in Petpooja's sample: an inclusive item carries no item_tax, its tax is in the order's Tax list only.
+    # Petpooja (11 Dec): no tax is worked out for a tax-inclusive item: empty item_tax, and nothing in the Tax list
+    # (tax and restaurant_liable_amt) or tax_total, which hold the tikka's tax only.
     assert cake["tax_inclusive"] is True and cake["item_tax"] == [] and cake["final_price"] == "315.00"
-    assert [t["tax"] for t in info["Tax"]["details"]] == ["12.50", "12.50"]  # 5 from the tikka + 7.50 inside the cake
+    assert [(t["tax"], t["restaurant_liable_amt"]) for t in info["Tax"]["details"]] == [("5.00", "5.00")] * 2
     assert info["Order"]["details"]["total"] == "525.00"  # 200 + 10 tax + 315 (its tax already in the price)
-    # Petpooja, 10 Dec: tax_total holds only the taxes of tax-exclusive items. The guest's bill says the same, so it
-    # never shows GST that isn't added on top (food 515 + GST 10 = 525).
+    # The guest's bill says the same, so it never shows GST that isn't added on top (food 515 + GST 10 = 525).
     assert info["Order"]["details"]["tax_total"] == "10.00" and summary["tax"] == 10
 
 
@@ -387,7 +390,7 @@ def test_paid_orders_have_no_cash_to_collect_and_addon_groups_are_numbers():
         order([{"id": "d-pizza", "name": "Pizza", "price": 450, "quantity": 1, "variant": "Large",
                 "addons": [{"pos_addon_id": "a1"}]}], payment_status="paid"), c, Creds, "https://cb", NOW)
     details = payload["orderinfo"]["OrderInfo"]["Order"]["details"]
-    assert details["payment_type"] == "ONLINE" and "collect_cash" not in details
+    assert details["payment_type"] == "ONLINE" and details["collect_cash"] == "0.00"  # Petpooja, 11 Dec
     addon = payload["orderinfo"]["OrderInfo"]["OrderItem"]["details"][0]["AddonItem"]["details"][0]
     assert addon["group_id"] == 135699
 
@@ -397,7 +400,7 @@ def test_pay_first_orders_go_to_petpooja_as_online():
         order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 220, "quantity": 1}], payment_mode="upi_first"),
         ctx(), Creds, "https://cb", NOW)
     details = payload["orderinfo"]["OrderInfo"]["Order"]["details"]
-    assert details["payment_type"] == "ONLINE" and "collect_cash" not in details
+    assert details["payment_type"] == "ONLINE" and details["collect_cash"] == "0.00"  # Petpooja, 11 Dec
 
 
 def test_pay_first_bill_and_review_message(monkeypatch):
