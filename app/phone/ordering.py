@@ -601,7 +601,9 @@ class PhoneOrder:
             "channel": "call",
             "special_requests": self.special_text() or None,
             "order_type": self.order_type,
-            "address": self.address if self.order_type == "delivery" else None,
+            # In English letters, as the bill shows it: the dashboard and Petpooja's KOT got "साई दर्शन, बोरीवली" when
+            # speech-to-text wrote the address in Hindi script (QA TC-17-06). An English address is kept as it is.
+            "address": messages.english(self.address) if self.order_type == "delivery" else None,
             "language": self.language,
             "payment_ref": _payment_ref(),
             "payment_mode": "upi_first" if self.pay_first else "cod",
