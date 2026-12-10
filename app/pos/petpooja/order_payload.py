@@ -46,6 +46,12 @@ def _phone10(raw: str | None) -> str:
     return digits[-10:] if len(digits) >= 10 else digits
 
 
+def _gst_split(amount: float) -> list[dict]:
+    """Who owes the GST on a delivery or packing charge, as Petpooja's sample lays it out. We are the restaurant's own
+    ordering channel, not an aggregator, so all of it is the restaurant's."""
+    return [{"gst_liable": "vendor", "amount": "0.00"}, {"gst_liable": "restaurant", "amount": s2(amount)}]
+
+
 def _taxes_for(tax_ids: list[str], taxes: dict, type_code: str) -> list[dict]:
     out = []
     for tid in tax_ids:
@@ -143,8 +149,11 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
                 amount = line_value * rate / (100 + pct) if inclusive else line_value * rate / 100
             else:
                 amount = rate * l["qty"]
-            item_tax.append({"id": t["pos_tax_id"], "name": t["name"], "tax_percentage": _rate_text(rate),
-                             "amount": s2(amount)})
+            # Petpooja's sample payload (9 Dec review): item tax is given only for a tax-exclusive item. A tax-inclusive
+            # item has an empty item_tax, and its tax shows only in the order's Tax list (restaurant_liable_amt).
+            if not inclusive:
+                item_tax.append({"id": t["pos_tax_id"], "name": t["name"], "tax_percentage": _rate_text(rate),
+                                 "amount": s2(amount)})
             agg = tax_totals.setdefault(t["pos_tax_id"], {"tax": t, "amount": 0.0, "inclusive": 0.0})
             agg["amount"] += amount
             if inclusive:
@@ -154,6 +163,9 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
         detail = {
             "id": dish["pos_item_id"],
             "name": dish["pos_data"].get("pos_name") or dish["name"],
+            # Always sent, as the menu says (Petpooja, 9 Dec review of order G9S8FK: the key was missing). It used to
+            # be added only for a tax-inclusive item, so every tax-exclusive item went without it.
+            "tax_inclusive": inclusive,
             "gst_liability": "restaurant",
             "item_tax": item_tax,
             "item_discount": s2(l["unit_discount"]),
@@ -171,9 +183,10 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
                 ]
             },
         }
-        if inclusive:
-            detail["tax_inclusive"] = True
         item_details.append(detail)
+    # What the items' discounts add up to, to the paisa: the per-unit shares are rounded, so this can differ from the
+    # discount asked for by a few paise. In Petpooja's sample, discount_total is exactly the sum of the item discounts.
+    discount_amount = r2(sum(l["unit_discount"] * l["qty"] for l in lines))
 
     item_tax_total = sum(a["amount"] for a in tax_totals.values())
     exclusive_tax = item_tax_total - sum(a["inclusive"] for a in tax_totals.values())
@@ -220,11 +233,14 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
         "delivery_charges": s2(delivery),
         "dc_tax_percentage": _rate_text(dc_rate),
         "dc_tax_amount": s2(dc_tax),
+        "dc_gst_details": _gst_split(dc_tax),
         "packing_charges": s2(packing),
         "pc_tax_amount": s2(pc_tax),
         "pc_tax_percentage": _rate_text(pc_rate),
+        "pc_gst_details": _gst_split(pc_tax),
         "order_type": type_letter,
         "advanced_order": "N",
+        "urgent_order": False,
         "payment_type": "ONLINE" if prepaid else "COD",
         "table_no": order.get("table_no") or "",
         "no_of_persons": "0",
@@ -235,6 +251,9 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
         "description": order.get("special_requests") or "",
         "created_on": now.strftime("%Y-%m-%d %H:%M:%S"),
         "enable_delivery": 1,
+        # The restaurant's own minimum prep time from its last menu push, when it has one.
+        **({"min_prep_time": int(_num(charges.get("minimum_prep_time")))}
+           if _num(charges.get("minimum_prep_time")) > 0 else {}),
         "callback_url": callback_url,
         # Petpooja (2 Dec review): a cash-on-delivery order carries the amount to collect, equal to the total.
         **({} if prepaid else {"collect_cash": s2(total)}),
