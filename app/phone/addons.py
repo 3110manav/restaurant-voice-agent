@@ -23,9 +23,23 @@ from app.menu.snapshot import _norm
 logger = logging.getLogger("sarthi.phone.addons")
 
 
+# Words that turn an add-on's name into "don't" or "less of it": "no cheese", "without onion", "less gravy", "cheese mat
+# dalna", "pyaaz nahi". Such a note stays a note for the kitchen; it never adds (or charges for) the add-on.
+_NOT_BEFORE = re.compile(
+    r"\b(no|not|without|less|kam|bina|bagair|hold|skip|minus|remove|hata\w*)( (extra|more|any|the|too|much|zyada|jyada))?\s*$"
+)
+_NOT_AFTER = re.compile(r"^\s*(mat|nahi|nahin|nai|na|nako|hata\w*|kam|less|nikal\w*)\b")
+
+
 def _contains(text: str, phrase: str) -> bool:
-    """Whether `phrase` appears in `text` as whole words (both already normalised)."""
-    return bool(phrase) and re.search(rf"(?<!\w){re.escape(phrase)}(?!\w)", text) is not None
+    """Whether `phrase` appears in `text` as whole words (both already normalised), asked for and not refused: "extra
+    cheese" yes, "no cheese" / "cheese mat dalna" / "less cheese" no."""
+    if not phrase:
+        return False
+    for found in re.finditer(rf"(?<!\w){re.escape(phrase)}(?!\w)", text):
+        if not (_NOT_BEFORE.search(text[:found.start()]) or _NOT_AFTER.search(text[found.end():])):
+            return True
+    return False
 
 
 class DishAddons:

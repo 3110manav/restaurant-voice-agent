@@ -107,6 +107,18 @@ def bar_menu(fake, monkeypatch):
     ("Rum Baba", "Desserts", None),
     ("Paneer Butter Masala With Jeera Rice / 2 Laccha Parantha", "Value Meals", None),
     ("Mineral Water (250ml)*", "Beverages", None),
+    ("2 Beer Mugs - Bira*", "Happy Hours", ALCOHOL),
+    ("Long Island Iced Tea", "Bar", ALCOHOL),
+    # Food named after a drink, or in a section that sounds like a bar: still sold on a call.
+    ("Wine Glazed Chicken Steak", "Main Course - Non Veg", None),  # on The Fusion Kitchen's live menu
+    ("Beer Battered Fish", "Starters", None),
+    ("Old Monk Rum Cake", "Desserts", None),
+    ("Penne Alla Vodka", "Pasta", None),
+    ("Peanut Masala", "Bar Bites", None),
+    ("Chicken Lollipop", "Bar Snacks", None),
+    ("Caesar Salad", "Salad Bar", None),
+    ("Margherita Pizza", "BOGO Pizzas", None),
+    ("Paneer Tikka", "Happy Hours", None),
 ])
 def test_what_a_phone_order_never_sells(name, category, expected):
     assert reason({"name": name, "category": category}) == expected
@@ -137,6 +149,12 @@ def test_mocktails_that_sound_like_drinks_still_sell(api, bar_menu):
     body = tool(api, "add_to_cart", items=[{"name": "Fruit Beer", "quantity": 1}, {"name": "Virgin Mojito", "quantity": 1}])
     assert "NOT ADDED" not in body["result"]
     assert {line["id"] for line in samvaad_session.sessions.get("call-1").cart} == {"fbeer", "mojito"}
+
+
+def test_asking_for_a_dish_cooked_with_beer_is_not_refused_as_alcohol():
+    menu = PhoneMenu(StoreCatalog(MENU + BAR))
+    assert menu.not_sold("beer battered fish") is None  # "isn't on our menu", not "we don't sell alcohol"
+    assert menu.not_sold("kingfisher") == ALCOHOL and menu.not_sold("ek beer") == ALCOHOL
 
 
 def test_the_bar_is_hidden_from_search_and_suggestions():
@@ -223,6 +241,26 @@ def test_a_note_on_a_dish_already_in_the_cart_changes_its_add_on(api, addon_menu
     body = tool(api, "add_note", item_name="Veg Manchurian", note="gravy")
     assert body["result"].startswith("Updated Veg Manchurian + Gravy")
     assert [a["name"] for a in _cart()[0]["addons"]] == ["Gravy"]  # replaced in its group, not added to it
+
+
+@pytest.mark.parametrize("note, picked, kept", [
+    ("no cheese", [], "no cheese"),
+    ("extra cheese mat dalna", [], "extra cheese mat dalna"),
+    ("less extra cheese", [], "less extra cheese"),
+    ("without jalapeno, extra cheese", ["Extra Cheese"], "without jalapeno"),
+])
+def test_a_refused_add_on_is_never_added_or_charged(api, addon_menu, note, picked, kept):
+    """"No cheese" used to add Extra Cheese (+₹40) and send it to the kitchen."""
+    tool(api, "add_to_cart", items=[{"name": "Margherita Pizza", "variant": "Large", "quantity": 1, "note": note}])
+    line = _cart()[0]
+    assert [a["name"] for a in line.get("addons") or []] == picked
+    assert line["price"] == (490 if picked else 450) and line["note"] == kept
+
+
+def test_less_gravy_picks_the_other_choice_and_keeps_the_note(api, addon_menu):
+    tool(api, "add_to_cart", items=[{"name": "Veg Manchurian", "quantity": 1, "note": "dry, no gravy"}])
+    line = _cart()[0]
+    assert [a["name"] for a in line["addons"]] == ["Dry"] and line["note"] == "no gravy"
 
 
 def test_item_details_lists_the_add_ons(api, addon_menu):
