@@ -15,7 +15,7 @@ so it works for any restaurant an owner creates without configuration.
 import re
 from dataclasses import dataclass, field
 
-from app.agent.promotions import Promotions
+from app.agent.promotions import Promotions, rotation
 
 # Whole words only: "lassi" must not match inside "Classic Veg Pizzas".
 _DRINK = re.compile(r"\b(drink|beverage|juice|shake|lassi|coffee|tea|mocktail|soda|cooler)s?\b", re.I)
@@ -40,8 +40,11 @@ _ALL_OF_THEM = (
 _FAMILIES = {
     "north_indian": re.compile(
         r"\b(naan|roti|paratha|kulcha|biryani|jeera|pulao|dal|tikka|paneer|tandoori|curry|kebab|samosa|chaat|thali|"
-        r"korma|makhani|masala|north indian)\b", re.I),
-    "south_indian": re.compile(r"\b(dosa|dosai|idli|idly|vada|uttapam|uttappam|sambar|rasam|podi|appam|south indian)\b", re.I),
+        r"korma|makhani|masala|north indian|butter chicken|kadhai|kadai|chole|bhature|rajma|kofta|dum aloo|saag|"
+        r"sarson|lababdar|do pyaza|amritsari|punjabi|mughlai)\b", re.I),
+    "south_indian": re.compile(
+        r"\b(dosa|dosai|idli|idly|vada|uttapam|uttappam|sambar|rasam|podi|appam|pongal|upma|chettinad|avial|"
+        r"south indian)\b", re.I),
     "pan_indian": re.compile(r"\b(lassi|chaas|chai|raita|gulab|jalebi|kheer|phirni)\b", re.I),
     "italian": re.compile(
         r"\b(pizza|pasta|spaghetti|fettuccine|penne|lasagna|lasagne|risotto|garlic bread|bruschetta|focaccia|tiramisu|"
@@ -55,10 +58,24 @@ _FAMILIES = {
 def families_of(dish: dict) -> set[str]:
     text = f"{dish.get('name', '')} {dish.get('category', '')}"
     found = {family for family, pattern in _FAMILIES.items() if pattern.search(text)}
-    # "Masala Dosa" matches both regions by its words; the dish's own section settles it ("South Indian").
+    # "Masala Dosa" matches both regions by its words. The south's words name the dish itself (dosa, idli, vada) while
+    # the north's are often only a flavour (masala, paneer), so the dish is South Indian unless its own section says
+    # North Indian ("Tandoor", "Punjabi"). It used to go the other way, so a dosa in a "Mains" section was offered paneer.
     if {"north_indian", "south_indian"} <= found:
-        found.discard("north_indian" if _FAMILIES["south_indian"].search(dish.get("category", "")) else "south_indian")
+        north_section = _FAMILIES["north_indian"].search(dish.get("category", ""))
+        south_section = _FAMILIES["south_indian"].search(dish.get("category", ""))
+        found.discard("south_indian" if north_section and not south_section else "north_indian")
     return found
+
+
+_INDIAN = {"north_indian", "south_indian", "pan_indian"}
+
+
+def _same_cuisine(mine: set[str], ordered: set[str]) -> bool:
+    """Do these cuisines meet? A pan-Indian item (lassi, chai) meets any Indian one."""
+    if mine & ordered:
+        return True
+    return ("pan_indian" in mine and bool(ordered & _INDIAN)) or ("pan_indian" in ordered and bool(mine & _INDIAN))
 
 
 def _suits(dish: dict, ordered: set[str]) -> bool:
@@ -68,12 +85,16 @@ def _suits(dish: dict, ordered: set[str]) -> bool:
     mine = families_of(dish)
     if not ordered or not mine:
         return True
-    indian_order = ordered & {"north_indian", "south_indian", "pan_indian"}
-    if "pan_indian" in mine and indian_order:
-        return True
-    if "pan_indian" in ordered and mine & {"north_indian", "south_indian", "pan_indian"}:
-        return True
-    return bool(mine & ordered)
+    return _same_cuisine(mine, ordered)
+
+
+def _relevance(dish: dict, ordered: set[str]) -> int:
+    """How well a dish the owner is pushing fits this order: 0 the same cuisine (another Punjabi dish after a Punjabi
+    one), 1 no particular cuisine or nothing to compare with, 2 a different cuisine (a tandoori dish after noodles)."""
+    mine = families_of(dish)
+    if not ordered or not mine:
+        return 1
+    return 0 if _same_cuisine(mine, ordered) else 2
 
 
 def role_of(dish: dict) -> str:
@@ -124,20 +145,31 @@ def _promo(
     menu: list[dict], in_cart_ids: set[str], veg_only: bool, ordered_families: set[str], named: set[str],
     settings: Promotions,
 ) -> dict | None:
-    """One dish the owner is pushing, for the guest's first order: a new item first, then a bestseller that suits
-    what was ordered. Only for the switches that are on (a dish's `featured` already reflects them)."""
+    """One dish the owner is pushing, for the guest's first order, picked for what they ordered:
+      1. a new dish of the same cuisine (or of no particular cuisine),
+      2. else a bestseller of the same cuisine (or of no particular cuisine),
+      3. else a new dish of another cuisine, so a launch is still heard of when nothing on the order relates to it.
+    A bestseller of another cuisine is never pushed. Among equally good picks the waiter takes turns (`rotation`),
+    so ten new dishes all get mentioned across guests instead of the first one every time. Only for the switches
+    that are on (a dish's `featured` already reflects them)."""
     if not (settings.new_items or settings.bestsellers):
         return None
-    pool = [
-        d for d in menu
-        if d.get("featured") and d.get("is_available", True) and d["id"] not in in_cart_ids and d["name"] not in named
-        and (d.get("veg") or not veg_only)
-        and ("new" in d["featured"] or _suits(d, ordered_families))  # a new dish is mentioned whatever the order
-    ]
-    if not pool:
+    tiers: dict[int, list[dict]] = {}
+    for d in menu:
+        if not (d.get("featured") and d.get("is_available", True) and d["id"] not in in_cart_ids
+                and d["name"] not in named and (d.get("veg") or not veg_only)):
+            continue
+        new, fits = "new" in d["featured"], _relevance(d, ordered_families) < 2
+        tier = (0 if new else 1) if fits else (2 if new else None)
+        if tier is not None:
+            tiers.setdefault(tier, []).append(d)
+    if not tiers:
         return None
-    pool.sort(key=lambda d: (0 if "new" in d["featured"] else 1, d.get("sort_order", 0)))  # stable
-    dish = pool[0]
+    pool = tiers[min(tiers)]
+    # Same cuisine before no particular cuisine, then the owner's menu order; the rotation picks among the closest.
+    pool.sort(key=lambda d: (_relevance(d, ordered_families), d.get("sort_order", 0)))  # stable
+    closest = [d for d in pool if _relevance(d, ordered_families) == _relevance(pool[0], ordered_families)]
+    dish = rotation.next(closest)
     return {"name": dish["name"], "why": "new" if "new" in dish["featured"] else "bestseller", "note": dish.get("promo_note") or ""}
 
 
