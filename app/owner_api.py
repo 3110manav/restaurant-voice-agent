@@ -177,6 +177,14 @@ def _check_restaurant_fields(fields: dict) -> None:
         raise HTTPException(status_code=422, detail="Table time before Sarthi must be 1 to 600 minutes")
 
 
+# Our own subdomains of the merchant domain (web/src/lib/merchant-host.ts keeps the same list): a new restaurant
+# never gets one as its slug, because <slug>.sarthivoice.in is its guest page. It gets "-2" etc. instead.
+RESERVED_SLUGS = frozenset({
+    "www", "dev", "api", "api-dev", "app", "admin", "owner", "hq", "mail", "email", "status", "docs", "help",
+    "support", "blog", "staging", "test", "demo", "static", "assets", "cdn",
+})
+
+
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return slug[:48] or "restaurant"
@@ -223,7 +231,7 @@ def create_restaurant(body: RestaurantIn, user_id: str = Depends(current_user_id
     restaurant = None
     for attempt in range(1, 8):
         slug = base if attempt == 1 else f"{base}-{attempt}"
-        if repository.get_restaurant_by_slug(slug):
+        if slug in RESERVED_SLUGS or repository.get_restaurant_by_slug(slug):
             continue
         restaurant = repository.create_restaurant(user_id, name, slug, (body.cuisine or "").strip() or None)
         break

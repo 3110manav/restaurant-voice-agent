@@ -2,6 +2,8 @@
 
 import { useState, useSyncExternalStore } from "react";
 
+import { guestPageUrl } from "@/lib/merchant-host";
+
 const subscribe = () => () => {};
 const configured = process.env.NEXT_PUBLIC_SITE_URL?.replace(/\/+$/, "");
 
@@ -21,7 +23,10 @@ export function useSiteOrigin(): [string, (value: string) => void] {
   return [override ?? detected, setOverride];
 }
 
-/** The page a QR code opens: a restaurant at its table, or a store (which has no table). */
+/**
+ * The page a QR code opens: a restaurant at its table, or a store (which has no table). On production
+ * (NEXT_PUBLIC_MERCHANT_DOMAIN set) that is the restaurant's own subdomain; elsewhere `<origin>/r/<slug>`.
+ */
 export function restaurantLink(origin: string, slug: string, table?: string): string {
-  return table ? `${origin}/r/${slug}?table=${encodeURIComponent(table)}` : `${origin}/r/${slug}`;
+  return guestPageUrl(slug, { origin, table, rootDomain: process.env.NEXT_PUBLIC_MERCHANT_DOMAIN });
 }
