@@ -393,3 +393,30 @@ def test_tc_22_02_a_browser_call_never_offers_someone_elses_last_order(api, fake
     response = api.post("/samvaad/start", json={"interaction_id": "web-1", "store_slug": "spice-route",
                                                 "caller": "+919000000002", "channel": "browser"}, headers=AUTH)
     assert response.json()["last_order"] == "none"
+
+
+def test_tc_15_05_a_change_to_a_placed_order_said_in_hinglish_is_filed_as_a_change():
+    from app.phone.tickets import classify
+    assert classify("abhi jo order kiya usme ek naan aur add karo")[0] == "order_change"
+    assert classify("order diya tha usme se raita hata do")[0] == "order_change"
+    assert classify("ऑर्डर में एक नान जोड़ दो")[0] == "order_change"
+    # Unchanged: the other categories still win where they did.
+    assert classify("refund chahiye")[0] == "refund" and classify("manager se baat karni hai")[0] == "speak_to_person"
+    assert classify("mera order kahan hai")[0] == "order_status"
+
+
+def test_tc_17_06_a_hindi_address_reaches_the_dashboard_and_kot_in_english_letters(api, fake):
+    tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 2}])
+    tool(api, "set_order_details", order_type="delivery", address="साई दर्शन, बोरीवली")
+    body = tool(api, "set_order_details", order_type="delivery", customer_name="Priya")
+    if "dessert" in body["result"]:
+        tool(api, "read_back_order")
+    assert tool(api, "checkout")["result"].startswith("Order placed")
+    saved = fake.tables["orders"][0]["address"]
+    assert saved.isascii() and saved.startswith("Sai Darshan"), saved
+
+
+def test_tc_02_05_and_is_read_as_ampersand_in_dish_names():
+    from app.menu.snapshot import _norm
+    assert _norm("Salt & Pepper Mushromm") == "salt and pepper mushromm"
+    assert _norm("Salt and Pepper Mushroom") == "salt and pepper mushroom"
