@@ -244,3 +244,82 @@ def test_the_pos_gets_the_size_price_and_the_add_on_once():
     item = payload["orderinfo"]["OrderInfo"]["OrderItem"]["details"][0]
     assert item["price"] == "500.00" and item["AddonItem"]["details"][0]["id"] == "a1"  # not 550
     assert summary["total"] == 525.0  # same as the size price + add-on sent the old way
+
+
+# --------------------------------------------- TC-11-08: Petpooja down, the owner is told --
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+from app.phone import outbox as phone_outbox  # noqa: E402
+from app.pos.petpooja import client as pos_client  # noqa: E402
+from app.pos.petpooja import orders as pos_orders  # noqa: E402
+from tests.test_petpooja_orders import _new_order, live  # noqa: E402,F401 (fixture)
+
+OWNER_WA = "919000000009"
+
+
+@pytest.fixture
+def pos_down(live, monkeypatch):
+    fake, sent = live
+    fake.tables["phone_stores"] = [{"id": "s1", "slug": "fusion", "restaurant_slug": "fusion-sandbox",
+                                    "owner_whatsapp": OWNER_WA, "created_at": "2026-12-01"}]
+    monkeypatch.setattr(phone_outbox, "flush_in_background", lambda: None)
+
+    def down(environment, payload):
+        raise pos_client.PetpoojaError("Petpooja is not reachable")
+
+    monkeypatch.setattr(pos_client, "save_order", down)
+    return fake
+
+
+def _owner_notes(fake):
+    return [m["body"]["text"] for m in fake.tables.get("message_outbox", []) if m["recipient"] == OWNER_WA]
+
+
+def test_a_first_failure_warns_the_owner_not_to_enter_it_yet(pos_down):
+    row = _new_order(pos_down, pos_relay_state="pending", store_id="s1", customer_name="Asha")
+    assert pos_orders.relay(row["id"])["state"] == "failed"
+    notes = _owner_notes(pos_down)
+    assert len(notes) == 1 and notes[0].startswith("Order QWERTY (Asha) has not reached Petpooja yet")
+    assert "don't enter it by hand yet" in notes[0]
+
+
+def test_when_every_retry_failed_the_owner_is_told_to_enter_it_by_hand(pos_down):
+    row = _new_order(pos_down, pos_relay_state="pending", store_id="s1", customer_name="Asha",
+                     customer_phone="+919000000002")
+    pos_orders.relay(row["id"])
+    now = datetime.now(timezone.utc)
+    for minutes in (3, 8, 15, 30):  # past each backoff: 1, 2, 4, 8 minutes
+        pos_orders.retry_due(now=now + timedelta(minutes=minutes))
+        row["pos_synced_at"] = (now + timedelta(minutes=minutes)).isoformat()
+    assert row["pos_attempts"] == pos_orders.MAX_ATTEMPTS
+    notes = _owner_notes(pos_down)
+    assert len(notes) == 2  # one heads-up, one "enter it by hand": never one per retry
+    assert notes[1].startswith("Order QWERTY (Asha, +919000000002) did NOT reach Petpooja")
+    assert "enter it in Petpooja by hand now" in notes[1]
+    pos_orders.retry_due(now=now + timedelta(hours=1))
+    assert len(_owner_notes(pos_down)) == 2
+
+
+def test_an_order_petpooja_can_never_take_alerts_the_owner_at_once(pos_down):
+    # No store on the order: the owner is found through its restaurant.
+    row = _new_order(pos_down, pos_relay_state="pending",
+                     items=[{"id": "nope", "name": "Ghost Dish", "price": 1, "quantity": 1}])
+    assert pos_orders.relay(row["id"])["permanent"] is True
+    notes = _owner_notes(pos_down)
+    assert len(notes) == 1 and "did NOT reach Petpooja: 'Ghost Dish' isn't on the POS menu" in notes[0]
+
+
+def test_admin_test_orders_never_alert_the_owner(pos_down):
+    integration_id = pos_down.tables["pos_integrations"][0]["id"]
+    row = _new_order(pos_down, pos_relay_state="pending", store_id="s1", pos_meta={"integration_id": integration_id})
+    pos_orders.relay(row["id"])
+    assert _owner_notes(pos_down) == []
+
+
+def test_an_order_that_gets_through_sends_no_alert(live, monkeypatch):
+    fake, _ = live
+    fake.tables["phone_stores"] = [{"id": "s1", "owner_whatsapp": OWNER_WA}]
+    row = _new_order(fake, pos_relay_state="pending", store_id="s1")
+    assert pos_orders.relay(row["id"])["state"] == "sent"
+    assert _owner_notes(fake) == []
