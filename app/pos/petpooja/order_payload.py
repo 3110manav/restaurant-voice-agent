@@ -3,7 +3,8 @@
 Pricing rules, from Petpooja's guide:
   price          one unit: the item's (or size's) price + its add-ons
   item_discount  discount on one unit;  final_price = price - item_discount
-  item_tax       tax on the line (final_price x quantity), per tax id, after discount
+  item_tax       tax on the line (final_price x quantity), per tax id, after discount; empty for a tax-inclusive item
+  tax_total      the item taxes of tax-exclusive items only (an inclusive price already carries its tax)
   total          sum(final_price x qty) + taxes (exclusive prices) + packing (+ its tax) + delivery (+ its tax)
                  + service charge (+ its tax): only what the restaurant is owed
 
@@ -149,6 +150,9 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
                 amount = line_value * rate / (100 + pct) if inclusive else line_value * rate / 100
             else:
                 amount = rate * l["qty"]
+            # Rounded here, once, so the Tax list, tax_total and total are sums of the very amounts on the items
+            # (rounding only the sum could leave tax_total a paisa off the item taxes).
+            amount = r2(amount)
             # Petpooja's sample payload (9 Dec review): item tax is given only for a tax-exclusive item. A tax-inclusive
             # item has an empty item_tax, and its tax shows only in the order's Tax list (restaurant_liable_amt).
             if not inclusive:
@@ -188,8 +192,10 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
     # discount asked for by a few paise. In Petpooja's sample, discount_total is exactly the sum of the item discounts.
     discount_amount = r2(sum(l["unit_discount"] * l["qty"] for l in lines))
 
-    item_tax_total = sum(a["amount"] for a in tax_totals.values())
-    exclusive_tax = item_tax_total - sum(a["inclusive"] for a in tax_totals.values())
+    # Only tax-exclusive items add tax to the bill (Petpooja, 10 Dec: tax_total holds only the taxes of items whose
+    # tax_inclusive is false, since an inclusive price already carries its tax). The inclusive tax still shows in the
+    # order's Tax list, as in their sample.
+    exclusive_tax = r2(sum(a["amount"] - a["inclusive"] for a in tax_totals.values()))
 
     # ---- packing, delivery, service charges (restaurant-level settings from the last menu push)
     charges = ctx.get("charges") or {}
@@ -246,7 +252,7 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
         "no_of_persons": "0",
         "discount_total": s2(discount_amount),
         "discount_type": "F" if discount_amount else "",
-        "tax_total": s2(item_tax_total),
+        "tax_total": s2(exclusive_tax),
         "total": s2(total),
         "description": order.get("special_requests") or "",
         "created_on": now.strftime("%Y-%m-%d %H:%M:%S"),
@@ -295,7 +301,7 @@ def build(order: dict, ctx: dict, creds, callback_url: str, now: datetime | None
         "device_type": "Web",
     }
     summary = {
-        "core": r2(core), "discount": r2(discount_amount), "tax": r2(item_tax_total), "packing": r2(packing + pc_tax),
+        "core": r2(core), "discount": r2(discount_amount), "tax": exclusive_tax, "packing": r2(packing + pc_tax),
         "delivery": r2(delivery + dc_tax), "service": r2(service), "total": r2(total),
     }
     return payload, summary

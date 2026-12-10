@@ -116,9 +116,10 @@ def test_every_item_says_whether_its_price_includes_tax():
     menu = ctx()
     menu["dishes"]["d-cake"] = {"name": "Chocolate Cake", "pos_item_id": "103",
                                 "pos_data": {"tax_ids": ["t1", "t2"], "tax_inclusive": True}, "variants": {}}
-    payload, _ = order_payload.build(order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 200, "quantity": 1},
-                                            {"id": "d-cake", "name": "Chocolate Cake", "price": 315, "quantity": 1}]),
-                                     menu, Creds, "https://cb", NOW)
+    payload, summary = order_payload.build(
+        order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 200, "quantity": 1},
+               {"id": "d-cake", "name": "Chocolate Cake", "price": 315, "quantity": 1}]),
+        menu, Creds, "https://cb", NOW)
     info = payload["orderinfo"]["OrderInfo"]
     tikka, cake = info["OrderItem"]["details"]
     assert tikka["tax_inclusive"] is False and [t["amount"] for t in tikka["item_tax"]] == ["5.00", "5.00"]
@@ -126,6 +127,25 @@ def test_every_item_says_whether_its_price_includes_tax():
     assert cake["tax_inclusive"] is True and cake["item_tax"] == [] and cake["final_price"] == "315.00"
     assert [t["tax"] for t in info["Tax"]["details"]] == ["12.50", "12.50"]  # 5 from the tikka + 7.50 inside the cake
     assert info["Order"]["details"]["total"] == "525.00"  # 200 + 10 tax + 315 (its tax already in the price)
+    # Petpooja, 10 Dec: tax_total holds only the taxes of tax-exclusive items. The guest's bill says the same, so it
+    # never shows GST that isn't added on top (food 515 + GST 10 = 525).
+    assert info["Order"]["details"]["tax_total"] == "10.00" and summary["tax"] == 10
+
+
+def test_tax_total_and_total_add_up_to_the_paisa_from_the_item_taxes():
+    """Each item's tax is rounded once and every total is a sum of those amounts, so nothing is off by a paisa."""
+    payload, summary = order_payload.build(
+        order([{"id": "d-tikka", "name": "Paneer Tikka", "price": 101, "quantity": 3},
+               {"id": "d-pizza", "name": "Margherita Pizza", "price": 333, "quantity": 1}],
+              pos_discount={"type": "P", "value": 7}),
+        ctx(), Creds, "https://cb", NOW)
+    info = payload["orderinfo"]["OrderInfo"]
+    items, d = info["OrderItem"]["details"], info["Order"]["details"]
+    item_taxes = round(sum(float(t["amount"]) for i in items for t in i["item_tax"]), 2)
+    assert d["tax_total"] == f"{item_taxes:.2f}"
+    assert round(sum(float(t["tax"]) for t in info["Tax"]["details"]), 2) == item_taxes
+    food = sum(float(i["final_price"]) * int(i["quantity"]) for i in items)
+    assert d["total"] == f"{food + item_taxes:.2f}" and summary["total"] == float(d["total"])
 
 
 def test_discount_total_is_exactly_the_sum_of_the_item_discounts():
