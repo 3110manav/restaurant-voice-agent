@@ -122,6 +122,10 @@ class PhoneOrder:
         self.heard_number: str | None = None
         self.heard_requests: str | None = None
         self.order_id: str | None = None
+        self.payment_ref: str | None = None  # the placed order's short reference, as the guest's bill shows it
+        # Orders already placed earlier in this call (QA TC-10-11: "one more order, for my office"), oldest first, as
+        # (order id, reference). The current order is order_id; these stay placed and are never touched again.
+        self.placed_orders: list[tuple[str, str]] = []
         self.callback_reason: str | None = None
         # Who this is, for the owner's dashboard. The caller ID from the phone network is verified; a number the
         # guest only told us is not (the caller of a browser demo is never verified, see SamvaadSession).
@@ -523,6 +527,31 @@ class PhoneOrder:
         self.read_back_words, self.read_back_details = self.spoken, self._details()
         return f"Read back to the customer: {self.spoken} Only call checkout after they say yes in their next message."
 
+    def start_new_order(self) -> str | None:
+        """After an order is placed, the guest asks for more in the same call: a second, separate order starts (QA
+        TC-10-11). The placed order stays as it is, already with the kitchen. The new one starts with an empty cart
+        and goes through everything again: its own read-back with the full order, its own yes, total and bill. Who is
+        ordering, where it goes and the bill's number carry over, and are read back for the guest to confirm.
+        Returns the placed order's reference, or None when nothing was placed yet."""
+        if not self.order_id:
+            return None
+        ref = self.payment_ref or self.order_id[:8]
+        self.placed_orders.append((self.order_id, ref))
+        self.cart.clear()  # in place: the agent's tools share this list
+        self.order_id = self.payment_ref = None
+        self.read_back, self.read_back_turn = None, -1
+        self.read_back_words = self.read_back_details = self.read_back_full = None
+        self.heard_cart = self.heard_where = self.heard_number = self.heard_requests = None
+        self.special_requests = []
+        self.total_unconfirmed = False
+        self.spoken = None
+        return ref
+
+    @property
+    def ordered_in_call(self) -> bool:
+        """At least one order was placed on this call (the current one, or one before it)."""
+        return bool(self.order_id or self.placed_orders)
+
     def _bill_line(self) -> tuple[str, str]:
         """Where the bill goes: "this number" for the number they're calling from (no digits read out), a number the
         guest told us in full, digit by digit, to catch a number misheard."""
@@ -615,6 +644,7 @@ class PhoneOrder:
             )
             return "The order could NOT be saved because of a system problem. The store will call them back."
         self.order_id = order["id"]
+        self.payment_ref = order["payment_ref"]
         try:  # not in place_phone_order's columns: saved right after it
             repository.set_order_fields(order["id"], {"payment_mode": order["payment_mode"]})
         except Exception:

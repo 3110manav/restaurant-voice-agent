@@ -323,3 +323,49 @@ def test_an_order_that_gets_through_sends_no_alert(live, monkeypatch):
     row = _new_order(fake, pos_relay_state="pending", store_id="s1")
     assert pos_orders.relay(row["id"])["state"] == "sent"
     assert _owner_notes(fake) == []
+
+
+# ------------------------------------------------- TC-10-11: two orders in one call --
+
+
+def test_a_second_order_in_the_same_call_is_taken_and_placed_separately(api, fake):
+    order_to_read_back(api)  # 2 Paneer Butter Masala + 4 Butter Naan, ₹800, delivery to 12 MG Road
+    first = tool(api, "checkout")
+    assert first["result"].startswith("Order placed")
+    first_ref = fake.tables["orders"][0]["payment_ref"]
+    # "Ek order aur, office ke liye: do Sweet Lassi."
+    added = tool(api, "add_to_cart", items=[{"name": "Sweet Lassi", "quantity": 2}])
+    assert added["result"].startswith(f"NEW ORDER: order {first_ref} is already placed")
+    assert added["order_placed"] is False and [line["id"] for line in _cart()] == ["lassi"]
+    # Not placed until it is read back and the guest says yes again.
+    assert tool(api, "checkout")["result"].startswith("Order not placed")
+    body = tool(api, "read_back_order")
+    if "dessert" in body["result"]:
+        body = tool(api, "read_back_order")
+    assert "2 Sweet Lassi" in body["say"] and "180" in body["say"] and "Paneer" not in body["say"]
+    assert "MG Road" in body["say"]  # where it goes is said again for the new order
+    assert tool(api, "checkout")["result"].startswith("Order placed")
+    first_order, second_order = fake.tables["orders"]
+    assert first_order["total"] == 800 and len(first_order["items"]) == 2  # untouched
+    assert second_order["total"] == 180 and second_order["payment_ref"] != first_ref
+    assert second_order["address"] == "12 MG Road"
+    bills = [m for m in fake.tables["message_outbox"] if m["kind"] == "customer_bill"]
+    assert len(bills) == 2
+
+
+def test_a_repeated_checkout_after_placing_still_never_places_twice(api, fake):
+    order_to_read_back(api)
+    tool(api, "checkout")
+    assert tool(api, "checkout")["result"].startswith("Order placed already.")
+    assert tool(api, "read_back_order")["result"]  # nothing new asked for: no second order starts
+    assert len(fake.tables["orders"]) == 1
+
+
+def test_a_call_that_ordered_is_never_counted_as_dropped(api, fake):
+    order_to_read_back(api)
+    tool(api, "checkout")
+    tool(api, "add_to_cart", items=[{"name": "Sweet Lassi", "quantity": 1}])  # then the guest hangs up
+    session = _session()
+    session.close()
+    assert fake.tables["carts"][-1]["status"] == "ordered"
+    assert session.order.placed_orders and fake.tables["carts"][-1]["order_id"] == fake.tables["orders"][0]["id"]

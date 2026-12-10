@@ -378,7 +378,7 @@ class SamvaadSession:
             "address": self.order.address or None,
             "special_requests": self.order.special_text() or None,
             "status": status,
-            "order_id": self.order.order_id,
+            "order_id": self.order.order_id or (self.order.placed_orders[-1][0] if self.order.placed_orders else None),
             "closed_at": repository.now_iso() if ordered else None,
             "closed_reason": "ordered" if ordered else None,
             "last_activity_at": repository.now_iso(),
@@ -387,10 +387,11 @@ class SamvaadSession:
     def _persist(self, status: str | None = None) -> None:
         """Save the cart (off the call's path) unless nothing changed. `status` is for the end of a call;
         otherwise a cart is 'ordered' once the order exists and 'open' until then."""
-        if not (self.cart or self.order.special_requests or self.order.order_id):
+        if not (self.cart or self.order.special_requests or self.order.ordered_in_call):
             return  # nothing worth keeping yet
         self._ensure_customer()
-        row = self._cart_row(status or ("ordered" if self.order.order_id else "open"))
+        # A call that placed an order stays "ordered" while a second order is taken: its cart is never a dropped one.
+        row = self._cart_row(status or ("ordered" if self.order.ordered_in_call else "open"))
         key = json.dumps({k: v for k, v in row.items() if k != "last_activity_at"}, sort_keys=True, default=str)
         now = time.monotonic()
         if key != self._cart_key or now - self._cart_saved_at >= CART_REFRESH_SECONDS:
@@ -698,6 +699,7 @@ class SamvaadSession:
         note = self._repeat_note(repeats, "added")
         if not lines:
             return self._reply(note + (f"\n{self._ask_quantity(unclear)}" if unclear else ""))
+        second = self._start_second_order()
         corrected = self._undo_same_turn_adds(lines)
         before = {(line["id"], line.get("variant")): line["quantity"] for line in self.cart}
         lines, with_addons, choices = self._add_with_addons(lines)
@@ -715,12 +717,29 @@ class SamvaadSession:
             result = (f"CORRECTED: {corrected} was added a moment ago in the same reply; it was replaced by this add, "
                       f"not added to it.\n{result}")
         result = f"{note}\n{result}" if note else result
+        result = f"{second}\n{result}" if second else result
         self._say_cart_count(before)
         if choices:
             result += f"\n{self._ask_choice(choices, before)}"
         if unclear:
             result += f"\n{self._ask_quantity(unclear, also_added=True)}"
         return self._reply(result + self._address_hint())
+
+    def _start_second_order(self) -> str:
+        """A dish asked for after the order was placed starts a second order in the same call (QA TC-10-11). Before,
+        checkout answered "order placed already" and the guest's second order was silently lost. Returns the note
+        for the agent, or ''."""
+        ref = self.order.start_new_order()
+        if not ref:
+            return ""
+        self.read_back_at = None
+        self._readback_refused = False
+        self._recent_changes.clear()
+        self._last_adds.clear()
+        self._carried.clear()
+        return (f"NEW ORDER: order {ref} is already placed and stays exactly as it is. This starts a second, separate "
+                "order with its own bill. Take it as usual: when the guest has finished, call read_back_order, and "
+                "checkout only after their yes. Never add these dishes to the first order or say they were.")
 
     def _add_with_addons(self, lines: list[dict]) -> tuple[list[dict], str, list[tuple]]:
         """Dishes with Petpooja add-ons are added here (QA TC-07-04); the rest go to the shared add_to_cart as before.
@@ -1243,11 +1262,11 @@ class SamvaadSession:
         return self._reply(self.order.request_callback(reason, category))
 
     def close(self, transcript=None, extra: dict | None = None) -> None:
-        if not self.order.order_id:
+        if not self.order.ordered_in_call:
             self._persist(status="abandoned")  # items in the cart and no order: the store can win this caller back
         if not self.call_id:
             return
-        outcome = "ordered" if self.order.order_id else ("callback" if self.order.callback_reason else "abandoned")
+        outcome = "ordered" if self.order.ordered_in_call else ("callback" if self.order.callback_reason else "abandoned")
         fields = {"outcome": outcome, "ended_at": repository.now_iso()}
         if extra and extra.get("end_reason"):
             fields["end_reason"] = str(extra["end_reason"])[:100]
