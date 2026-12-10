@@ -37,7 +37,10 @@ _RULES = [
     ("booking", r"\btable\b|book|reserv|बुक|टेबल|seats?\b|party of"),
     ("order_status", r"where is|kab aayega|kab ayega|kahan hai|status|late|delay|not (yet )?(come|arrived|delivered)|"
                      r"कब आएगा|कहाँ है|देर|अभी तक"),
-    ("order_change", r"change (my|the) order|cancel|add (to|in) (my|the) order|address change|बदल|कैंसल"),
+    # Hinglish too: "abhi jo order kiya usme ek naan aur add karo" was filed as "Wants a person" (QA TC-15-05).
+    ("order_change", r"change (my|the) order|cancel|add (to|in) (my|the) order|address change|बदल|कैंसल|"
+                     r"order (kiya|diya|kara)\b.*\b(usme|usmein|mein|me)\b|\busme(in)?\b.*\b(add|jod|daal|hata)|"
+                     r"order (badal|change|modify)|जोड़ दो|ऑर्डर में"),
     ("complaint", r"complain|wrong|missing|cold|bad|stale|spoil|hair|insect|not good|kharab|galat|thanda|"
                   r"शिकायत|गलत|ख़राब|खराब|ठंडा|allerg"),
 ]

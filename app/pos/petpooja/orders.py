@@ -133,6 +133,47 @@ def _integration_for(order: dict) -> dict | None:
     return live_integration(order.get("restaurant_id"))
 
 
+def _alert_owner(order: dict, stage: str, error: str) -> None:
+    """Tell the owner on WhatsApp that an order did not reach Petpooja (QA TC-11-08). The guest was already told
+    "placed", so a kitchen that never got the KOT must hear it from us. Two stages, each sent once per order:
+      retrying: the first send failed and is retried automatically; nothing to do yet (entering it now would make a
+                second KOT when a retry gets through)
+      manual:   it will not reach Petpooja (a payload it can never accept, or the last automatic try failed): enter it
+                by hand
+    Admin test orders are left out. A failure here never affects the relay."""
+    meta = order.get("pos_meta") or {}
+    if meta.get("integration_id") or stage in (meta.get("owner_alerts") or []):
+        return
+    try:
+        from app.menu import repository as menu_repository
+        from app.phone import outbox
+        from app.phone import repository as phone_repository
+
+        store = phone_repository.get_store(order["store_id"]) if order.get("store_id") else None
+        if store is None and order.get("restaurant_id"):
+            restaurant = menu_repository.get_restaurant(order["restaurant_id"])
+            store = phone_repository.store_for_restaurant(restaurant["slug"]) if restaurant else None
+        if not store or not store.get("owner_whatsapp"):
+            logger.warning("order %s didn't reach Petpooja and no owner WhatsApp is set to tell", order.get("id"))
+            return
+        ref = order.get("payment_ref") or order["id"][:8]
+        who = order.get("customer_name") or "the customer"
+        phone = order.get("customer_phone") or ""
+        if stage == "retrying":
+            text = (f"Order {ref} ({who}) has not reached Petpooja yet: {error[:120]}. We are retrying automatically "
+                    "for the next 15 minutes. Please don't enter it by hand yet: you'll get another message if it "
+                    "can't go through.")
+        else:
+            text = (f"Order {ref} ({who}, {phone}) did NOT reach Petpooja: {error[:120]}. The customer has been told "
+                    "the order is placed. Please enter it in Petpooja by hand now, or press Retry on the Orders page.")
+        phone_repository.queue_message(store["owner_whatsapp"], "owner_note", {"type": "text", "text": text},
+                                       order["id"], order.get("call_id"))
+        _update(order["id"], {"pos_meta": {**meta, "owner_alerts": [*(meta.get("owner_alerts") or []), stage]}})
+        outbox.flush_in_background()
+    except Exception:
+        logger.exception("couldn't alert the owner that order %s didn't reach Petpooja", order.get("id"))
+
+
 def relay(order_id: str) -> dict:
     """Send one order to Petpooja now. Returns {"state", "pos_order_id"?, "error"?}. Never raises."""
     rows = _c().table("orders").select("*").eq("id", order_id).limit(1).execute().data
@@ -167,10 +208,12 @@ def relay(order_id: str) -> dict:
         _update(order_id, {"pos_relay_state": "failed", "pos_error": str(exc)[:500], "pos_attempts": _PERMANENT})
         sync.log_event(integration["id"], "save_order", integration["pos_restaurant_id"],
                        {"order": client_order_id}, "failed", f"not sendable: {exc}")
+        _alert_owner(order, "manual", str(exc))
         return {"state": "failed", "error": str(exc), "permanent": True}
     except Exception as exc:
         logger.exception("couldn't build the Petpooja order for %s", order_id)
         _update(order_id, {"pos_relay_state": "failed", "pos_error": repr(exc)[:500], "pos_attempts": attempts})
+        _alert_failed_try(order, attempts, "a system error")
         return {"state": "failed", "error": repr(exc)}
 
     try:
@@ -179,6 +222,7 @@ def relay(order_id: str) -> dict:
         _update(order_id, {"pos_relay_state": "failed", "pos_error": str(exc)[:500], "pos_attempts": attempts})
         sync.log_event(integration["id"], "save_order", integration["pos_restaurant_id"],
                        order_payload.without_secrets(payload), "failed", str(exc))
+        _alert_failed_try(order, attempts, str(exc))
         return {"state": "failed", "error": str(exc), "summary": summary}
 
     pos_order_id = _pos_order_id(response)
@@ -193,6 +237,14 @@ def relay(order_id: str) -> dict:
                    f"{client_order_id} -> Petpooja order {pos_order_id or '(no id in reply)'}, total {summary['total']}"
                    f" · reply: {str(response)[:300]}")
     return {"state": "sent", "pos_order_id": pos_order_id, "client_order_id": client_order_id, "summary": summary}
+
+
+def _alert_failed_try(order: dict, attempts: int, error: str) -> None:
+    """A send that failed and may be retried: a heads-up after the first try, the hand-entry alert after the last."""
+    if attempts >= MAX_ATTEMPTS:
+        _alert_owner(order, "manual", error)
+    elif attempts == 1:
+        _alert_owner(order, "retrying", error)
 
 
 def _pos_order_id(response: dict) -> str:

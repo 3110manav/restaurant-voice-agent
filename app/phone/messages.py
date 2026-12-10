@@ -11,6 +11,8 @@ CAPTION_LIMIT = 1024  # WhatsApp's limit on an image caption
 
 def _line(line: dict) -> str:
     name = f"{line['name']} ({line['variant']})" if line.get("variant") else line["name"]
+    if line.get("addons"):  # Petpooja add-ons, priced into the line ("Veg Manchurian + Gravy")
+        name += " + " + ", ".join(a["name"] for a in line["addons"])
     text = f"{line['quantity']} x {name} - {format_price(line['price'] * line['quantity'])}"
     # What the guest asked for on this dish ("without beans"): the kitchen reads it on the ticket.
     return f"{text}\n   Note: {line['note']}" if line.get("note") else text
