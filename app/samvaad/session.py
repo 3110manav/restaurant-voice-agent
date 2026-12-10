@@ -248,6 +248,7 @@ class SamvaadSession:
             call_id=self.call_id, restaurant_id=restaurant_id, session_id=f"samvaad:{self.interaction_id}",
         )
         self.order.language = self.language
+        self.order.menu = self.menu  # stock is checked again at the read-back and at checkout (QA TC-06-05)
         # A browser demo's "caller" is whatever the page said; only a phone call's comes from the network.
         self.order.caller_verified = bool(numbers.canonical(self.caller)) and self.channel == "phone"
         self.order.collect_contact = True  # name and the bill's number in one question, so one read-back is enough
@@ -1057,6 +1058,7 @@ class SamvaadSession:
             return self._reply(unheard)
         self._ensure_customer()  # so the order is saved with who ordered it
         result = self.order.checkout()
+        self._mark_read_back()  # a dish ran out and the order was read back again: its yes is waited for too
         self._remember_address()
         return self._reply(result, order_id=self.order.order_id)
 

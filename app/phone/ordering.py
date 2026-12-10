@@ -145,6 +145,9 @@ class PhoneOrder:
         self.whatsapp_asked = False
         self.total_unconfirmed = False  # the call transcript never had the total in it (see SamvaadSession.place)
         self.ticket_id: str | None = None  # the support ticket a call back opened (owner's Callbacks tab)
+        # The live menu (LiveMenu or StoreCatalog), so stock is checked again before the order is read back and before
+        # it is placed: a dish the kitchen switched off mid-call never reaches the POS (QA TC-06-05). None skips it.
+        self.menu = None
 
     @property
     def takes_upi(self) -> bool:
@@ -423,7 +426,51 @@ class PhoneOrder:
         en.append(f"Now {p['total_en'][0].lower()}{p['total_en'][1:]}" if en else p["total_en"])
         return "। ".join(hi) + f"। {ask_hi}", ". ".join(en) + f". {ask_en}"
 
+    def _drop_sold_out(self) -> list[str]:
+        """Take off the cart the dishes the kitchen switched off (or removed) since they were added, and return their
+        names. A menu that can't be read never blocks an order: the dishes stay and the POS has the last word."""
+        if self.menu is None or not self.cart:
+            return []
+        try:
+            gone = [line for line in self.cart
+                    if (dish := self.menu.get(line["id"])) is None or dish.get("is_available") is False]
+        except Exception:
+            logger.warning("couldn't re-check stock for call %s", self.call_id, exc_info=True)
+            return []
+        if not gone:
+            return []
+        keys = {(line["id"], line.get("variant")) for line in gone}
+        for line in gone:
+            self.cart.remove(line)
+        if self.heard_cart is not None:
+            # Said once, in the sorry line: the changed read-back that follows doesn't say "removed" again.
+            self.heard_cart = [line for line in self.heard_cart if (line.get("id"), line.get("variant")) not in keys]
+        self.read_back = None  # the guest heard an order with these in it: they hear it again without them
+        return list(dict.fromkeys(line["name"] for line in gone))
+
+    def _sold_out_reply(self, names: list[str]) -> str:
+        """What the guest hears when dishes ran out mid-call: sorry, then the order read back without them."""
+        joined = ", ".join(names)
+        sorry_hi = f"माफ़ कीजिए, {joined} अभी-अभी ख़त्म हो गया है, इसलिए हटा दिया है।"
+        sorry_en = f"Sorry, {joined} has just run out, so I've taken it off."
+        note = (f"SOLD OUT, taken off the cart: {joined}. The kitchen switched it off during the call. Never say it "
+                "was added or will come. If the guest wants something instead, find a similar dish with search_menu.")
+        if not self.cart:
+            self._say(f"{sorry_hi} आप इसकी जगह कुछ और लेना चाहेंगे?", f"{sorry_en} Would you like something else instead?")
+            return f"{note} The cart is now empty. Say exactly this to the guest: {self.spoken}"
+        result = self.prepare_read_back()
+        if self.spoken is None:
+            self._say(sorry_hi, sorry_en)
+            return f"{note} Tell the guest exactly this first: {self.spoken} Then: {result}"
+        self.spoken = f"{sorry_hi if self.language == 'hi' else sorry_en} {self.spoken}"
+        if self.read_back_words is not None and self.read_back is not None:
+            self.read_back_words = self.spoken
+        return f"{note} Read back to the customer: {self.spoken} Only call checkout after they say yes in their next message."
+
     def prepare_read_back(self) -> str:
+        sold_out = self._drop_sold_out()
+        if sold_out:
+            return self._sold_out_reply(sold_out)
         blocker = self._blocker()
         if blocker == _CONTACT:
             return self._ask_contact()
@@ -490,6 +537,11 @@ class PhoneOrder:
         if self.order_id:
             self._say("ऑर्डर पक्का हो चुका है। बिल व्हाट्सएप पर आ जाएगा। धन्यवाद!", "Your order is already placed, and the bill will come on WhatsApp. Thank you!")
             return "Order placed already."
+        sold_out = self._drop_sold_out()
+        if sold_out:
+            # Ran out after the read-back: never placed with a dish the kitchen can't make. The guest hears the order
+            # again without it and says yes again.
+            return f"Order not placed yet. {self._sold_out_reply(sold_out)}"
         blocker = self._blocker()
         if blocker:
             self._ask_for_whatsapp(blocker)

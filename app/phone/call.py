@@ -72,6 +72,7 @@ class PhoneCall:
                 store, numbers.canonical(caller), self.persona,
                 call_id=self.call_id, restaurant_id=restaurant_id, session_id=room,
             )
+            self.order.menu = menu_store  # stock is checked again at the read-back and at checkout (QA TC-06-05)
             self.agent = RestaurantOrderingAgent(
                 session_id=room, menu_store=menu_store, persona=self.persona, phone=self.order, **options
             )
