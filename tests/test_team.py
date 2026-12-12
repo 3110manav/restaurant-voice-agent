@@ -143,11 +143,24 @@ def test_an_agent_submits_a_draft_restaurant_and_sees_only_their_own(client, fak
     assert client.get(f"/team/restaurants/{mine['id']}", headers=bearer("t-hq")).status_code == 200
 
 
-def test_rest_id_is_required_unless_the_restaurant_has_no_petpooja(client):
-    r = client.post("/team/restaurants", json={**FORM, "pos_restaurant_id": ""}, headers=bearer("t-agent"))
-    assert r.status_code == 422 and "restID" in r.json()["detail"]
-    no_pos = submit(client, name="Corner Cafe", uses_petpooja=False, pos_restaurant_id=None)
-    assert no_pos["onboarding"]["pos_restaurant_id"] is None and no_pos["checklist"]["pos"] == "not_needed"
+def test_petpooja_id_is_optional_in_the_field(client):
+    # Petpooja issues the code and keys to HQ after the NDA, so the agent needn't have them.
+    later = submit(client, name="Spice Route", pos_restaurant_id="")
+    assert later["onboarding"]["uses_petpooja"] is True and later["onboarding"]["pos_restaurant_id"] is None
+    assert later["checklist"]["pos"] == "none"
+    bad = client.post("/team/restaurants", json={**FORM, "name": "Odd", "pos_restaurant_id": "has space"}, headers=bearer("t-agent"))
+    assert bad.status_code == 422 and "Petpooja ID" in bad.json()["detail"]
+    no_pos = submit(client, name="Corner Cafe", uses_petpooja=False, pos_restaurant_id="ignored-id")
+    assert no_pos["onboarding"]["uses_petpooja"] is False and no_pos["onboarding"]["pos_restaurant_id"] is None
+    assert no_pos["checklist"]["pos"] == "not_needed"
+
+
+def test_petpooja_without_an_id_still_waits_for_the_pos_after_the_nda(client, fake):
+    rid = submit(client, name="Spice Route", pos_restaurant_id="")["id"]
+    client.post(f"/team/hq/restaurants/{rid}/review", json={"decision": "verified"}, headers=bearer("t-hq"))
+    fake.tables.setdefault("restaurant_ndas", []).append({"id": "n1", "restaurant_id": rid, "version": 1, "status": "signed"})
+    progress = client.get(f"/team/restaurants/{rid}", headers=bearer("t-hq")).json()["restaurant"]
+    assert progress["stage"] == "pos_pending"
 
 
 def test_bad_owner_details_are_refused(client):

@@ -40,12 +40,18 @@ type Webhook = {
   client_authorization: string | null;
   base_url_with_token?: string | null;
   endpoints?: Record<string, string>;
+  /** Where the token Petpooja sends comes from: a new one (shown once), one we entered, or the environment's shared one. */
+  token_source?: "generated" | "entered" | "shared";
+  shared_token_hint?: string | null;
 };
+type SharedTokens = { production: string | null; sandbox: string | null };
 type Overview = {
   restaurants: Restaurant[];
   integrations: Integration[];
   encryption_ready: boolean;
   public_base_url_set: boolean;
+  /** Last 4 characters of PETPOOJA_<ENV>_WEBHOOK_TOKEN, where it is set. */
+  shared_webhook_tokens?: SharedTokens;
 };
 type MenuSummary = {
   dishes: { from_pos: number; available: number; out_of_stock: string[]; not_in_pos: number };
@@ -181,14 +187,29 @@ function Dot({ status }: { status: Status }) {
 // ------------------------------------------------ one-time token (overlay) --
 
 function WebhookDialog({ webhook, onClose }: { webhook: Webhook; onClose: () => void }) {
+  // No new token: Petpooja already has the one it will send, so this is for reference only.
+  const known = !webhook.client_authorization;
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:items-center">
       <div role="dialog" aria-modal className="w-full max-w-xl space-y-4 rounded-xl border bg-background p-5 shadow-xl">
         <div>
-          <h2 className="text-base font-semibold">Paste this into Petpooja → Configuration</h2>
+          <h2 className="text-base font-semibold">
+            {known ? "Connected · nothing new to send Petpooja" : "Paste this into Petpooja → Configuration"}
+          </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            The token is shown <strong>only now</strong>. Save it in Petpooja before closing; if it&apos;s lost, generate
-            a new one from Settings.
+            {webhook.token_source === "shared" ? (
+              <>
+                Petpooja calls with our shared token (ends in <code>{webhook.shared_token_hint}</code>), which it already
+                has. Ask them to push this restaurant&apos;s menu.
+              </>
+            ) : known ? (
+              <>Saved the token Petpooja already has. Ask them to push this restaurant&apos;s menu.</>
+            ) : (
+              <>
+                The token is shown <strong>only now</strong>. Save it in Petpooja before closing; if it&apos;s lost,
+                generate a new one from Settings.
+              </>
+            )}
           </p>
         </div>
         {webhook.base_url ? (
@@ -207,7 +228,7 @@ function WebhookDialog({ webhook, onClose }: { webhook: Webhook; onClose: () => 
           </details>
         )}
         <div className="flex justify-end">
-          <Button onClick={onClose}>I&apos;ve saved it in Petpooja</Button>
+          <Button onClick={onClose}>{known ? "Done" : "I\u2019ve saved it in Petpooja"}</Button>
         </div>
       </div>
     </div>
@@ -238,11 +259,13 @@ function EndpointTable({ endpoints }: { endpoints?: Record<string, string> }) {
 function OnboardWizard({
   api,
   restaurants,
+  sharedTokens,
   onDone,
   onCancel,
 }: {
   api: ReturnType<typeof useAdminApi>;
   restaurants: Restaurant[];
+  sharedTokens?: SharedTokens;
   onDone: (integrationId: string, webhook: Webhook, note: string | null) => void;
   onCancel: () => void;
 }) {
@@ -260,10 +283,12 @@ function OnboardWizard({
   const [appKey, setAppKey] = useState("");
   const [appSecret, setAppSecret] = useState("");
   const [accessToken, setAccessToken] = useState("");
+  const [webhookToken, setWebhookToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const restaurantLabel = restaurants.find((r) => r.id === restaurantId)?.name;
+  const sharedHint = sharedTokens?.[environment] ?? null;
   const stepOneValid = Boolean(restaurantId);
   const stepTwoValid = posId.trim() && appKey.trim() && appSecret.trim() && accessToken.trim();
 
@@ -283,11 +308,13 @@ function OnboardWizard({
           app_key: appKey,
           app_secret: appSecret,
           access_token: accessToken,
+          webhook_token: webhookToken.trim() || null,
         }
       );
       setAppKey("");
       setAppSecret("");
       setAccessToken("");
+      setWebhookToken("");
       onDone(data.integration.id, data.webhook, data.owner_note);
     } catch (err) {
       setError((err as Error).message);
@@ -359,8 +386,11 @@ function OnboardWizard({
 
         {step === 2 && (
           <div className="space-y-4">
-            <Field label="restID / mapping code" hint="From Petpooja's mail; sent with every order">
-              <Input value={posId} onChange={(e) => setPosId(e.target.value)} placeholder="f871uxkp" />
+            <Field
+              label="Restaurant Code (mapping code)"
+              hint="From Petpooja's mail: the 'Restaurant Code' like vmz2rt0y, not the numeric Petpooja Restaurant id. Sent with every order."
+            >
+              <Input value={posId} onChange={(e) => setPosId(e.target.value)} placeholder="vmz2rt0y" />
             </Field>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="App key">
@@ -377,6 +407,22 @@ function OnboardWizard({
               Petpooja → Configuration (secret and token are behind &ldquo;Tap to see&rdquo;). They&apos;re encrypted before
               they&apos;re saved and are never shown again.
             </p>
+            <Field
+              label="Webhook token Petpooja already has (optional)"
+              hint={
+                sharedHint
+                  ? `Leave empty: Petpooja calls with our shared token (ends in ${sharedHint}). Fill only if they were given a different one for this restaurant.`
+                  : "The Bearer token we already sent Petpooja. Leave empty to get a new one to send them."
+              }
+            >
+              <Input
+                type="password"
+                value={webhookToken}
+                onChange={(e) => setWebhookToken(e.target.value)}
+                autoComplete="off"
+                placeholder="ppwh_…"
+              />
+            </Field>
           </div>
         )}
 
@@ -395,8 +441,18 @@ function OnboardWizard({
               <span className="text-muted-foreground">Credentials:</span> app key ••••{appKey.slice(-4)}, secret ••••
               {appSecret.slice(-4)}, token ••••{accessToken.slice(-4)}
             </p>
+            <p>
+              <span className="text-muted-foreground">Webhook token:</span>{" "}
+              {webhookToken.trim()
+                ? `the one Petpooja has, ••••${webhookToken.trim().slice(-4)}`
+                : sharedHint
+                  ? `shared, ••••${sharedHint}`
+                  : "a new one, shown next"}
+            </p>
             <p className="pt-2 text-xs text-muted-foreground">
-              Next you&apos;ll get the Base URL, Client Authorization and endpoint names to paste into Petpooja.
+              {webhookToken.trim() || sharedHint
+                ? "Petpooja already has our Base URL and token: nothing new to send them."
+                : "Next you\u2019ll get the Base URL, Client Authorization and endpoint names to paste into Petpooja."}
             </p>
           </div>
         )}
@@ -478,7 +534,9 @@ function OverviewTab({ integration, summary }: { integration: Integration; summa
           </div>
           <div>
             <dt className="text-xs text-muted-foreground">Webhook token</dt>
-            <dd className="font-mono text-xs">••••{integration.webhook_token_hint}</dd>
+            <dd className="font-mono text-xs">
+              {integration.webhook_token_hint ? `••••${integration.webhook_token_hint}` : "shared (PETPOOJA_*_WEBHOOK_TOKEN)"}
+            </dd>
           </div>
         </dl>
         {integration.notes && <p className="mt-3 text-xs text-muted-foreground">{integration.notes}</p>}
@@ -760,6 +818,7 @@ function SettingsTab({
   onWebhook: (webhook: Webhook) => void;
 }) {
   const [secrets, setSecrets] = useState({ app_key: "", app_secret: "", access_token: "" });
+  const [knownToken, setKnownToken] = useState("");
   const [message, setMessage] = useState<string | null>(null);
 
   async function run(fn: () => Promise<unknown>, done: string) {
@@ -830,8 +889,14 @@ function SettingsTab({
       <Panel title="Webhook token">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">
-            Current token ends in <code>{integration.webhook_token_hint}</code>. A new one replaces it immediately, so
-            update Petpooja&apos;s Client Authorization right after.
+            {integration.webhook_token_hint ? (
+              <>
+                Current token ends in <code>{integration.webhook_token_hint}</code>.
+              </>
+            ) : (
+              <>Uses the shared token (PETPOOJA_{integration.environment.toUpperCase()}_WEBHOOK_TOKEN).</>
+            )}{" "}
+            A new one replaces it immediately, so update Petpooja&apos;s Client Authorization right after.
           </p>
           <Button
             variant="outline"
@@ -846,6 +911,30 @@ function SettingsTab({
             New webhook token
           </Button>
         </div>
+        <form
+          autoComplete="off"
+          className="mt-3 flex flex-wrap gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!knownToken.trim()) return;
+            run(async () => {
+              await api(`integrations/${integration.id}/webhook-token`, "POST", { token: knownToken.trim() });
+              setKnownToken("");
+            }, "Saved: Petpooja's token now works for this restaurant");
+          }}
+        >
+          <Input
+            type="password"
+            className="min-w-0 flex-1"
+            placeholder="Token Petpooja already has (ppwh_…)"
+            value={knownToken}
+            onChange={(e) => setKnownToken(e.target.value)}
+            autoComplete="off"
+          />
+          <Button type="submit" variant="outline" disabled={!knownToken.trim()}>
+            Use this token
+          </Button>
+        </form>
       </Panel>
       {message && <p className="text-sm text-muted-foreground">{message}</p>}
     </div>
@@ -1091,6 +1180,7 @@ export default function OnboardingPage() {
             <OnboardWizard
               api={api}
               restaurants={overview.restaurants}
+              sharedTokens={overview.shared_webhook_tokens}
               onCancel={() => setSelected(overview.integrations[0]?.id ?? NEW)}
               onDone={(id, hook, ownerNote) => {
                 setWebhook(hook);
