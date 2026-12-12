@@ -25,6 +25,7 @@ export interface Onboarding {
   address: string | null;
   city: string | null;
   pos_restaurant_id: string | null;
+  uses_petpooja: boolean;
   notes: string;
   review_state: "submitted" | "changes_requested" | "verified";
   review_note: string | null;
@@ -176,7 +177,7 @@ export function nextStep(p: Progress, forHq: boolean): string {
     case "nda_sent":
       return forHq ? `Waiting for ${owner} to sign v${p.checklist.nda_pending_version}.` : `Remind ${owner} to sign the agreement.`;
     case "pos_pending":
-      return forHq ? "Connect Petpooja." : "HQ is connecting Petpooja.";
+      return forHq ? "Get the restaurant code and keys from Petpooja, then connect it." : "HQ is getting the keys from Petpooja.";
     case "ready":
       return forHq ? "Everything's in place. Switch it live." : "Ready to go live.";
     case "live":

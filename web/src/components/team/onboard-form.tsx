@@ -44,8 +44,9 @@ function check(step: number, f: Submission): Errors {
     if (f.owner_phone.replace(/\D/g, "").replace(/^(91|0)/, "").length !== 10) e.owner_phone = "Enter a 10-digit mobile number";
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.owner_email.trim())) e.owner_email = "Enter the owner's email";
   }
-  if (step === 2 && f.uses_petpooja && !/^[A-Za-z0-9_-]{3,64}$/.test(f.pos_restaurant_id.trim())) {
-    e.pos_restaurant_id = "Enter the restID (letters and numbers, like f871uxkp)";
+  const posId = f.pos_restaurant_id.trim();
+  if (step === 2 && f.uses_petpooja && posId && !/^[A-Za-z0-9_-]{3,64}$/.test(posId)) {
+    e.pos_restaurant_id = "Letters and numbers only, like 51217 (or leave it empty)";
   }
   return e;
 }
@@ -242,20 +243,24 @@ export function OnboardForm({ initial, restaurantId, onSaved }: { initial?: Subm
 
         {step === 2 && (
           <div className="flex flex-col gap-5">
-            <StepTitle title="Petpooja" hint="HQ uses the restID to connect the restaurant's Petpooja. You don't need any keys." />
+            <StepTitle
+              title="Petpooja"
+              hint="Just tell HQ whether they use Petpooja. HQ gets the keys from Petpooja after the owner signs the agreement."
+            />
             {form.uses_petpooja && (
               <Field
-                label="Petpooja restID (mapping code)"
+                label="Petpooja restaurant ID"
                 htmlFor="pos_restaurant_id"
+                optional
                 error={errors.pos_restaurant_id}
-                hint="Petpooja sends it to the owner by email. Ask them to forward it, or read it out."
+                hint="Only if the owner has it handy (on their Petpooja bill or app). It helps HQ ask Petpooja for the right outlet."
               >
                 <input
                   id="pos_restaurant_id"
                   className={cn(inputClass, "font-mono tracking-wide")}
                   value={form.pos_restaurant_id}
                   onChange={(e) => set("pos_restaurant_id", e.target.value.trim())}
-                  placeholder="f871uxkp"
+                  placeholder="51217"
                   autoCapitalize="none"
                   autoComplete="off"
                   spellCheck={false}
@@ -298,13 +303,17 @@ export function OnboardForm({ initial, restaurantId, onSaved }: { initial?: Subm
                 ["Owner", form.owner_name, 1],
                 ["WhatsApp", form.owner_phone, 1],
                 ["Gmail", form.owner_email.trim().toLowerCase(), 1],
-                ["Petpooja restID", form.uses_petpooja ? form.pos_restaurant_id : "Doesn't use Petpooja", 2],
+                [
+                  "Petpooja",
+                  form.uses_petpooja ? (form.pos_restaurant_id ? `ID ${form.pos_restaurant_id}` : "Uses Petpooja · HQ gets the keys") : "Doesn't use Petpooja",
+                  2,
+                ],
                 ...(form.notes ? [["Notes", form.notes, 2] as const] : []),
               ].map(([label, value, s]) => (
                 <div key={label as string} className="flex items-start justify-between gap-4 px-4 py-3">
                   <div className="min-w-0">
                     <dt className="text-xs font-semibold text-ink-muted">{label}</dt>
-                    <dd className={cn("mt-0.5 text-[15px] break-words", label === "Petpooja restID" && form.uses_petpooja && "font-mono")}>{value || "—"}</dd>
+                    <dd className={cn("mt-0.5 text-[15px] break-words", label === "Petpooja" && Boolean(form.pos_restaurant_id) && form.uses_petpooja && "font-mono")}>{value || "—"}</dd>
                   </div>
                   <button type="button" onClick={() => go(s as number)} className="shrink-0 cursor-pointer text-sm font-semibold text-accent-text underline-offset-4 hover:underline">
                     Edit
@@ -354,7 +363,7 @@ function Submitted({ p, onAnother }: { p: Progress; onAnother: () => void }) {
   const steps = [
     "HQ checks the details, usually the same day.",
     `HQ sends ${p.onboarding?.owner_name.split(" ")[0] ?? "the owner"} the agreement to sign in their Sarthi dashboard.`,
-    "HQ connects Petpooja and switches the restaurant live.",
+    "Once it's signed, HQ gets the keys from Petpooja, connects it and switches the restaurant live.",
   ];
   return (
     <div className="rounded-[14px] border border-line bg-white p-6 sm:p-8">

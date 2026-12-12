@@ -386,8 +386,11 @@ function OnboardWizard({
 
         {step === 2 && (
           <div className="space-y-4">
-            <Field label="restID / mapping code" hint="From Petpooja's mail; sent with every order">
-              <Input value={posId} onChange={(e) => setPosId(e.target.value)} placeholder="f871uxkp" />
+            <Field
+              label="Restaurant Code (mapping code)"
+              hint="From Petpooja's mail: the 'Restaurant Code' like vmz2rt0y, not the numeric Petpooja Restaurant id. Sent with every order."
+            >
+              <Input value={posId} onChange={(e) => setPosId(e.target.value)} placeholder="vmz2rt0y" />
             </Field>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="App key">

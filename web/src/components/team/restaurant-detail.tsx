@@ -88,7 +88,7 @@ export function RestaurantDetail({ id }: { id: string }) {
             owner_email: o.owner_email,
             city: o.city ?? "",
             address: o.address ?? "",
-            uses_petpooja: Boolean(o.pos_restaurant_id),
+            uses_petpooja: o.uses_petpooja,
             pos_restaurant_id: o.pos_restaurant_id ?? "",
             notes: o.notes,
           }}
@@ -155,7 +155,12 @@ export function RestaurantDetail({ id }: { id: string }) {
                 <Item label="WhatsApp" value={<a className="underline-offset-4 hover:underline" href={`tel:${o.owner_phone}`}>{o.owner_phone}</a>} />
                 <Item label="Gmail" value={o.owner_email} />
                 <Item label="Address" value={[o.address, o.city].filter(Boolean).join(", ")} />
-                <Item label="Petpooja restID" value={o.pos_restaurant_id ? <span className="font-mono">{o.pos_restaurant_id}</span> : "Doesn't use Petpooja"} />
+                <Item
+                  label="Petpooja"
+                  value={
+                    !o.uses_petpooja ? "Doesn't use Petpooja" : o.pos_restaurant_id ? <span className="font-mono">ID {o.pos_restaurant_id}</span> : "Uses Petpooja · ID not given"
+                  }
+                />
                 <Item label="Sent to HQ" value={when(o.created_at)} />
                 {o.notes && <Item label="Notes" value={o.notes} wide />}
               </dl>
@@ -464,7 +469,8 @@ function AgreementPanel({ p, onChanged }: { p: Progress; onChanged: () => Promis
 }
 
 function PosPanel({ p }: { p: Progress }) {
-  const restId = p.onboarding?.pos_restaurant_id;
+  const petpoojaId = p.onboarding?.pos_restaurant_id;
+  const signed = p.checklist.nda === "signed";
   if (p.checklist.pos === "not_needed") {
     return (
       <Card title="Petpooja">
@@ -472,7 +478,8 @@ function PosPanel({ p }: { p: Progress }) {
       </Card>
     );
   }
-  const query = new URLSearchParams({ restaurant: p.id, ...(restId ? { rest_id: restId } : {}) });
+  // The field ID is only a pointer for Petpooja; the restaurant code to connect with comes in Petpooja's mail.
+  const query = new URLSearchParams({ restaurant: p.id });
   return (
     <Card title="Petpooja">
       <p className="text-[15px]">
@@ -480,11 +487,13 @@ function PosPanel({ p }: { p: Progress }) {
           ? "Connected. Orders go to the kitchen POS."
           : p.checklist.pos === "connected"
             ? "Connected. Menu and stock follow the POS; switch order relay live on the POS page when ready."
-            : "Not connected yet."}
+            : signed
+              ? "Agreement signed. Ask Petpooja to map this outlet to Sarthi; they mail the Restaurant Code, app key, app secret and access token. Enter them here."
+              : "Not connected yet. Once the owner signs the agreement, ask Petpooja for this outlet's code and keys."}
       </p>
-      {restId && (
+      {petpoojaId && (
         <p className="mt-1 text-sm text-ink-muted">
-          restID from the field: <span className="font-mono text-ink">{restId}</span>
+          Petpooja ID from the field: <span className="font-mono text-ink">{petpoojaId}</span> (give it to Petpooja)
         </p>
       )}
       <Link href={`/admin/onboarding?${query}`} className={cn(buttonClass(p.checklist.pos === "none" ? "primary" : "outline"), "mt-4")}>

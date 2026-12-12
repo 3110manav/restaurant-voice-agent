@@ -5,8 +5,9 @@ Team members get in with Google: HQ adds the email, and the first sign-in with t
 login to the member. There are no passwords, and switching a member off takes effect on their next request, because
 every team request looks the member up again.
 
-A restaurant's way to live:  agent submits -> HQ verifies -> HQ sends the NDA -> owner signs -> HQ connects the POS
--> live. Only "signed NDA before live" is enforced (by the database too); the rest is shown as a checklist.
+A restaurant's way to live:  agent submits -> HQ verifies -> HQ sends the NDA -> owner signs -> HQ gets the
+restaurant code and keys from Petpooja and connects the POS -> live. The agent only says whether the restaurant uses
+Petpooja (and its Petpooja ID if the owner has it handy); Petpooja issues the code and keys to HQ after the NDA. Only "signed NDA before live" is enforced (by the database too); the rest is shown as a checklist.
 
     python -m app.team add you@gmail.com --name "Your Name" --role admin     (the first admin; then use the Team page)
     python -m app.team list
@@ -81,10 +82,13 @@ def clean_text(value: str | None, label: str, min_len: int = 2, max_len: int = 1
     return text
 
 
-def clean_pos_id(value: str | None) -> str:
+def clean_pos_id(value: str | None) -> str | None:
+    """The Petpooja ID the owner gave the agent, if any. Optional: Petpooja gives HQ the code later."""
     pos_id = (value or "").strip()
+    if not pos_id:
+        return None
     if not _POS_ID.match(pos_id):
-        raise TeamError("Petpooja restID should be 3-64 letters, digits, - or _ (it's in Petpooja's mail)")
+        raise TeamError("Petpooja ID should be 3-64 letters, digits, - or _ (or leave it empty)")
     return pos_id
 
 
@@ -211,6 +215,7 @@ def _clean_details(data: dict) -> dict:
         "owner_email": clean_email(data.get("owner_email")),
         "address": (data.get("address") or "").strip()[:300] or None,
         "city": clean_text(data.get("city"), "City", max_len=60),
+        "uses_petpooja": bool(uses_petpooja),
         "pos_restaurant_id": clean_pos_id(data.get("pos_restaurant_id")) if uses_petpooja else None,
         "notes": (data.get("notes") or "").strip()[:1000],
     }
@@ -307,7 +312,7 @@ def _progress(restaurant: dict, onboarding: dict | None, ndas: list[dict], pos: 
     pos_connected = bool(pos)
     pos_live = any(p["status"] == "live" for p in pos)
     review_state = onboarding["review_state"] if onboarding else "verified"  # self sign-ups need no field review
-    needs_pos = bool(onboarding and onboarding.get("pos_restaurant_id"))
+    needs_pos = bool(onboarding and _uses_petpooja(onboarding))
     if restaurant["status"] == "live":
         stage = "live"
     elif review_state != "verified":
@@ -342,12 +347,22 @@ def _progress(restaurant: dict, onboarding: dict | None, ndas: list[dict], pos: 
     }
 
 
+def _uses_petpooja(o: dict) -> bool:
+    """Rows from before migration 023 have no flag: there, a restID meant Petpooja."""
+    flag = o.get("uses_petpooja")
+    return bool(o.get("pos_restaurant_id")) if flag is None else bool(flag)
+
+
 def _public_onboarding(o: dict) -> dict:
     keys = (
         "owner_name", "owner_phone", "owner_email", "address", "city", "pos_restaurant_id", "notes",
         "review_state", "review_note", "reviewed_at", "created_at", "updated_at",
     )
-    return {**{k: o.get(k) for k in keys}, "owner_linked": bool(o.get("owner_user_id"))}
+    return {
+        **{k: o.get(k) for k in keys},
+        "uses_petpooja": _uses_petpooja(o),
+        "owner_linked": bool(o.get("owner_user_id")),
+    }
 
 
 @db.retry_read
