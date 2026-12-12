@@ -26,7 +26,7 @@ A restaurant needs its menu in Supabase (it already has one if it shows at `/r/<
 row with the owner's WhatsApp and UPI. That row is what Samvaad looks up.
 
 ```bash
-python -m app.phone.setup_store add --slug slice-station --name "Slice Station" --type restaurant --agent Kabir --owner 9198XXXXXXXX --upi yourid@bank --payee "Slice Station" --restaurant slice-station
+python -m app.phone.setup_store add --slug slice-station --name "Slice Station" --type restaurant --agent Arjun --owner 9198XXXXXXXX --upi yourid@bank --payee "Slice Station" --restaurant slice-station
 ```
 
 Repeat for each restaurant (`saffron-table`, `sarson-da-khet`, …). The phone-store slug and the restaurant slug
@@ -71,13 +71,13 @@ New agent, single state, named **Sarthi Restaurants**. Languages: Hindi and Engl
 | `called_number` | empty | telephony: the number the guest dialled. It decides the restaurant |
 | `line_ready` | `true` | start tool: `false` when the dialled number belongs to no restaurant |
 | `store_name` | `our restaurant` | start tool |
-| `agent_name` | `Kabir` | start tool |
+| `agent_name` | `Arjun` | start tool |
 | `channel` | `phone` | browser sends `browser` |
 | `language` | `Hindi` | browser |
 | `cart_summary` | `empty` | every cart tool (Save reply into variables) |
 | `house_rules` | `none` | start tool: the restaurant's rule book, written by its owner in the dashboard |
 | `resumed_order` | `none` | start tool: the cart of this caller's call that got cut off in the last hour, already back in the cart |
-| `greeting_line` | `नमस्ते! आज क्या order करेंगे?` | start tool: "नमस्ते Manav जी, Kabir बोल रहा हूँ …" for a returning caller, the normal greeting otherwise. The Greeting field is just `@greeting_line` |
+| `greeting_line` | `नमस्ते! आज क्या order करेंगे?` | start tool: "नमस्ते Manav जी, Arjun बोल रहा हूँ …" for a returning caller, the normal greeting otherwise. The Greeting field is just `@greeting_line` |
 | `known_name` | `none` | start tool: a returning caller's first name (phone calls only, from the caller ID) |
 | `saved_address` | `none` | start tool: the building of their last address ("Santwani Tower"), the only part said aloud |
 | `last_order` | `none` | start tool: their last order ("2 Paneer Biryani, 1 Veg Raita"), for "same as last time" |
@@ -265,7 +265,7 @@ Everything restaurant-specific lives in the backend, so the one Samvaad agent ne
    and `python -m app.seed_restaurants --only <slug>` (writes dishes, sizes, pairings and embeddings).
 2. **Owner login.** The owner signs up at `/owner` with their email and password. Then
    `python -m app.seed_restaurants --only <slug> --owner <their email>` makes them its owner.
-3. **Phone ordering.** `python -m app.phone.setup_store add --slug <slug> --name "..." --type restaurant --agent Kabir
+3. **Phone ordering.** `python -m app.phone.setup_store add --slug <slug> --name "..." --type restaurant --agent Arjun
    --owner <owner WhatsApp> --restaurant <slug> [--upi id@bank --payee "Name"]`, then
    `python -m app.phone.setup_store use <slug> +91<the number guests dial>`.
 4. **Their WhatsApp Business number (optional).** Add the number to WhatsApp Cloud API in Meta (WhatsApp Manager >

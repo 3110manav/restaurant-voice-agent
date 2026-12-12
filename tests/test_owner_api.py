@@ -185,6 +185,9 @@ def test_pos_dishes_keep_their_pos_fields(client, monkeypatch):
     ok = client.patch("/owner/restaurants/r1/dishes/pos-dish", json={"is_bestseller": True, "long_description": "Smoky"},
                       headers=bearer("good-owner"))
     assert ok.status_code == 200 and saved == [{"is_bestseller": True, "long_description": "Smoky"}]
+    # Whether a POS dish is sold on calls is the owner's (Petpooja sends the offline menu: sizzlers too).
+    off = client.patch("/owner/restaurants/r1/dishes/pos-dish", json={"sold_on_calls": False}, headers=bearer("good-owner"))
+    assert off.status_code == 200 and saved[-1] == {"sold_on_calls": False}
     assert client.delete("/owner/restaurants/r1/dishes/pos-dish", headers=bearer("good-owner")).status_code == 409
 
 

@@ -180,7 +180,7 @@ export function Features() {
           </Card>
           <Card
             icon={Plug}
-            title="Petpooja integration (beta)"
+            title="Petpooja integration"
             body="Orders can go straight into your Petpooja POS, so nobody types them in twice."
           >
             <PosLink />

@@ -74,6 +74,8 @@ def view(restaurant: dict) -> dict:
                 "calls_numbers": numbers_in,  # every number that reaches this restaurant (the number mapper)
                 "agent_name": store.get("agent_name"),
                 "alert_whatsapp": _pretty(store.get("owner_whatsapp")),
+                # New orders on that WhatsApp too (migration 025). Off by default: the dashboard has every order.
+                "order_updates_whatsapp": store.get("owner_order_updates") is True,
                 "upi_id": store.get("upi_id"),
                 "upi_payee_name": store.get("upi_payee_name"),
                 # False with a UPI ID: guests pay by UPI first, then the restaurant accepts (migration 020)
@@ -104,7 +106,7 @@ def _new_store(restaurant: dict, owner_whatsapp: str) -> dict:
         slug = f"{slug}-calls"
     return {
         "slug": slug, "name": restaurant["name"], "business_type": restaurant.get("business_type") or "restaurant",
-        "agent_name": restaurant.get("agent_name") or "Kabir", "owner_whatsapp": owner_whatsapp,
+        "agent_name": restaurant.get("agent_name") or "Arjun", "owner_whatsapp": owner_whatsapp,
         "restaurant_slug": restaurant["slug"],
     }
 
@@ -112,6 +114,7 @@ def _new_store(restaurant: dict, owner_whatsapp: str) -> dict:
 def update(
     restaurant: dict, rules: str | None = None, alert_whatsapp: str | None = None,
     upi_id: str | None = None, upi_payee_name: str | None = None, cod_available: bool | None = None,
+    order_updates_whatsapp: bool | None = None,
 ) -> dict:
     """Saves what was sent (None = leave it as it is) and returns the new view."""
     store = phone_repository.store_for_restaurant(restaurant["slug"])
@@ -125,6 +128,8 @@ def update(
         fields.update(_upi_fields(upi_id, upi_payee_name, restaurant))
     if cod_available is not None:
         fields["cod_available"] = bool(cod_available)
+    if order_updates_whatsapp is not None:
+        fields["owner_order_updates"] = bool(order_updates_whatsapp)
     # Without cash on delivery, guests must be able to pay first: that needs a UPI ID.
     has_upi = fields["upi_id"] if "upi_id" in fields else (store or {}).get("upi_id")
     cod = fields["cod_available"] if "cod_available" in fields else (store or {}).get("cod_available") is not False

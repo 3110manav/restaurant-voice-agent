@@ -16,7 +16,7 @@ type Mode = "signin" | "signup";
 const PERKS = [
   "Every call, with its transcript and order",
   "Change your menu, live on the next call",
-  "Orders on WhatsApp, and in Petpooja (beta)",
+  "Orders on WhatsApp, and in Petpooja",
 ];
 
 /** A message Supabase sends back in the URL when a Google sign-in didn't go through. */

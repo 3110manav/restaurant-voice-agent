@@ -459,7 +459,7 @@ export function SarvamCall() {
           {!!cart?.tools?.length && <span className="text-xs font-normal text-muted-foreground">({cart.tools.length})</span>}
         </h2>
         {!cart?.tools?.length ? (
-          <p className="text-sm text-muted-foreground">Each tool Kabir calls shows here, with what it asked and got back.</p>
+          <p className="text-sm text-muted-foreground">Each tool Arjun calls shows here, with what it asked and got back.</p>
         ) : (
           <ol ref={toolsRef} className="flex max-h-96 flex-col gap-2 overflow-y-auto text-xs">
             {cart.tools.map((t, i) => {

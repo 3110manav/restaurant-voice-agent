@@ -46,6 +46,7 @@ export interface DishInput {
   is_veg?: boolean;
   spice_level?: string;
   is_available?: boolean;
+  sold_on_calls?: boolean;
   is_bestseller?: boolean;
   is_new?: boolean;
   promo_note?: string;
@@ -214,7 +215,7 @@ export interface BoardCustomer {
   orders: number;
 }
 
-/** One line of a phone call: the guest, Kabir, or (from an older end tool) the whole call as one block. */
+/** One line of a phone call: the guest, Arjun, or (from an older end tool) the whole call as one block. */
 export interface TranscriptLine {
   role: "agent" | "user" | "call";
   text: string;
@@ -501,6 +502,8 @@ export type AgentSettings = {
     upi_payee_name: string | null;
     /** false (with a UPI ID): guests pay by UPI first and reply DONE; the restaurant accepts once paid. */
     cod_available?: boolean;
+    /** New orders on the alert number's WhatsApp too. Off by default: every order is on the dashboard. */
+    order_updates_whatsapp?: boolean;
   } | null;
   whatsapp_sender: { own_number: boolean; number: string | null };
 };
@@ -510,7 +513,14 @@ export const fetchAgentSettings = (restaurantId: string) =>
 
 export const saveAgentSettings = (
   restaurantId: string,
-  patch: { rules?: string; alert_whatsapp?: string; upi_id?: string; upi_payee_name?: string; cod_available?: boolean }
+  patch: {
+    rules?: string;
+    alert_whatsapp?: string;
+    upi_id?: string;
+    upi_payee_name?: string;
+    cod_available?: boolean;
+    order_updates_whatsapp?: boolean;
+  }
 ) =>
   ownerFetch<AgentSettings>(`restaurants/${restaurantId}/agent`, { method: "PUT", body: patch });
 

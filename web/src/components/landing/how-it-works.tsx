@@ -20,7 +20,7 @@ const STEPS = [
   {
     icon: ReceiptText,
     title: "You get it on WhatsApp",
-    body: "The order, total and address land on your WhatsApp, and in Petpooja (beta), ready for the kitchen.",
+    body: "The order, total and address land on your WhatsApp, and straight in Petpooja, ready for the kitchen.",
   },
 ];
 

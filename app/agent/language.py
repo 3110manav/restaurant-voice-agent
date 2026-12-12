@@ -140,8 +140,8 @@ def directive(language: str) -> str:
 
 
 AGENT_NAMES_HI = {
-    "Meera": "मीरा", "Veer": "वीर", "Kabir": "कबीर", "Ira": "इरा", "Shubh": "शुभ", "Sehat": "सेहत",
-    "Sakhi": "सखी", "Munim": "मुनीम", "Mitra": "मित्र", "Arjun": "अर्जुन",
+    "Meera": "मीरा", "Veer": "वीर", "Arjun": "अर्जुन", "Ira": "इरा", "Shubh": "शुभ", "Sehat": "सेहत",
+    "Sakhi": "सखी", "Munim": "मुनीम", "Mitra": "मित्र",
 }
 
 

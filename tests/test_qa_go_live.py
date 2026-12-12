@@ -1,4 +1,4 @@
-"""QA's go-live cases for Kabir (Fusion Kitchen Sandbox, 10 Dec): each test names the TC it covers.
+"""QA's go-live cases for Arjun (Fusion Kitchen Sandbox, 10 Dec): each test names the TC it covers.
 The Samvaad tool API is driven as Sarvam's LLM would drive it; the fixtures are test_samvaad's."""
 from app.samvaad import session as samvaad_session
 from tests.test_samvaad import AUTH, api, fake, order_to_read_back, store, tool  # noqa: F401 (fixtures)

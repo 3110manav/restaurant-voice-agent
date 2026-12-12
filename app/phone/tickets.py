@@ -1,7 +1,7 @@
 """Support tickets: what a caller needs from a person at the restaurant, and what staff did about it.
 
 A ticket is a `requests` row of type 'callback' (migration 012), with a category, an urgency, a history and a
-resolution (migration 015). Kabir opens one with request_callback, and one opens on its own when an order can't
+resolution (migration 015). Arjun opens one with request_callback, and one opens on its own when an order can't
 be saved. The owner works it from the Support tab: call, note an unanswered call, add a note, resolve (optionally
 telling the customer on WhatsApp), reopen.
 
@@ -30,7 +30,7 @@ CATEGORIES = {
 OPEN_STATES = ("open", "in_progress")
 _NEW_COLUMNS = ("category", "priority", "attempts", "activity", "resolution")
 
-# Words a caller (or Kabir's summary of them) uses, in English, Hinglish and Hindi script. First match wins, so the
+# Words a caller (or Arjun's summary of them) uses, in English, Hinglish and Hindi script. First match wins, so the
 # more specific categories come first.
 _RULES = [
     ("refund", r"refund|money back|paise wapas|पैसे वापस|रिफंड|charged twice|double payment"),
@@ -52,7 +52,7 @@ _URGENT = re.compile(
 
 
 def classify(reason: str, category: str | None = None) -> tuple[str, str]:
-    """(category, priority) for a ticket. A category Kabir sent is kept when it is one we know."""
+    """(category, priority) for a ticket. A category Arjun sent is kept when it is one we know."""
     text = (reason or "").lower()
     chosen = (category or "").strip().lower().replace(" ", "_")
     if chosen not in CATEGORIES:
@@ -78,7 +78,7 @@ def new_ticket_fields(reason: str, category: str | None = None) -> dict:
         "category": chosen,
         "priority": priority,
         "attempts": 0,
-        "activity": [event("opened", reason, "Kabir")],
+        "activity": [event("opened", reason, "Arjun")],
     }
 
 

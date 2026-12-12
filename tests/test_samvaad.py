@@ -48,7 +48,8 @@ def store(fake):
     return repository.save_store(
         {
             "id": "store-1", "slug": "spice-route", "name": "Spice Route", "business_type": "restaurant",
-            "agent_name": "Kabir", "phone_number": "+918000000000", "owner_whatsapp": OWNER,
+            "agent_name": "Arjun", "phone_number": "+918000000000", "owner_whatsapp": OWNER,
+            "owner_order_updates": True,  # order updates on the owner's WhatsApp switched on (migration 025)
             "restaurant_slug": "spice-route", "upi_id": "spice@okbank", "upi_payee_name": "Spice Route",
             "upi_is_merchant": False,
         }
@@ -109,7 +110,7 @@ def test_without_a_configured_token_nothing_runs(api, monkeypatch):
 def test_start_finds_the_store_by_slug_and_returns_greeting_variables(api):
     response = api.post("/samvaad/start", json={"interaction_id": "c1", "store_slug": "spice-route"}, headers=AUTH)
     body = response.json()
-    assert body["store_name"] == "Spice Route" and body["agent_name"] == "Kabir"
+    assert body["store_name"] == "Spice Route" and body["agent_name"] == "Arjun"
     assert body["cart_summary"] == "empty"
 
 
@@ -317,7 +318,7 @@ def test_the_browser_sees_the_live_cart_of_its_call(api):
     assert body["active"] and body["cart_summary"] == "2 x Butter Naan" and body["store_name"] == "Spice Route"
 
 
-def test_the_browser_sees_each_tool_kabir_called(api):
+def test_the_browser_sees_each_tool_arjun_called(api):
     api.post("/samvaad/start", json={"interaction_id": "call-1", "store_slug": "spice-route"}, headers=AUTH)
     tool(api, "search_menu", query="naan")
     tool(api, "add_to_cart", item_name="Butter Naan", quantity=2)
@@ -325,7 +326,7 @@ def test_the_browser_sees_each_tool_kabir_called(api):
     assert [t["tool"] for t in tools] == ["start_call", "search_menu", "add_to_cart"]
     assert tools[0]["result"].startswith("Spice Route")
     assert tools[1]["args"] == {"query": "naan"}
-    # What Kabir asked for, not the call's context (who called, which store)
+    # What Arjun asked for, not the call's context (who called, which store)
     assert tools[2]["args"] == {"item_name": "Butter Naan", "quantity": "2"}
     assert all(t["ms"] >= 0 and not t["failed"] for t in tools)
 
@@ -782,12 +783,12 @@ def test_an_order_under_way_at_closing_time_is_finished(api, monkeypatch):
 
 def test_checkout_goes_through_when_the_guest_heard_the_real_total(api, fake):
     order_to_read_back(api)  # ₹800
-    heard = "Kabir: आपका ऑर्डर: 2 Paneer Butter Masala, 4 Butter Naan। कुल ८०० रुपये। ऑर्डर पक्का कर दूँ?\nGuest: haan"
+    heard = "Arjun: आपका ऑर्डर: 2 Paneer Butter Masala, 4 Butter Naan। कुल ८०० रुपये। ऑर्डर पक्का कर दूँ?\nGuest: haan"
     assert tool(api, "checkout", transcript=heard)["result"].startswith("Order placed")
 
 
 def test_a_made_up_total_sends_the_order_back_for_a_true_read_back(api, fake):
-    # A real call: Kabir read back ₹2,400; the cart was ₹6,380; the guest's "haan" placed the real cart.
+    # A real call: Arjun read back ₹2,400; the cart was ₹6,380; the guest's "haan" placed the real cart.
     order_to_read_back(api)
     heard = [{"role": "agent", "text": "Your order comes to 2,400 rupees. Shall I place it?"}, {"role": "user", "text": "haan"}]
     refused = tool(api, "checkout", transcript=heard)
@@ -1024,7 +1025,7 @@ def test_ticket_categories_and_urgency():
     assert classify("order kab aayega, 1 ghante se wait") == ("order_status", "normal")
     assert classify("wants to talk to the manager") == ("speak_to_person", "normal")
     assert classify("allergy hai, galat dish aayi") == ("complaint", "urgent")
-    assert classify("anything", "refund") == ("refund", "normal")  # a category Kabir sent is kept
+    assert classify("anything", "refund") == ("refund", "normal")  # a category Arjun sent is kept
 
 
 def test_staff_work_a_ticket_from_open_to_resolved(api, fake):
@@ -1147,7 +1148,7 @@ def known_caller(fake, name="Manav", address=SANTWANI, items=None):
 def test_a_returning_caller_is_greeted_by_name_and_offered_their_building(api, fake):
     known_caller(fake)
     body = api.post("/samvaad/start", json={"interaction_id": "r1", "store_slug": "spice-route", "caller": f"+{CUSTOMER}"}, headers=AUTH).json()
-    assert body["greeting_line"] == "नमस्ते Manav जी, Kabir बोल रहा हूँ Spice Route से। आज क्या order करेंगे?"
+    assert body["greeting_line"] == "नमस्ते Manav जी, Arjun बोल रहा हूँ Spice Route से। आज क्या order करेंगे?"
     assert body["known_name"] == "Manav" and body["saved_address"] == "Santwani Tower"
     assert body["last_order"] == "2 Butter Naan"
 

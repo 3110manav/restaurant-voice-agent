@@ -295,7 +295,7 @@ class SamvaadSession:
     TOOL_LOG_MAX = 60
 
     def log_tool(self, tool: str, args: dict, result: dict | None, ms: int, failed: bool = False) -> None:
-        """One tool call for the browser test page: what Kabir asked for and what it was told. Kept in memory with
+        """One tool call for the browser test page: what Arjun asked for and what it was told. Kept in memory with
         the session only; long text is cut so a menu search doesn't bloat it."""
         def short(value):
             text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
@@ -577,7 +577,7 @@ class SamvaadSession:
         return known
 
     def _greeting(self) -> str:
-        store, agent = self.store["name"], self.store.get("agent_name") or "Kabir"
+        store, agent = self.store["name"], self.store.get("agent_name") or "Arjun"
         name = self.returning.name if self.returning else None
         if self._pending:
             # A dropped call's cart is the first thing offered, in the greeting itself (B-005): asked later, it came
@@ -607,7 +607,7 @@ class SamvaadSession:
             "line_ready": True,
             "store_slug": store["slug"],
             "store_name": store["name"],
-            "agent_name": store.get("agent_name") or "Kabir",
+            "agent_name": store.get("agent_name") or "Arjun",
             "store_type": store["business_type"],
             "caller_known": bool(self.order.whatsapp),
             "house_rules": self._house_rules(),
@@ -1235,7 +1235,7 @@ class SamvaadSession:
             carts.run_later(returning.remember_address, self.customer_id, self.restaurant_id, order.address)
 
     def _total_unheard(self, transcript) -> str | None:
-        """On a real call Kabir read back a made-up order (₹2,400) and the guest's "haan" placed the real cart
+        """On a real call Arjun read back a made-up order (₹2,400) and the guest's "haan" placed the real cart
         (₹6,380). With the call transcript, checkout checks the real total was said. Missing once, the order is read
         back again in our exact words; missing twice, it is placed anyway (never trap a guest in a loop) and the
         owner is told to confirm the total. Without a transcript nothing changes."""

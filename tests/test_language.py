@@ -28,8 +28,8 @@ def test_the_voice_follows_the_language_not_the_script():
 
 
 def test_greetings_and_fixed_lines_exist_in_both_languages():
-    assert lang.greeting("en", "Kabir", "Slice Station") == "Namaste! Welcome to Slice Station, I'm Kabir. What can I get you?"
-    assert lang.greeting("hi", "Kabir", "Slice Station") == "नमस्ते, Slice Station में आपका स्वागत है। मैं कबीर हूँ।"
+    assert lang.greeting("en", "Arjun", "Slice Station") == "Namaste! Welcome to Slice Station, I'm Arjun. What can I get you?"
+    assert lang.greeting("hi", "Arjun", "Slice Station") == "नमस्ते, Slice Station में आपका स्वागत है। मैं अर्जुन हूँ।"
     assert lang.greeting("en", "Meera") == "Namaste! I'm Meera. What can I get you?"
     assert set(lang.LINES["en"]) == set(lang.LINES["hi"])
     assert all(lang.has_devanagari(v) for v in lang.LINES["hi"].values())

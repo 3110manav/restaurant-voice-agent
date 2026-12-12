@@ -202,3 +202,4 @@ def test_validation_rejects_bad_dishes(payload, message):
 
 def test_partial_update_validation_only_checks_what_was_sent():
     assert service.validate_dish({"is_available": False}, partial=True) == {"is_available": False}
+    assert service.validate_dish({"sold_on_calls": False}, partial=True) == {"sold_on_calls": False}

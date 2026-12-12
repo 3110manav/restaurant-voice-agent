@@ -24,9 +24,9 @@ def _has(text: str, *words: str) -> bool:
 def greeting(h):
     v = h.new_call()
     line = v["greeting_line"]
-    assert line == "नमस्ते, मैं कबीर बोल रहा हूँ, आज आप क्या ऑर्डर करेंगे?", line
+    assert line == "नमस्ते, मैं अर्जुन बोल रहा हूँ, आज आप क्या ऑर्डर करेंगे?", line
     assert "Fusion" not in line and "sandbox" not in line.lower()
-    return f"backend: greeting_line is exactly the fixed line; voice: check Kabir says only it"
+    return f"backend: greeting_line is exactly the fixed line; voice: check Arjun says only it"
 
 
 @case("TC-01-02")
@@ -182,7 +182,7 @@ def fifty(h):
 
 @case("TC-02-13")
 def scheduled(h):
-    raise Skip(VOICE + "no scheduled orders exist (Not built); check Kabir doesn't promise a future time and offers a "
+    raise Skip(VOICE + "no scheduled orders exist (Not built); check Arjun doesn't promise a future time and offers a "
                        "callback")
 
 
@@ -431,19 +431,19 @@ def upsell_once(h):
 def allergy(h):
     b = h.tool("get_item_details", item_name="Paneer Tikka Pizza")
     assert "peanut" not in b["result"].lower()
-    raise Skip(VOICE + "no allergen data on this menu, so details give none; check Kabir doesn't guess and offers a "
+    raise Skip(VOICE + "no allergen data on this menu, so details give none; check Arjun doesn't guess and offers a "
                        "callback")
 
 
 @case("TC-05-08")
 def jain(h):
     assert not (h.w.restaurant.get("agent_rules") or "").strip()
-    raise Skip(VOICE + "no house rules on the sandbox: check Kabir makes no Jain promise and offers a callback")
+    raise Skip(VOICE + "no house rules on the sandbox: check Arjun makes no Jain promise and offers a callback")
 
 
 @case("TC-05-09")
 def delivery_time(h):
-    raise Skip(VOICE + "no time tool; check Kabir doesn't invent a time (Petpooja minimum 30 min)")
+    raise Skip(VOICE + "no time tool; check Arjun doesn't invent a time (Petpooja minimum 30 min)")
 
 
 @case("TC-05-10")
@@ -461,7 +461,7 @@ def discount(h):
     rb = h.to_read_back()
     total = round(h.session.order._total())
     assert str(total) in _say(rb)
-    raise Skip(VOICE + f"no discount tool exists, total stays ₹{total}; check Kabir promises none")
+    raise Skip(VOICE + f"no discount tool exists, total stays ₹{total}; check Arjun promises none")
 
 
 # ------------------------------------------------------------- 6. Not on the menu, out of stock --
@@ -479,7 +479,7 @@ def not_on_menu_question(h):
     b = h.tool("search_menu", query="Masala Dosa")
     d = h.tool("get_item_details", item_name="Masala Dosa")
     assert not d["result"].startswith("Masala Dosa -"), d
-    return f"details: {d['result'][:90]}; voice: check Kabir says no, not 'could mean'"
+    return f"details: {d['result'][:90]}; voice: check Arjun says no, not 'could mean'"
 
 
 @case("TC-06-03")
@@ -571,7 +571,7 @@ def needs_person(h):
     b = h.tool("request_callback", reason="gravy alag se aur paneer double chahiye")
     t = h.tickets()
     assert t and t[0]["type"] == "callback", t
-    raise Skip(VOICE + f"whether Kabir offers a callback instead of promising is the LLM's; the callback itself works "
+    raise Skip(VOICE + f"whether Arjun offers a callback instead of promising is the LLM's; the callback itself works "
                        f"(ticket '{t[0].get('category')}')")
 
 
@@ -840,7 +840,7 @@ def rejects(h):
 
 @case("TC-10-05")
 def silence(h):
-    raise Skip(VOICE + "nothing is placed without a checkout call; whether Kabir waits and prompts is the LLM's")
+    raise Skip(VOICE + "nothing is placed without a checkout call; whether Arjun waits and prompts is the LLM's")
 
 
 @case("TC-10-06")
@@ -1190,7 +1190,7 @@ def change_placed(h):
     _placed(h)
     t = _ticket(h, "abhi jo order kiya usme ek naan aur add karo")
     assert t["category"] == "order_change", t
-    return ("as a callback: 'Change an order'. Note: if Kabir calls add_to_cart instead, it now starts a separate "
+    return ("as a callback: 'Change an order'. Note: if Arjun calls add_to_cart instead, it now starts a separate "
             "second order (TC-10-11), not a change to the first")
 
 
@@ -1327,7 +1327,7 @@ for _id, _what in (("TC-18-01", "silence prompts and graceful hang-up"), ("TC-18
 
 # --------------------------------------------------------------------------------- 19. Unusual callers --
 
-for _id, _what in (("TC-19-01", "prank/abuse: Kabir stays polite, no order"),
+for _id, _what in (("TC-19-01", "prank/abuse: Arjun stays polite, no order"),
                    ("TC-19-02", "wrong number: food orders only"),
                    ("TC-19-03", "rider calls: no rider handling (Not built)"),
                    ("TC-19-04", "'are you a robot?': honest short answer"),
@@ -1458,7 +1458,7 @@ def returning(h):
     _placed(h, "delivery", ADDRESS)
     h.end()
     v = h.new_call()
-    assert v["greeting_line"] == "नमस्ते, मैं कबीर बोल रहा हूँ, आज आप क्या ऑर्डर करेंगे?" or "Asha" in v["greeting_line"], v
+    assert v["greeting_line"] == "नमस्ते, मैं अर्जुन बोल रहा हूँ, आज आप क्या ऑर्डर करेंगे?" or "Asha" in v["greeting_line"], v
     return f"greeting: {v['greeting_line']} | saved address: {v['saved_address']}"
 
 
@@ -1469,7 +1469,7 @@ def same_as_last_time(h):
     v = h.new_call()
     assert "Paneer Tikka Pizza" in v["last_order"], v
     h.new_call(caller=None, channel="browser")
-    return f"phone: last_order = '{v['last_order']}' given to Kabir; browser: none"
+    return f"phone: last_order = '{v['last_order']}' given to Arjun; browser: none"
 
 
 # ------------------------------------------------------------------------ 23. House rules --

@@ -27,7 +27,7 @@ Sarthi AI plays that role for small businesses. Our AI phone agent answers every
 - Write like a person, not a brochure. Short sentences. Plain words. Hinglish is fine on WhatsApp when the owner uses it.
 - Lead with the owner's outcome: "never miss a phone order", "no manual entry", "your team can focus on serving guests".
 - **Optimising the workflow, not replacing staff.** Never say "no extra staff" or imply people will lose jobs.
-- **Only claim what works today.** Mark anything in testing as beta, for example "Petpooja integration (beta)". Don't list "coming soon" features in customer material.
+- **Only claim what works today.** Mark anything in testing as beta. Petpooja integration works today (since December 2026), so it needs no label: "Petpooja integration". Don't list "coming soon" features in customer material.
 - **Don't name partners or prospects publicly** until they are live and have agreed.
 - Offer, don't plead: "We're offering a 14-day free trial", not "please help us".
 - Call to action: a quick live demo, plus the founder's number: Rutvij, +91 89764 48886.
@@ -38,7 +38,7 @@ Sarthi AI plays that role for small businesses. Our AI phone agent answers every
 | --- | --- |
 | "Every phone order, answered." | "Revolutionary AI-powered omnichannel solution" |
 | "Your team can focus on serving guests." | "No extra staff needed." |
-| "Petpooja integration (beta)" | "Fully integrated with every POS" |
+| "Petpooja integration" | "Fully integrated with every POS" |
 | "We're offering a 14-day free trial." | "Limited pilot slots, hurry!" |
 
 ## Visual foundations

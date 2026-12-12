@@ -38,9 +38,9 @@ const KPIS = [
 ];
 
 const ORDERS = [
-  ["#1042", "Chicken Dum Biryani (L), Raita, Paneer Tikka", "₹720", "New"],
+  ["#1042", "Veg Dum Biryani (L), Raita, Paneer Tikka", "₹720", "New"],
   ["#1041", "Veg Hakka Noodles, Manchurian Gravy", "₹410", "Preparing"],
-  ["#1040", "Mutton Biryani (Full) × 2, Butter Naan × 4", "₹1,360", "Out for delivery"],
+  ["#1040", "Paneer Biryani (Full) × 2, Butter Naan × 4", "₹1,360", "Out for delivery"],
   ["#1039", "Dal Makhani (Half), Jeera Rice", "₹330", "Delivered"],
 ];
 

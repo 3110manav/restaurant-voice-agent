@@ -22,7 +22,7 @@ def fake(monkeypatch):
             {"user_id": "staff-1", "restaurant_id": "r1", "role": "staff"},
         ],
         phone_stores=[{"id": "s1", "slug": "tfk", "restaurant_slug": "tfk", "owner_whatsapp": OWNER_NUMBER,
-                       "phone_number": "+918000000000", "agent_name": "Kabir", "created_at": "1"}],
+                       "phone_number": "+918000000000", "agent_name": "Arjun", "created_at": "1"}],
         orders=[{"id": "o1", "store_id": "s1"}],
         phone_calls=[{"id": "c1", "store_id": "s1", "room": "samvaad:1"}],
     )
@@ -86,6 +86,14 @@ def test_the_owner_can_send_order_alerts_to_another_number(api, fake):
     assert saved["calls"]["alert_whatsapp"] == "+91 98765 43210"
     assert fake.tables["phone_stores"][0]["owner_whatsapp"] == "919876543210"
     assert fake.tables["restaurants"][0]["agent_rules"] == ""  # untouched: only what was sent changes
+
+
+def test_order_updates_on_whatsapp_are_off_until_the_owner_switches_them_on(api, fake):
+    assert api.get("/owner/restaurants/r1/agent").json()["calls"]["order_updates_whatsapp"] is False
+    on = api.put("/owner/restaurants/r1/agent", json={"order_updates_whatsapp": True}).json()
+    assert on["calls"]["order_updates_whatsapp"] is True and fake.tables["phone_stores"][0]["owner_order_updates"] is True
+    off = api.put("/owner/restaurants/r1/agent", json={"order_updates_whatsapp": False}).json()
+    assert off["calls"]["order_updates_whatsapp"] is False
 
 
 def test_a_number_without_whatsapp_is_refused(api, fake):

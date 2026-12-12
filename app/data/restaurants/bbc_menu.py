@@ -454,7 +454,7 @@ RESTAURANT = {
     "name": "Borivali Biryani Centre",
     "cuisine": "Biryani, Mughlai & Indo-Chinese",
     "tagline": "Dum biryani, tandoor, handi gravies and Indo-Chinese from Borivali West.",
-    "agent_name": "Kabir",
+    "agent_name": "Arjun",
     "accent_color": "#a16207",
 }
 STORY_FIELDS = ("short_description", "long_description", "ingredients", "allergens", "tags", "spice_level")

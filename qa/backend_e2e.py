@@ -1,6 +1,6 @@
 """Backend end-to-end run of the QA sheet's cases (Fusion Kitchen Sandbox), without a voice call.
 
-Samvaad's LLM is the one thing left out: each case calls our tool API in the order Kabir would, and checks what the
+Samvaad's LLM is the one thing left out: each case calls our tool API in the order Arjun would, and checks what the
 guest would hear (the exact `say` lines), the cart, the saved order, the Petpooja KOT payload, the WhatsApp messages
 and the kitchen's status callbacks.
 

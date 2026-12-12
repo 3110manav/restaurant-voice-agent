@@ -43,6 +43,7 @@ import { SupportTab } from "@/components/owner/support-tab";
 import { useOwnerSession } from "@/components/owner/use-owner-session";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isHexColor, readableOn } from "@/lib/brand";
+import { OWNER_FEATURES } from "@/lib/features";
 import { guestPageUrl } from "@/lib/merchant-host";
 import {
   AuthRequiredError,
@@ -323,13 +324,15 @@ function Console({ id, email }: { id: string; email: string }) {
         </div>
         <div className="flex-1 overflow-y-auto px-3">{nav}</div>
         <div className="space-y-1 border-t border-white/10 p-3 text-sm">
-          <Link
-            href={guestPageUrl(restaurant.slug, { rootDomain: process.env.NEXT_PUBLIC_MERCHANT_DOMAIN })}
-            target="_blank"
-            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-ink-soft hover:bg-white/5 hover:text-white"
-          >
-            <ExternalLink className="size-4" aria-hidden /> Guest page
-          </Link>
+          {OWNER_FEATURES.guestPageLink && (
+            <Link
+              href={guestPageUrl(restaurant.slug, { rootDomain: process.env.NEXT_PUBLIC_MERCHANT_DOMAIN })}
+              target="_blank"
+              className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-ink-soft hover:bg-white/5 hover:text-white"
+            >
+              <ExternalLink className="size-4" aria-hidden /> Guest page
+            </Link>
+          )}
           <Link
             href="/owner"
             className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-ink-soft hover:bg-white/5 hover:text-white"

@@ -5,7 +5,7 @@ portfolio/learning project covering the full stack of an applied LLM
 product: tool-calling agents, RAG, speech-to-text/text-to-speech, a
 premium Next.js frontend, and (optionally) real persistence via Supabase.
 
-> **Live right now: Veer (kirana) and Kabir (restaurants) only.** Meera and Ira
+> **Live right now: Veer (kirana) and Arjun (restaurants) only.** Meera and Ira
 > are hidden: their code stays, but the API, voice worker, CLIs and web app
 > refuse them. To bring one back, add its key to `ENABLED_PERSONAS` in
 > `app/agent/graph.py` and `ENABLED_PERSONA_KEYS` in `web/src/lib/personas.ts`.
@@ -18,7 +18,7 @@ and its own job:
 |---|---|---|
 | **Meera** | `online` | Delivery-app ordering, like Swiggy or Zomato |
 | **Veer** | `quick_commerce` | Instant grocery ordering, like Instamart or Blinkit — shampoo, snacks, batteries, not food |
-| **Kabir** | `waiter` | In-restaurant table-side assistant — ordering, plus water/napkins/bill/flagging an issue/calling staff |
+| **Arjun** | `waiter` | In-restaurant table-side assistant — ordering, plus water/napkins/bill/flagging an issue/calling staff |
 | **Ira** | `hotel` | Hotel front desk / in-room assistant — room-service ordering, housekeeping, reporting an issue, checkout |
 
 All four speak Hindi and English (and code-switched mixes of both), by
@@ -144,7 +144,7 @@ adding a third catalog later is a one-line call, not a new class.
 - `src/app/chat/[slug]/page.tsx` — one dynamic route for all four
   personas; branches on `layout`.
 - `src/components/ordering-page.tsx` + `src/components/menu/product-grid.tsx`
-  — the `"grid"` layout (Meera, Veer, Kabir): a browsable, filterable
+  — the `"grid"` layout (Meera, Veer, Arjun): a browsable, filterable
   product grid with instant add/remove, plus a persistent cart/service-log
   panel.
 - `src/components/chat/floating-chat-widget.tsx` — the floating chat/voice
@@ -222,7 +222,7 @@ cd web && npm run dev
 ```bash
 python cli.py                  # text, online persona (Meera)
 python cli.py quick_commerce   # text, quick-commerce persona (Veer)
-python cli.py waiter           # text, waiter persona (Kabir)
+python cli.py waiter           # text, waiter persona (Arjun)
 python cli.py hotel            # text, hotel persona (Ira)
 
 python voice_cli.py            # voice, online persona
@@ -233,7 +233,7 @@ python voice_cli.py waiter     # voice, waiter persona
 Try things like:
 - Meera: "What vegetarian mains do you have?" / "Add two margherita pizzas and a garlic naan" / "That's everything, check out"
 - Veer: "Add a shampoo and a pack of batteries" / "Do you have anything for a headache?"
-- Kabir: "Can you bring me a glass of water?" / "This is cold, can you reheat it?" / "Can we get the bill?"
+- Arjun: "Can you bring me a glass of water?" / "This is cold, can you reheat it?" / "Can we get the bill?"
 - Ira: "Can I get extra towels for room 204?" / "The AC isn't working" / "I'd like to check out"
 
 Everything above also works in Hindi, or mixed Hindi/English, for both
@@ -290,7 +290,7 @@ curl -X POST localhost:8000/chat -H 'content-type: application/json' \
 ## Restaurants (multi-restaurant mode)
 
 Beyond the four demo personas, Sarthi serves **real restaurants**: each has its own
-menu, its own waiter (Kabir by default, renameable), its own owner login, and its
+menu, its own waiter (Arjun by default, renameable), its own owner login, and its
 own link — `/r/<slug>?table=5`, the URL a table's QR code opens. Three demos are
 seeded: **The Saffron Table** (fine-dine, 105 dishes), **Sarson Da Khet** (a Punjabi
 dhaba with Half/Full portions) and **Slice Station** (a pizza chain; every pizza in
@@ -364,7 +364,7 @@ wrong photos out, but stock libraries have nothing for invented names ("Chilli J
 demo menus it matched about 13% of the pizza chain, so it suits classic dishes, not branded ones. For
 full coverage use owners' own photos, or generate images from each dish's description.
 
-## How Kabir behaves: guardrails and cross-selling
+## How Arjun behaves: guardrails and cross-selling
 
 The behaviour below is plain code around the model (`app/agent/guardrails.py`,
 `app/agent/salesflow.py`), so it costs no extra LLM call on the normal path.
@@ -394,7 +394,7 @@ digits plus "rupees" or रुपये). Speech-to-text hears either language w
 language is fixed when it starts. See
 `app/agent/language.py`.
 
-**Conversation.** Kabir does not open with the cuisines or sections. A vague "I'm hungry"
+**Conversation.** Arjun does not open with the cuisines or sections. A vague "I'm hungry"
 gets one easy question (veg or non-veg, spicy or mild); a hint gets two suggestions.
 
 **Cross-selling** is decided in code, once per table session: the guest's first real order
@@ -404,7 +404,7 @@ tables are only offered veg items, and unavailable dishes are never suggested. S
 classified by name (Beverages/Drinks, Desserts/Sweets, Breads/Sides/Rice), so a new
 restaurant needs no setup. The suggestion reaches the model as a hint on the tool result.
 
-**No unprompted prices.** Kabir doesn't mention a price or total until the guest asks (how much, the price,
+**No unprompted prices.** Arjun doesn't mention a price or total until the guest asks (how much, the price,
 the cost) or asks for the bill, and then he says the total. This is enforced three ways: in the prompt; by
 hiding prices from the model's tool results on turns where none were asked for; and by the output guard,
 which rejects any reply that speaks a rupee amount nobody asked for (regenerate once, then drop the
@@ -418,14 +418,14 @@ item, flag a problem, call staff, the bill), the tools record what happened as e
 actions covered everything the guest asked for; a size question, an ambiguous name, an unavailable dish
 or a question still goes to the model.
 
-**Instant acknowledgement (calls).** The moment the guest stops talking Kabir says a short "Sure." or
+**Instant acknowledgement (calls).** The moment the guest stops talking Arjun says a short "Sure." or
 "Let me check." (fixed phrases, audio cached and pre-generated, never for small talk) while the real
 answer is worked out. The call's speech adapter splits sentences with no minimum length
 (`app/voice/livekit_worker.py`), so each sentence of a longer reply also starts playing as soon as it
 is ready.
 
 **Phone layout.** Below the `lg` breakpoint the ordering page has a bar pinned to the bottom (the cart
-summary and an "Ask Kabir" button). The chat and the cart open as bottom sheets over a dimmed menu
+summary and an "Ask Arjun" button). The chat and the cart open as bottom sheets over a dimmed menu
 (half height, drag or tap the handle for full height, tap outside to close; they rise above the
 on-screen keyboard). A voice call is lifted out of the chat so it survives closing it: while it is live a
 slim strip above the bar (orb, state, latest line, mute, end) lets the guest keep browsing and ordering.
@@ -434,7 +434,7 @@ chat bubble and the cart column. See `web/src/components/mobile/` and `web/src/h
 
 **The call screen.** A call shows a soft, grainy gradient orb (`web/src/components/voice/agent-orb.tsx`,
 one WebGL shader, tinted with the restaurant's colour). It drifts when idle, stirs while the guest talks,
-shimmers while Kabir thinks, and while Kabir speaks waves travel inward through it in time with his real
+shimmers while Arjun thinks, and while Arjun speaks waves travel inward through it in time with his real
 voice level (a Web Audio analyser on the agent's track). Without WebGL it falls back to a pulsing gradient circle.
 
 **Staying warm.** The backend loads every restaurant's menu at startup, the web app pings `/api/health`
@@ -567,7 +567,7 @@ to end against a real LiveKit Cloud project, not just in isolation.
   up. Themed through LiveKit's `--lk-*` CSS custom properties rather than
   its default styling.
 - The call button lives in `ChatPanel` next to the push-to-talk mic, so
-  it's available in both the floating widget (Meera/Veer/Kabir) and
+  it's available in both the floating widget (Meera/Veer/Arjun) and
   the full-page chat (Ira).
 
 **Verified live** (see git history for the session transcript): a test
@@ -669,7 +669,7 @@ Redeploy the worker whenever `app/` changes: it runs its own copy of the agent c
 
 ### Stores, customers and medicines
 
-A store is a row in `restaurants` with a `business_type`: `restaurant` (Kabir, dine-in), `kirana` (a general
+A store is a row in `restaurants` with a `business_type`: `restaurant` (Arjun, dine-in), `kirana` (a general
 store) or `pharmacy`. Kirana and pharmacy orders are always delivered; they use the `store` persona
 (`app/agent/graph.py`), with no waiter tools and no cross-selling.
 
@@ -816,7 +816,7 @@ voice pipeline are exercised manually via the CLIs and web app.
 2. ✅ **Speech-to-text** — mic input via Sarvam AI's Saaras.
 3. ✅ **Text-to-speech** — Sarvam AI's Bulbul v4 Flash, with the voice
    chosen automatically by script.
-4. ✅ **Two personas → four personas** — Meera, Veer, Kabir, Ira,
+4. ✅ **Two personas → four personas** — Meera, Veer, Arjun, Ira,
    all under the Sarthi brand, sharing one engine.
 5. ✅ **Hindi voice output**, alongside the Hindi STT/understanding that
    already worked.
