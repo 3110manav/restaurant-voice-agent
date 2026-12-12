@@ -15,7 +15,7 @@ SARVAM_MIXED_VOICE = "shubh_enhi_banking"
 PERSONA_VOICES: dict[str, dict[str, str]] = {
     "online": {"en": "hannah", "hi": SARVAM_HINDI_VOICE, "mixed": SARVAM_MIXED_VOICE},          # Meera
     "quick_commerce": {"en": "austin", "hi": SARVAM_HINDI_VOICE, "mixed": SARVAM_MIXED_VOICE},  # Veer
-    "waiter": {"en": "daniel", "hi": SARVAM_HINDI_VOICE, "mixed": SARVAM_MIXED_VOICE},          # Kabir
+    "waiter": {"en": "daniel", "hi": SARVAM_HINDI_VOICE, "mixed": SARVAM_MIXED_VOICE},          # Arjun
     "hotel": {"en": "diana", "hi": SARVAM_HINDI_VOICE, "mixed": SARVAM_MIXED_VOICE},            # Ira
     "store": {"en": "troy", "hi": SARVAM_HINDI_VOICE, "mixed": SARVAM_MIXED_VOICE},          # Shubh and Sehat (kirana, pharmacy)
 }

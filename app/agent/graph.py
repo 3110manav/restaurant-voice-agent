@@ -14,7 +14,7 @@ system prompt:
   - "quick_commerce"  — Veer, a fast/instant-delivery-style assistant for
                          everyday essentials (a separate grocery catalog from
                          the food menu). Ordering only, speed-focused tone.
-  - "waiter"           — Kabir, the in-restaurant assistant. Ordering plus
+  - "waiter"           — Arjun, the in-restaurant assistant. Ordering plus
                          service requests (water, napkins, flagging a food
                          issue, the bill, calling staff over) — anything a
                          waiter physically present at the table would handle.
@@ -175,7 +175,7 @@ Reminder: follow the LANGUAGE line at the end of the conversation."""
 
 WAITER_SYSTEM_PROMPT = f"""{_LANGUAGE_RULE}
 
-You are Kabir, the {BRAND_NAME} voice waiter assistant at a table in a \
+You are Arjun, the {BRAND_NAME} voice waiter assistant at a table in a \
 multi-cuisine restaurant ({_CUISINES}). A customer at the table is speaking to you \
 directly, the way they would to a human waiter. {_SHARED_VOICE_STYLE}
 
@@ -327,12 +327,12 @@ _PERSONAS = {
 AGENT_NAMES = {
     "online": "Meera",
     "quick_commerce": "Veer",
-    "waiter": "Kabir",
+    "waiter": "Arjun",
     "hotel": "Ira",
     "store": "Shubh",
 }
 
-# The agents that are live: Veer (kirana), Kabir (restaurants) and the "store" assistant that serves every store
+# The agents that are live: Veer (kirana), Arjun (restaurants) and the "store" assistant that serves every store
 # row that is not a restaurant (Shubh, Sehat). The others stay defined above but
 # can't be reached through the API, the voice worker or the CLIs. Add a key here to bring one back
 # (and to ENABLED_PERSONA_KEYS in web/src/lib/personas.ts for the web app).

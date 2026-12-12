@@ -16,7 +16,7 @@ def test_english_voice_gender_matches_agent_gender():
     assert voices_for("online")["en"] in ORPHEUS_FEMALE  # Meera
     assert voices_for("hotel")["en"] in ORPHEUS_FEMALE  # Ira
     assert voices_for("quick_commerce")["en"] in ORPHEUS_MALE  # Veer
-    assert voices_for("waiter")["en"] in ORPHEUS_MALE  # Kabir
+    assert voices_for("waiter")["en"] in ORPHEUS_MALE  # Arjun
 
 
 def test_every_agent_speaks_as_shubh():

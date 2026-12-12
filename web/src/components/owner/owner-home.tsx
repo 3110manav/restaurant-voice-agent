@@ -11,6 +11,7 @@ import { useOwnerSession } from "@/components/owner/use-owner-session";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isHexColor, readableOn } from "@/lib/brand";
+import { OWNER_FEATURES } from "@/lib/features";
 import { guestPageUrl } from "@/lib/merchant-host";
 import {
   AuthRequiredError,
@@ -192,13 +193,15 @@ function RestaurantCard({ r }: { r: OwnerRestaurant }) {
         >
           Open dashboard <ArrowRight className="size-4" aria-hidden="true" />
         </Link>
-        <Link
-          href={guestPageUrl(r.slug, { rootDomain: process.env.NEXT_PUBLIC_MERCHANT_DOMAIN })}
-          target="_blank"
-          className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line px-4 text-sm font-semibold text-ink transition-colors hover:bg-ivory focus-visible:ring-2 focus-visible:ring-saffron-deep focus-visible:outline-none"
-        >
-          Guest page <ArrowUpRight className="size-4" aria-hidden="true" />
-        </Link>
+        {OWNER_FEATURES.guestPageLink && (
+          <Link
+            href={guestPageUrl(r.slug, { rootDomain: process.env.NEXT_PUBLIC_MERCHANT_DOMAIN })}
+            target="_blank"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line px-4 text-sm font-semibold text-ink transition-colors hover:bg-ivory focus-visible:ring-2 focus-visible:ring-saffron-deep focus-visible:outline-none"
+          >
+            Guest page <ArrowUpRight className="size-4" aria-hidden="true" />
+          </Link>
+        )}
       </div>
     </article>
   );
@@ -339,7 +342,11 @@ function CreateRestaurant({ email, onCreated, highlight }: { email: string; onCr
           in your real menu after.
         </p>
         <ul className="mt-6 flex flex-col gap-2.5">
-          {["Its own guest page and link", "An AI agent that knows the menu", "Edit dishes and prices any time"].map((point) => (
+          {[
+            ...(OWNER_FEATURES.guestPageLink ? ["Its own guest page and link"] : []),
+            "An AI agent that knows the menu",
+            "Edit dishes and prices any time",
+          ].map((point) => (
             <li key={point} className="flex items-center gap-2.5 text-sm text-white">
               <Check className="size-4 text-saffron" aria-hidden="true" /> {point}
             </li>

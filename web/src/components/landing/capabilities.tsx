@@ -9,7 +9,7 @@ const CHIPS = [
   "Half, full, sizes & add-ons",
   "Reads the order back",
   "Orders on WhatsApp",
-  "Petpooja integration (beta)",
+  "Petpooja integration",
   "Greets regulars by name",
   "Every call transcribed",
   "Follows your house rules",

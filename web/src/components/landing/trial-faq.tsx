@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useId, useState } from "react";
 
 import { Reveal, SectionLabel } from "@/components/landing/reveal";
-import { CONTACTS, CONTACT_NAMES, SIGNUP_URL } from "@/lib/site";
+import { FAQS } from "@/lib/faqs";
+import { CONTACTS, SIGNUP_URL } from "@/lib/site";
 import { cn } from "@/lib/utils";
 
 /** The saffron "14-day free trial" band, as the brand's leaflets have it. */
@@ -65,33 +66,6 @@ export function TrialBand() {
     </section>
   );
 }
-
-const FAQS = [
-  {
-    q: "Does Sarthi replace my staff?",
-    a: "No. Sarthi takes the phone calls so your team can focus on the guests in front of them, and on the cooking.",
-  },
-  {
-    q: "Which languages does it speak?",
-    a: "Hindi, English and the mix of both that most callers use. Sarthi follows the caller's language through the call.",
-  },
-  {
-    q: "How does Sarthi learn my menu?",
-    a: "Share your menu as a photo, PDF or spreadsheet and we set it up. You can change prices, descriptions and what's available any time from your dashboard, and Sarthi uses the update on the next call.",
-  },
-  {
-    q: "Does it work with my POS?",
-    a: "Petpooja integration is in beta: orders can go straight into Petpooja. With any other setup, every order reaches you on WhatsApp.",
-  },
-  {
-    q: "What does it cost?",
-    a: `We're offering a 14-day free trial. After that, talk to ${CONTACT_NAMES} and we'll find a plan that fits your business.`,
-  },
-  {
-    q: "How do I get started?",
-    a: `Create your account, or call ${CONTACTS.map((c) => `${c.firstName} on ${c.phoneDisplay}`).join(" or ")} for a quick live demo on your own menu.`,
-  },
-];
 
 function FaqItem({ q, a }: { q: string; a: string }) {
   const [open, setOpen] = useState(false);

@@ -108,7 +108,7 @@ def _payment_claimed(phone: str, order: dict, restaurant: str) -> dict:
         meta["payment_claimed_at"] = datetime.now(timezone.utc).isoformat()
         _c().table("orders").update({"pos_meta": meta}).eq("id", order["id"]).execute()
         store = _store_of(order)
-        if store and store.get("owner_whatsapp"):
+        if store and store.get("owner_whatsapp") and phone_repository.owner_gets_order_updates(store):
             phone_repository.queue_message(
                 store["owner_whatsapp"], "owner_note",
                 {"type": "text", "text": (
@@ -148,7 +148,7 @@ def _about_order(phone: str, order: dict, text: str) -> dict:
             "customer_phone": phone,
         })
         store = _store_of(order)
-        if store and store.get("owner_whatsapp"):
+        if store and store.get("owner_whatsapp") and phone_repository.owner_gets_order_updates(store):
             phone_repository.queue_message(
                 store["owner_whatsapp"], "owner_note",
                 {"type": "text", "text": f"Guest message about order {order['payment_ref']} "

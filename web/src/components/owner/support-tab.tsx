@@ -476,7 +476,7 @@ function TicketSheet({
               <section className="flex flex-col gap-2 text-sm">
                 <h3 className="font-semibold">History</h3>
                 <ol className="flex flex-col gap-2 border-l pl-3">
-                  {(ticket.activity.length ? ticket.activity : [{ at: ticket.created_at, kind: "opened", text: ticket.reason, by: "Kabir" } as TicketEvent]).map(
+                  {(ticket.activity.length ? ticket.activity : [{ at: ticket.created_at, kind: "opened", text: ticket.reason, by: "Arjun" } as TicketEvent]).map(
                     (e, i) => (
                       <li key={i}>
                         <span className="font-medium">{EVENT_LABEL[e.kind] ?? e.kind}</span>

@@ -68,7 +68,9 @@ def _item_descriptor(item: dict, prices: bool = True) -> str:
         bits.append(f"spice: {item['spice_level']}")
     if item.get("brand"):
         bits.append(f"brand: {item['brand']}")
-    if item.get("is_available") is False:
+    if item.get("sold_on_calls") is False:
+        bits.append("not available on phone orders")
+    elif item.get("is_available") is False:
         bits.append("currently unavailable")
     return ", ".join(bits)
 
@@ -175,6 +177,8 @@ def add_item_to_cart(
         return "Quantity must be at least 1."
     if quantity > MAX_LINE_QUANTITY:
         return f"{quantity} of one item is more than I can take by voice. Ask the customer to confirm the number, up to {MAX_LINE_QUANTITY}."
+    if item.get("sold_on_calls") is False:  # the owner's switch: a dish the restaurant doesn't deliver
+        return f"{item['name']} isn't available on phone orders."
     if item.get("is_available") is False:
         return f"{item['name']} isn't available right now."
 

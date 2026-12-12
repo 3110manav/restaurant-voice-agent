@@ -35,7 +35,7 @@ python -m app.phone.setup_store add --slug kirana-demo --name "Sharma Kirana" --
 ```
 
 ```bash
-python -m app.phone.setup_store add --slug slice-station --name "Slice Station" --type restaurant --agent Kabir --owner 9198XXXXXXXX --upi yourid@bank --payee "Slice Station" --restaurant slice-station
+python -m app.phone.setup_store add --slug slice-station --name "Slice Station" --type restaurant --agent Arjun --owner 9198XXXXXXXX --upi yourid@bank --payee "Slice Station" --restaurant slice-station
 ```
 
 Point the test number at a store. Run this again to switch to the other one:

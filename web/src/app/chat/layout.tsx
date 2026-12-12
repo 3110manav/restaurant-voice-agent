@@ -1,6 +1,10 @@
+import type { Metadata } from "next";
+
 import { AppSidebar } from "@/components/app-sidebar";
 import { SidebarInset, SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
+
+export const metadata: Metadata = { title: "Demo agents — Sarthi", robots: { index: false, follow: false } };
 
 export default function ChatLayout({ children }: { children: React.ReactNode }) {
   return (

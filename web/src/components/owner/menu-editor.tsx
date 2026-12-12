@@ -37,6 +37,7 @@ export function MenuEditor({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
+  const [busySection, setBusySection] = useState<string | null>(null);
 
   useEffect(() => {
     if (!notice) return;
@@ -54,6 +55,7 @@ export function MenuEditor({
 
   const withStory = dishes.filter((d) => d.long_description).length;
   const unavailable = dishes.filter((d) => d.is_available === false).length;
+  const offCalls = dishes.filter((d) => d.pos_item_id && d.sold_on_calls === false).length;
   const bestsellers = dishes.filter((d) => d.is_bestseller).length;
   const fresh = dishes.filter((d) => d.is_new).length;
 
@@ -70,6 +72,35 @@ export function MenuEditor({
       await onChanged();
     } catch (err) {
       setError((err as Error).message);
+    }
+  }
+
+  /** A POS dish's "Available" switch: Petpooja sends the whole offline menu, and the owner switches off what isn't
+   * sold on calls (sizzlers, dine-in platters). Stock still comes from the POS. */
+  async function toggleOnCalls(dish: MenuItem) {
+    setError(null);
+    try {
+      await saveDish(restaurant.id, dish.id, { sold_on_calls: dish.sold_on_calls === false });
+      await onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  }
+
+  /** Every POS dish of one section on or off for calls at once ("Sizzlers" off). */
+  async function setSectionOnCalls(category: string, items: MenuItem[], on: boolean) {
+    const change = items.filter((d) => d.pos_item_id && (d.sold_on_calls !== false) !== on);
+    if (!change.length) return;
+    setError(null);
+    setBusySection(category);
+    try {
+      for (const dish of change) await saveDish(restaurant.id, dish.id, { sold_on_calls: on });
+      setNotice(`${change.length} ${category} ${change.length === 1 ? "dish is" : "dishes are"} now ${on ? "available" : "unavailable"} on calls.`);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusySection(null);
+      await onChanged();
     }
   }
 
@@ -107,15 +138,18 @@ export function MenuEditor({
             <span className="font-medium">{fromPos} dishes come from {posName}.</span>{" "}
             <span className="text-muted-foreground">
               Their names, prices, sizes and stock update by themselves when you change them in {posName} (this page
-              refreshes every 15 seconds). Here you choose what the waiter recommends (bestseller, new, promo note) and how
-              each dish is described.
+              refreshes every 15 seconds). {posName} sends your whole offline menu, so switch off{" "}
+              <span className="font-medium text-foreground">Available</span> for anything you don&apos;t sell on phone
+              orders (sizzlers, dine-in platters): the agent won&apos;t offer it, and tells callers it isn&apos;t available.
+              Here you also choose what the waiter recommends (bestseller, new, promo note) and how each dish is described.
             </span>
           </p>
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          {dishes.length} dishes · {withStory} with a story · {unavailable} unavailable · {bestsellers} bestsellers · {fresh} new
+          {dishes.length} dishes · {withStory} with a story · {unavailable} unavailable
+          {offCalls > 0 && ` (${offCalls} switched off for calls)`} · {bestsellers} bestsellers · {fresh} new
         </p>
         <div className="flex gap-2">
           <input
@@ -137,9 +171,32 @@ export function MenuEditor({
 
       {grouped.map(({ category, items }) => (
         <section key={category} className="flex flex-col gap-1">
-          <h3 className="text-sm font-semibold text-muted-foreground">
-            {category} ({items.length})
-          </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-muted-foreground">
+              {category} ({items.length})
+            </h3>
+            {!readOnly && items.some((d) => d.pos_item_id) && (
+              <div className="flex items-center gap-1 text-xs">
+                <span className="text-muted-foreground">On calls:</span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={busySection !== null || items.every((d) => !d.pos_item_id || d.sold_on_calls !== false)}
+                  onClick={() => setSectionOnCalls(category, items, true)}
+                >
+                  All available
+                </Button>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  disabled={busySection !== null || items.every((d) => !d.pos_item_id || d.sold_on_calls === false)}
+                  onClick={() => setSectionOnCalls(category, items, false)}
+                >
+                  {busySection === category ? "Saving…" : "All unavailable"}
+                </Button>
+              </div>
+            )}
+          </div>
           <div className="divide-y rounded-lg border">
             {items.map((dish) => (
               <div
@@ -178,18 +235,30 @@ export function MenuEditor({
                   New
                 </label>
                 {dish.pos_item_id ? (
-                  <span
-                    className={cn(
-                      "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
-                      dish.is_available === false
-                        ? "bg-rose-500/10 text-rose-700 dark:text-rose-300"
-                        : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                  <>
+                    {(dish.in_stock ?? dish.is_available) === false && (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full bg-rose-500/10 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:text-rose-300"
+                        title={`Stock comes from ${posName ?? "your POS"}: switch it back on there`}
+                      >
+                        <span className="size-1.5 rounded-full bg-rose-500" />
+                        Out of stock in {posName ?? "POS"}
+                      </span>
                     )}
-                    title={`Stock comes from ${posName ?? "your POS"}`}
-                  >
-                    <span className={cn("size-1.5 rounded-full", dish.is_available === false ? "bg-rose-500" : "bg-emerald-500")} />
-                    {dish.is_available === false ? "Off" : "In stock"}
-                  </span>
+                    <label
+                      className="flex items-center gap-1.5 text-xs"
+                      title="Switch off what you don't sell on phone orders: the agent won't offer it, and tells callers it isn't available"
+                    >
+                      <input
+                        type="checkbox"
+                        disabled={readOnly || busySection !== null}
+                        checked={dish.sold_on_calls !== false}
+                        onChange={() => toggleOnCalls(dish)}
+                        aria-label={`${dish.name} available on calls`}
+                      />
+                      Available
+                    </label>
+                  </>
                 ) : (
                   <label className="flex items-center gap-1.5 text-xs">
                     <input

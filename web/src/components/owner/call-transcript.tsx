@@ -8,7 +8,7 @@ export function callLength(seconds: number | null | undefined): string {
   return s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60 ? `${s % 60} s` : ""}`.trim();
 }
 
-/** A phone call as a chat: the guest on the right, Kabir on the left. */
+/** A phone call as a chat: the guest on the right, Arjun on the left. */
 export function CallTranscript({ lines, empty }: { lines: TranscriptLine[]; empty?: string }) {
   if (lines.length === 0) {
     return <p className="text-sm text-muted-foreground">{empty ?? "No transcript for this call."}</p>;
@@ -26,7 +26,7 @@ export function CallTranscript({ lines, empty }: { lines: TranscriptLine[]; empt
           )}
         >
           <span className="mb-0.5 block text-[11px] opacity-70">
-            {line.role === "user" ? "Guest" : line.role === "agent" ? "Kabir" : "Call"}
+            {line.role === "user" ? "Guest" : line.role === "agent" ? "Arjun" : "Call"}
           </span>
           {line.text}
         </li>

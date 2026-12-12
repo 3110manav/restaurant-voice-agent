@@ -76,7 +76,11 @@ def dish_from_row(row: dict, category_names: dict[str, str]) -> dict:
         "pairs_with": row.get("pairs_with") or [],
         "order_role": row.get("order_role"),
         "variants": [{"name": v["name"], "price": float(v["price"])} for v in variants],
-        "is_available": row["is_available"],
+        # What the agent may sell: in stock (the POS's, for a POS dish) AND switched on for calls by the owner. A
+        # Petpooja menu is the whole offline menu, so the owner switches off what isn't delivered (sizzlers...).
+        "is_available": bool(row["is_available"]) and row.get("sold_on_calls") is not False,
+        "in_stock": bool(row["is_available"]),
+        "sold_on_calls": row.get("sold_on_calls") is not False,
         "is_bestseller": bool(row.get("is_bestseller")),
         "is_new": bool(row.get("is_new")),
         "promo_note": row.get("promo_note") or "",
@@ -195,7 +199,11 @@ class RestaurantMenu:
         try:
             vector = embedding.embed_query(query)
             matches = repository.match_dishes(self.restaurant["id"], vector, k)
-            dishes = [self.by_id[m["dish_id"]] for m in matches if m["dish_id"] in self.by_id]
+            # A dish the owner switched off for calls is never read out; asked for by name, it is "not available".
+            dishes = [
+                self.by_id[m["dish_id"]] for m in matches
+                if m["dish_id"] in self.by_id and self.by_id[m["dish_id"]].get("sold_on_calls", True)
+            ]
             if dishes:
                 return dishes
         except Exception:

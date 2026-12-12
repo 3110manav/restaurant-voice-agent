@@ -117,6 +117,8 @@ class DishIn(BaseModel):
     is_veg: bool | None = None
     spice_level: str | None = None
     is_available: bool | None = None
+    # Offered on phone orders. The owner's, even for a POS dish (Petpooja sends the offline menu: sizzlers too).
+    sold_on_calls: bool | None = None
     is_bestseller: bool | None = None
     is_new: bool | None = None
     promo_note: str | None = None
@@ -458,6 +460,7 @@ class AgentSettingsIn(BaseModel):
     upi_id: str | None = None
     upi_payee_name: str | None = None
     cod_available: bool | None = None
+    order_updates_whatsapp: bool | None = None  # new orders on the owner's WhatsApp (off by default)
 
 
 @router.get("/restaurants/{restaurant_id}/agent")
@@ -474,6 +477,7 @@ def save_agent_settings(restaurant_id: str, body: AgentSettingsIn, user_id: str 
         return agent_config.update(
             restaurant, rules=body.rules, alert_whatsapp=body.alert_whatsapp,
             upi_id=body.upi_id, upi_payee_name=body.upi_payee_name, cod_available=body.cod_available,
+            order_updates_whatsapp=body.order_updates_whatsapp,
         )
     except agent_config.ConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
