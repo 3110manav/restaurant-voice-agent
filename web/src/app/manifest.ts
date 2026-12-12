@@ -13,6 +13,9 @@ export default function manifest(): MetadataRoute.Manifest {
     theme_color: BRAND.charcoal,
     lang: "en-IN",
     categories: ["business", "productivity"],
-    icons: [{ src: "/brand/sarthi-icon.png", sizes: "1024x1024", type: "image/png", purpose: "any" }],
+    icons: [
+      { src: "/icon.png", sizes: "192x192", type: "image/png", purpose: "any" },
+      { src: "/brand/sarthi-icon.png", sizes: "1024x1024", type: "image/png", purpose: "any" },
+    ],
   };
 }
