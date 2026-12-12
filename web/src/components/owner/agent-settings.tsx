@@ -138,6 +138,8 @@ function RuleBook({
 
 const label = "text-xs font-medium tracking-wide text-muted-foreground uppercase";
 
+type Saving = "alert" | "upi" | "cod" | "updates";
+
 function WhatsAppNumbers({
   restaurantId,
   settings,
@@ -151,13 +153,20 @@ function WhatsAppNumbers({
   const [alertNumber, setAlertNumber] = useState(calls?.alert_whatsapp ?? "");
   const [upiId, setUpiId] = useState(calls?.upi_id ?? "");
   const [payee, setPayee] = useState(calls?.upi_payee_name ?? "");
-  const [saving, setSaving] = useState<"alert" | "upi" | "cod" | null>(null);
-  const [message, setMessage] = useState<{ on: "alert" | "upi" | "cod"; text: string } | null>(null);
+  const [saving, setSaving] = useState<Saving | null>(null);
+  const [message, setMessage] = useState<{ on: Saving; text: string } | null>(null);
   const cod = calls?.cod_available !== false;
+  const orderUpdates = calls?.order_updates_whatsapp === true;
 
   async function save(
-    on: "alert" | "upi" | "cod",
-    patch: { alert_whatsapp?: string; upi_id?: string; upi_payee_name?: string; cod_available?: boolean }
+    on: Saving,
+    patch: {
+      alert_whatsapp?: string;
+      upi_id?: string;
+      upi_payee_name?: string;
+      cod_available?: boolean;
+      order_updates_whatsapp?: boolean;
+    }
   ) {
     setSaving(on);
     setMessage(null);
@@ -171,7 +180,11 @@ function WhatsAppNumbers({
         on,
         text:
           on === "alert"
-            ? "Saved. New orders go to this number."
+            ? "Saved. Alerts go to this number."
+            : on === "updates"
+              ? next.calls?.order_updates_whatsapp
+                ? "On. New orders now come to this WhatsApp number too."
+                : "Off. Orders stay on your dashboard; guests still get their bill on WhatsApp."
             : on === "cod"
               ? next.calls?.cod_available === false
                 ? "Saved. Guests now pay by UPI first and reply DONE; you accept once the money is in."
@@ -242,10 +255,43 @@ function WhatsAppNumbers({
             </Button>
           </div>
           <span className="text-xs text-muted-foreground">
-            New orders, callback requests and payment updates arrive here on WhatsApp. Use any phone that has WhatsApp.
+            Callback requests and urgent problems (an order that didn&apos;t reach Petpooja, a bill that didn&apos;t reach
+            the guest) arrive here on WhatsApp. Use any phone that has WhatsApp.
           </span>
           {message?.on === "alert" && <span className="text-xs">{message.text}</span>}
         </form>
+        <div className="flex flex-col gap-2">
+          <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-col gap-0.5">
+              <span id="order-updates-label" className={label}>
+                Order updates on WhatsApp
+              </span>
+              <span id="order-updates-hint" className="text-xs text-muted-foreground">
+                {orderUpdates
+                  ? "On: every new order, a guest's \"I've paid\" and guest messages about an order also come to the number above, with Accept buttons."
+                  : "Off: orders are on your dashboard (and in Petpooja, if connected), not on WhatsApp. Guests still get their bill and updates on WhatsApp."}
+                {!orderUpdates && !cod && " With pay-first UPI on, switch this on so you can accept paid orders."}
+              </span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={orderUpdates}
+              aria-labelledby="order-updates-label"
+              aria-describedby="order-updates-hint"
+              disabled={!calls || saving !== null}
+              onClick={() => void save("updates", { order_updates_whatsapp: !orderUpdates })}
+              className={`relative mt-0.5 inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${
+                orderUpdates ? "bg-emerald-600" : "bg-muted-foreground/30"
+              }`}
+            >
+              <span
+                className={`inline-block size-5 rounded-full bg-white shadow transition-transform ${orderUpdates ? "translate-x-5" : "translate-x-0.5"}`}
+              />
+            </button>
+          </div>
+          {message?.on === "updates" && <span className="text-xs">{message.text}</span>}
+        </div>
         <form
           onSubmit={(e) => {
             e.preventDefault();

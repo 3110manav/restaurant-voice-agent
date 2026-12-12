@@ -5,6 +5,7 @@ import { LegalContact, LegalList, LegalPage, LegalSection } from "@/components/l
 export const metadata: Metadata = {
   title: "Terms of Service · Sarthi AI",
   description: "The terms for using Sarthi AI: the phone-ordering agent, the WhatsApp messages and the owner dashboard.",
+  alternates: { canonical: "/terms" },
 };
 
 export default function TermsPage() {

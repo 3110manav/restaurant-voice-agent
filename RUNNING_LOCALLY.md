@@ -126,7 +126,7 @@ exist on this laptop. On a new machine, copy `.env.example` and `web/.env.exampl
 ```bash
 cd /Users/mintoak/Desktop/restaurant-voice-agent
 source .venv/bin/activate
-python cli.py                 # text chat with Kabir (restaurant)
+python cli.py                 # text chat with Arjun (restaurant)
 python voice_cli.py           # push-to-talk voice with your mic and speakers
 ```
 

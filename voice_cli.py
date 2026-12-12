@@ -5,7 +5,7 @@ back through the speakers (Orpheus/Groq for English, Sarvam AI's Bulbul
 for Hindi — see app/voice/tts.py).
 
 Usage:
-    python voice_cli.py                  # in-restaurant waiter persona (Kabir)
+    python voice_cli.py                  # in-restaurant waiter persona (Arjun)
     python voice_cli.py quick_commerce   # kirana persona (Veer)
 """
 import sys

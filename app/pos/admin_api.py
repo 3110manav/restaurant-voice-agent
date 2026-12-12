@@ -2,8 +2,13 @@
 
 Onboarding a Petpooja restaurant = pick an existing restaurant or create a new (draft) one, paste the restID /
 mapping code and the app key, app secret and access token from Petpooja's Configuration page. The credentials are
-encrypted before they are stored and are never sent back: responses only carry their last 4 characters. A webhook
-token is generated and shown ONCE, together with what to paste into Petpooja's webhook configuration.
+encrypted before they are stored and are never sent back: responses only carry their last 4 characters.
+
+The webhook token Petpooja sends us: Petpooja sets our Base URL and token once, for all our restaurants, before it
+issues any restaurant's credentials. Put that token in PETPOOJA_PRODUCTION_WEBHOOK_TOKEN (and
+PETPOOJA_SANDBOX_WEBHOOK_TOKEN) and every restaurant accepts it, with nothing to paste per restaurant. A token Petpooja
+already has can also be entered for one restaurant. Only when neither is given is a token generated, and it is shown
+ONCE, with what to paste into Petpooja's webhook configuration.
 """
 import os
 import re
@@ -27,6 +32,7 @@ Status = Literal["draft", "menu_synced", "live", "paused"]
 
 _POS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{3,64}$")
 _SECRET_RE = re.compile(r"^\S{8,512}$")
+_WEBHOOK_TOKEN_RE = re.compile(r"^\S{20,200}$")
 
 
 def _check_pos_id(v: str) -> str:
@@ -45,6 +51,17 @@ def _check_secret(value: str | None, label: str) -> str | None:
     return value
 
 
+def _check_webhook_token(value: str | None) -> str | None:
+    value = (value or "").strip()
+    if value.lower().startswith("bearer "):  # pasted with the header's prefix
+        value = value[7:].strip()
+    if not value:
+        return None
+    if not _WEBHOOK_TOKEN_RE.match(value):
+        raise ValueError("Webhook token looks wrong: it should be 20-200 characters with no spaces")
+    return value
+
+
 class NewRestaurant(BaseModel):
     name: str = Field(min_length=2, max_length=120)
     cuisine: str | None = Field(default=None, max_length=80)
@@ -60,12 +77,19 @@ class OnboardIn(BaseModel):
     app_key: str
     app_secret: str
     access_token: str
+    # The token Petpooja already has for this restaurant; empty = the environment's shared token, or a new one.
+    webhook_token: str | None = None
     notes: str = Field(default="", max_length=500)
 
     @field_validator("pos_restaurant_id")
     @classmethod
     def _pos_id(cls, v: str) -> str:
         return _check_pos_id(v)
+
+    @field_validator("webhook_token")
+    @classmethod
+    def _webhook_token(cls, v: str | None) -> str | None:
+        return _check_webhook_token(v)
 
     @field_validator("app_key", "app_secret", "access_token")
     @classmethod
@@ -98,15 +122,36 @@ class IntegrationPatch(BaseModel):
         return _check_secret(v or None, info.field_name.replace("_", " "))
 
 
+class WebhookTokenIn(BaseModel):
+    token: str | None = None  # one Petpooja already has; empty = generate a new one
+
+    @field_validator("token")
+    @classmethod
+    def _token(cls, v: str | None) -> str | None:
+        return _check_webhook_token(v)
+
+
 # ------------------------------------------------------------------- helpers --
 
 
-def _webhook_setup(provider: str, token: str | None) -> dict:
-    """What to paste into the POS's webhook configuration (see app/pos/petpooja/webhooks.py)."""
+def _shared_hints(provider: str) -> dict:
+    """Last 4 characters of each environment's shared webhook token, or None where none is set."""
+    return {
+        env: (token[-4:] if (token := repository.shared_webhook_token(provider, env)) else None)
+        for env in ("production", "sandbox")
+    }
+
+
+def _webhook_setup(provider: str, token: str | None, source: str = "generated", environment: str | None = None) -> dict:
+    """What to paste into the POS's webhook configuration (see app/pos/petpooja/webhooks.py). `token` is set only
+    for a newly generated one; `source` says where the token Petpooja must send comes from (generated / entered /
+    shared), so the page knows whether there is anything new to give Petpooja."""
     base = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
     return {
         "base_url": f"{base}/pos/{provider}/" if base else None,
         "base_url_missing": not base,
+        "token_source": source,
+        "shared_token_hint": _shared_hints(provider).get(environment) if environment else None,
         "client_authorization": f"Bearer {token}" if token else None,
         # Fallback if the POS can't send the header: the token rides in the base URL instead.
         "base_url_with_token": f"{base}/pos/{provider}/k/{token}/" if base and token else None,
@@ -177,6 +222,7 @@ def overview() -> dict:
         "integrations": repository.list_integrations(),
         "encryption_ready": crypto.is_configured(),
         "public_base_url_set": bool(os.environ.get("PUBLIC_BASE_URL")),
+        "shared_webhook_tokens": _shared_hints("petpooja"),
     }
 
 
@@ -192,19 +238,20 @@ def onboard(body: OnboardIn) -> dict:
     else:
         restaurant, owner_note = _create_restaurant(body.new_restaurant)
     try:
-        integration, token = repository.create_integration(
+        integration, token, source = repository.create_integration(
             restaurant_id=restaurant["id"],
             provider=body.provider,
             environment=body.environment,
             pos_restaurant_id=body.pos_restaurant_id,
             secrets_in={"app_key": body.app_key, "app_secret": body.app_secret, "access_token": body.access_token},
             notes=body.notes.strip(),
+            webhook_token=body.webhook_token,
         )
     except repository.DuplicateError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     return {
         "integration": integration,
-        "webhook": _webhook_setup(body.provider, token),
+        "webhook": _webhook_setup(body.provider, token, source, body.environment),
         "owner_note": owner_note,
     }
 
@@ -232,13 +279,16 @@ def update(integration_id: str, body: IntegrationPatch) -> dict:
 
 
 @router.post("/integrations/{integration_id}/webhook-token")
-def rotate_webhook_token(integration_id: str) -> dict:
+def rotate_webhook_token(integration_id: str, body: WebhookTokenIn | None = None) -> dict:
+    """A new webhook token for this restaurant, or (with `token`) the one Petpooja already has."""
     _require_db()
+    given = body.token if body else None
     try:
-        integration, token = repository.rotate_webhook_token(integration_id)
+        integration, token = repository.rotate_webhook_token(integration_id, given)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
-    return {"integration": integration, "webhook": _webhook_setup(integration["provider"], token)}
+    webhook = _webhook_setup(integration["provider"], token, "entered" if given else "generated", integration["environment"])
+    return {"integration": integration, "webhook": webhook}
 
 
 @router.get("/integrations/{integration_id}/events")

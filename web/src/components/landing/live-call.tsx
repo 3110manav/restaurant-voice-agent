@@ -12,8 +12,8 @@ type Line = { who: "guest" | "sarthi"; text: string };
 
 // An illustrative call at the demo restaurant, in the Hinglish owners actually hear on the phone.
 const SCRIPT: Line[] = [
-  { who: "guest", text: "Hello, ek chicken dum biryani milegi? Large wali." },
-  { who: "sarthi", text: "Haan ji! One chicken dum biryani, large. Saath mein raita add kar doon?" },
+  { who: "guest", text: "Hello, ek veg dum biryani milegi? Large wali." },
+  { who: "sarthi", text: "Haan ji! One veg dum biryani, large. Saath mein raita add kar doon?" },
   { who: "guest", text: "Haan, ek raita. Aur ek paneer tikka bhi." },
   { who: "sarthi", text: "Biryani large, raita and paneer tikka: ₹720 total. Same address in Borivali?" },
   { who: "guest", text: "Haan, same address." },
@@ -21,7 +21,7 @@ const SCRIPT: Line[] = [
 ];
 
 const ORDER_ITEMS = [
-  ["1 × Chicken Dum Biryani (L)", "₹380"],
+  ["1 × Veg Dum Biryani (L)", "₹380"],
   ["1 × Raita", "₹60"],
   ["1 × Paneer Tikka", "₹280"],
 ];
@@ -249,7 +249,7 @@ export function LiveCall() {
                 <Check className="size-3 text-saffron" aria-hidden="true" /> Sent to kitchen
               </span>
               <span className="inline-flex items-center rounded-full border border-line px-2.5 py-1 font-brand text-[11px] font-medium text-ink-muted">
-                Petpooja (beta)
+                In Petpooja
               </span>
             </div>
           </motion.div>

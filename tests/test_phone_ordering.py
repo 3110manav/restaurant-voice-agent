@@ -45,6 +45,7 @@ def store(fake):
         {
             "id": "store-1", "slug": "demo", "name": "Sharma Kirana", "business_type": "kirana",
             "agent_name": "Veer", "phone_number": "+918000000000", "owner_whatsapp": OWNER,
+            "owner_order_updates": True,  # the owner switched order updates on (off by default, migration 025)
             "upi_id": "shop@okbank", "upi_payee_name": "Sharma Kirana", "upi_is_merchant": False,
         }
     )
@@ -189,6 +190,13 @@ def test_changing_the_cart_after_a_read_back_reads_it_back_with_the_new_total(fa
 
 
 # --------------------------------------------------------- messages and retries --
+
+
+def test_with_order_updates_off_only_the_customer_gets_the_order(fake, store):
+    repository.update_store(store["id"], {"owner_order_updates": False})
+    store = repository.get_store(store["id"])
+    placed_order(store, fake)
+    assert [m["kind"] for m in fake.tables["message_outbox"]] == ["customer_bill"]
 
 
 def test_the_order_queues_both_messages_from_saved_figures(fake, store):

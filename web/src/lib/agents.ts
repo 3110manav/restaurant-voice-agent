@@ -25,7 +25,7 @@ const storesOf = (kind: DemoRestaurant["kind"]) => DEMO_STORES.filter((s) => s.k
 
 export const AGENTS: Agent[] = [
   {
-    name: "Kabir",
+    name: "Arjun",
     works: "Restaurants and cafés",
     problem: "Guests can't read a big menu, and staff can't be at every table.",
     does: [
@@ -77,7 +77,7 @@ export const AGENTS: Agent[] = [
     status: "soon",
   },
   {
-    name: "Arjun",
+    name: "Mitra",
     works: "Any local business",
     problem: "Any small business that runs on phone calls has calls it can't pick up.",
     does: ["Answers in English or Hindi", "Remembers every customer", "Tells the owner what to do next"],
@@ -88,7 +88,7 @@ export const AGENTS: Agent[] = [
   },
 ];
 
-/** Where "Try Kabir" should go: the first demo store, opened the way a customer would (a restaurant at its table). */
+/** Where "Try Arjun" should go: the first demo store, opened the way a customer would (a restaurant at its table). */
 export function tryLink(agent: Agent): string | null {
   const store = agent.stores[0];
   if (!store) return null;

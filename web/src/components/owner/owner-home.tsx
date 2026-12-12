@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, Check, Info, Plus } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, ClipboardCheck, FileSignature, Info, Plus, Users } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 
@@ -11,6 +11,7 @@ import { useOwnerSession } from "@/components/owner/use-owner-session";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isHexColor, readableOn } from "@/lib/brand";
+import { OWNER_FEATURES } from "@/lib/features";
 import { guestPageUrl } from "@/lib/merchant-host";
 import {
   AuthRequiredError,
@@ -45,6 +46,49 @@ export function OwnerHome() {
   if (loading) return <BrandLoader />;
   if (!session) return <LoginForm />;
   return <Dashboard email={session.user.email ?? ""} />;
+}
+
+/** Sarthi HQ's way into onboarding: the pipeline, a new restaurant, the team list and the agreement template. */
+const HQ_LINKS = [
+  { href: "/team", label: "Onboarding", hint: "Verify, send agreements, go live", icon: ClipboardCheck },
+  { href: "/team/hq/members", label: "Team", hint: "Who can sign in, and their restaurants", icon: Users },
+  { href: "/team/hq/agreement", label: "Agreement template", hint: "The starting text for every restaurant", icon: FileSignature },
+];
+
+function HqActions() {
+  return (
+    <section aria-label="Sarthi HQ tools" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <Link
+        href="/team/new"
+        className="group flex items-center gap-4 rounded-[14px] bg-charcoal p-4 sm:flex-col sm:items-start sm:justify-between sm:gap-6 sm:p-5 text-white transition-transform active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-saffron focus-visible:ring-offset-2 focus-visible:outline-none"
+      >
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-saffron text-charcoal">
+          <Plus className="size-5" aria-hidden="true" />
+        </span>
+        <span>
+          <span className="block text-base font-bold">Onboard a restaurant</span>
+          <span className="block text-sm text-ink-soft">The same form the field team uses</span>
+        </span>
+      </Link>
+      {HQ_LINKS.map(({ href, label, hint, icon: Icon }) => (
+        <Link
+          key={href}
+          href={href}
+          className="group flex items-center gap-4 rounded-[14px] border border-line bg-white p-4 sm:flex-col sm:items-start sm:justify-between sm:gap-6 sm:p-5 transition-[border-color,box-shadow] hover:border-saffron-deep/40 hover:shadow-[0_20px_50px_-30px_rgb(28_28_30/0.3)] focus-visible:ring-2 focus-visible:ring-saffron-deep focus-visible:outline-none"
+        >
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-[10px] bg-charcoal">
+            <Icon className="size-5 text-saffron" aria-hidden="true" />
+          </span>
+          <span>
+            <span className="flex items-center gap-1.5 text-base font-bold text-ink">
+              {label} <ArrowRight className="size-4 opacity-0 transition-opacity group-hover:opacity-100" aria-hidden="true" />
+            </span>
+            <span className="block text-sm text-ink-muted">{hint}</span>
+          </span>
+        </Link>
+      ))}
+    </section>
+  );
 }
 
 function HqTable({ rows }: { rows: HqRestaurant[] }) {
@@ -133,6 +177,14 @@ function RestaurantCard({ r }: { r: OwnerRestaurant }) {
       <div className="mt-5 flex items-center gap-2 text-xs text-ink-muted">
         <span className={cn("size-2 rounded-full", r.status === "live" ? "bg-saffron" : "bg-line")} />
         {r.status === "live" ? `Live · ${r.agent_name} is answering` : "Draft · not taking calls yet"}
+        {r.nda?.pending_version && (
+          <Link
+            href={`/owner/${r.id}`}
+            className="ml-auto rounded-full bg-saffron/15 px-2.5 py-1 font-semibold text-accent-text ring-1 ring-saffron/40"
+          >
+            Agreement to sign
+          </Link>
+        )}
       </div>
       <div className="mt-6 flex flex-wrap gap-2">
         <Link
@@ -141,13 +193,15 @@ function RestaurantCard({ r }: { r: OwnerRestaurant }) {
         >
           Open dashboard <ArrowRight className="size-4" aria-hidden="true" />
         </Link>
-        <Link
-          href={guestPageUrl(r.slug, { rootDomain: process.env.NEXT_PUBLIC_MERCHANT_DOMAIN })}
-          target="_blank"
-          className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line px-4 text-sm font-semibold text-ink transition-colors hover:bg-ivory focus-visible:ring-2 focus-visible:ring-saffron-deep focus-visible:outline-none"
-        >
-          Guest page <ArrowUpRight className="size-4" aria-hidden="true" />
-        </Link>
+        {OWNER_FEATURES.guestPageLink && (
+          <Link
+            href={guestPageUrl(r.slug, { rootDomain: process.env.NEXT_PUBLIC_MERCHANT_DOMAIN })}
+            target="_blank"
+            className="inline-flex h-10 items-center gap-1.5 rounded-full border border-line px-4 text-sm font-semibold text-ink transition-colors hover:bg-ivory focus-visible:ring-2 focus-visible:ring-saffron-deep focus-visible:outline-none"
+          >
+            Guest page <ArrowUpRight className="size-4" aria-hidden="true" />
+          </Link>
+        )}
       </div>
     </article>
   );
@@ -210,6 +264,7 @@ function Dashboard({ email }: { email: string }) {
             {error}
           </p>
         )}
+        {hqRows && <HqActions />}
         {hqRows && <HqTable rows={hqRows} />}
         {hqRows && restaurants && restaurants.length > 0 && <h2 className="text-sm font-bold text-ink-muted">Restaurants you belong to</h2>}
 
@@ -228,7 +283,8 @@ function Dashboard({ email }: { email: string }) {
           )
         )}
 
-        <CreateRestaurant email={email} onCreated={load} highlight={firstVisit} />
+        {/* HQ onboards through /team (the shortcuts above); this self-serve form would make HQ the owner. */}
+        {!hqRows && <CreateRestaurant email={email} onCreated={load} highlight={firstVisit} />}
       </main>
     </div>
   );
@@ -286,7 +342,11 @@ function CreateRestaurant({ email, onCreated, highlight }: { email: string; onCr
           in your real menu after.
         </p>
         <ul className="mt-6 flex flex-col gap-2.5">
-          {["Its own guest page and link", "An AI agent that knows the menu", "Edit dishes and prices any time"].map((point) => (
+          {[
+            ...(OWNER_FEATURES.guestPageLink ? ["Its own guest page and link"] : []),
+            "An AI agent that knows the menu",
+            "Edit dishes and prices any time",
+          ].map((point) => (
             <li key={point} className="flex items-center gap-2.5 text-sm text-white">
               <Check className="size-4 text-saffron" aria-hidden="true" /> {point}
             </li>

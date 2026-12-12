@@ -5,6 +5,7 @@ import { LegalContact, LegalList, LegalPage, LegalSection } from "@/components/l
 export const metadata: Metadata = {
   title: "Privacy Policy · Sarthi AI",
   description: "What Sarthi AI collects when a guest orders by phone or WhatsApp, why, who sees it, and how to ask us to delete it.",
+  alternates: { canonical: "/privacy" },
 };
 
 export default function PrivacyPage() {

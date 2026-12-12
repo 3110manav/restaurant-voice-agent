@@ -16,7 +16,7 @@ const rise = {
   show: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: 0.8, ease: EASE_OUT } },
 };
 
-const TRUST = ["14-day free trial", "Hindi & English", "Petpooja integration (beta)"];
+const TRUST = ["14-day free trial", "Hindi & English", "Petpooja integration"];
 
 /** The charcoal hero band: the promise on the left, a live call being answered on the right. */
 export function Hero() {

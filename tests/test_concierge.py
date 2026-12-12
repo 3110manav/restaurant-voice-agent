@@ -22,7 +22,7 @@ def fake(monkeypatch):
     ]
     client.tables["phone_stores"] = [
         {"id": "s1", "name": "Fusion", "restaurant_slug": "fusion", "phone_number": "+912240001111",
-         "business_type": "restaurant", "owner_whatsapp": "919800000000"},
+         "business_type": "restaurant", "owner_whatsapp": "919800000000", "owner_order_updates": True},
         {"id": "s2", "name": "Draft", "restaurant_slug": "draft-place", "phone_number": "+912240002222",
          "business_type": "restaurant", "owner_whatsapp": "919800000001"},
     ]
@@ -69,6 +69,15 @@ def test_an_order_in_progress_keeps_the_chat_with_its_restaurant(fake):
     assert ticket["order_id"] == "o1" and "less spicy" in ticket["details"]
     alert = fake.tables["message_outbox"][0]
     assert alert["recipient"] == "919800000000" and "less spicy" in alert["body"]["text"]
+
+
+def test_order_updates_switched_off_keep_guest_messages_off_the_restaurants_whatsapp(fake):
+    fake.tables["phone_stores"][0]["owner_order_updates"] = False
+    _order(fake)
+    answer = concierge.reply(GUEST, text("can you make it less spicy?"))
+    assert "*The Fusion Kitchen*" in answer["text"]
+    assert fake.tables["requests"][0]["order_id"] == "o1"  # still on the dashboard's Support tab
+    assert not fake.tables.get("message_outbox")
 
 
 @pytest.mark.parametrize("extra", [{"pos_status": "delivered"}, {"status": "out_of_stock"},

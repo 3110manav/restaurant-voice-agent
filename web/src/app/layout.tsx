@@ -1,8 +1,18 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Inter } from "next/font/google";
 import "./globals.css";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import {
+  BRAND,
+  HOME_DESCRIPTION,
+  HOME_TITLE,
+  KEYWORDS,
+  SHARE_DESCRIPTION,
+  SHARE_TITLE,
+  SITE_NAME,
+  SITE_URL,
+} from "@/lib/seo";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -20,23 +30,47 @@ const inter = Inter({
   subsets: ["latin"],
 });
 
+// Every page inherits this; the landing page adds its canonical address and structured data (app/page.tsx). The
+// link-preview image is app/opengraph-image.tsx: WhatsApp, LinkedIn and X show it with the title and description.
 export const metadata: Metadata = {
-  title: "Sarthi AI · AI voice agents for MSMEs",
-  description:
-    "Sarthi AI answers every phone order for restaurants, cafés and pharmacies, in Hindi or English, and sends it to you on WhatsApp.",
+  metadataBase: new URL(SITE_URL),
+  title: HOME_TITLE,
+  description: HOME_DESCRIPTION,
+  applicationName: SITE_NAME,
+  keywords: KEYWORDS,
+  authors: [{ name: SITE_NAME, url: SITE_URL }],
+  creator: SITE_NAME,
+  publisher: SITE_NAME,
+  category: "business",
   openGraph: {
-    title: "Sarthi AI · Every phone order, answered.",
-    description:
-      "An AI phone agent that answers every call, takes the order and sends it to you on WhatsApp. Your business, in the right direction.",
-    siteName: "Sarthi AI",
+    title: SHARE_TITLE,
+    description: SHARE_DESCRIPTION,
+    siteName: SITE_NAME,
     type: "website",
+    locale: "en_IN",
   },
+  twitter: {
+    card: "summary_large_image",
+    title: SHARE_TITLE,
+    description: SHARE_DESCRIPTION,
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: { index: true, follow: true, "max-image-preview": "large", "max-snippet": -1, "max-video-preview": -1 },
+  },
+  appleWebApp: { title: SITE_NAME, statusBarStyle: "black-translucent" },
+  formatDetection: { telephone: false, email: false, address: false },
+};
+
+export const viewport: Viewport = {
+  themeColor: BRAND.charcoal,
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html
-      lang="en"
+      lang="en-IN"
       className={`${geistSans.variable} ${geistMono.variable} ${inter.variable} h-full antialiased`}
     >
       <body className="min-h-full flex flex-col">

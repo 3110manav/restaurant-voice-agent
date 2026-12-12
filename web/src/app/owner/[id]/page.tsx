@@ -3,7 +3,7 @@ import { Suspense } from "react";
 import { RestaurantConsole } from "@/components/owner/restaurant-console";
 import { Skeleton } from "@/components/ui/skeleton";
 
-export const metadata = { title: "Restaurant console — Sarthi" };
+export const metadata = { title: "Restaurant console — Sarthi", robots: { index: false, follow: false } };
 
 export default function ConsoleRoute({ params }: { params: Promise<{ id: string }> }) {
   return (

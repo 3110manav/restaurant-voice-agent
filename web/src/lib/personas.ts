@@ -23,7 +23,7 @@ export interface Persona {
 }
 
 /**
- * The agents that are live: Veer (kirana) and Kabir (restaurants). The others stay defined below but
+ * The agents that are live: Veer (kirana) and Arjun (restaurants). The others stay defined below but
  * get no link or page. Add a key here to bring one back (and to ENABLED_PERSONAS in app/agent/graph.py).
  */
 const ENABLED_PERSONA_KEYS: PersonaKey[] = ["quick_commerce", "waiter"];
@@ -54,7 +54,7 @@ const ALL_PERSONAS: Persona[] = [
   {
     slug: "waiter",
     key: "waiter",
-    agentName: "Kabir",
+    agentName: "Arjun",
     vertical: "Restaurant",
     tagline: "A voice waiter at your table — order, and ask for anything else.",
     placeholder: "Can you bring me a glass of water?",

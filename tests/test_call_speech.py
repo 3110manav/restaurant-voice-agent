@@ -71,7 +71,7 @@ def _voice_modules(monkeypatch):
 class FakeAgent:
     language = "hi"
     language_mode = "fixed"
-    agent_name = "Kabir"
+    agent_name = "Arjun"
     cart: list = []
     service_log: list = []
 

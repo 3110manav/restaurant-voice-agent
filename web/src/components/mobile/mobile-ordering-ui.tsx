@@ -31,9 +31,9 @@ function describeAddition(before: CartLine[], after: CartLine[]): string | null 
 type Sheet = "chat" | "cart" | "call" | null;
 
 /**
- * The phone layout of the ordering page: a bar pinned to the bottom with the cart and an "Ask Kabir"
+ * The phone layout of the ordering page: a bar pinned to the bottom with the cart and an "Ask Arjun"
  * button, bottom sheets for the chat and the cart, and, while a voice call is live, a slim strip above
- * the bar so the guest can keep browsing and ordering while Kabir listens.
+ * the bar so the guest can keep browsing and ordering while Arjun listens.
  */
 export function MobileOrderingUI({ persona, session }: { persona: Persona; session: ChatSession }) {
   const [sheet, setSheet] = useState<Sheet>(null);

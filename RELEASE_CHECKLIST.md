@@ -120,7 +120,7 @@ where table_name = 'phone_calls'
 **Settings**
 - [ ] Render: `ADMIN_API_KEY` (generate with `openssl rand -hex 24`) if it isn't set yet. Without it
       `/admin/calls` shows "Set ADMIN_API_KEY on the API". Keep the key private: the page shows what calls cost.
-- [ ] Render: `SARVAM_APP_ID` stays the **master** agent. (Locally, `.env` uses the Kabir sandbox agent.)
+- [ ] Render: `SARVAM_APP_ID` stays the **master** agent. (Locally, `.env` uses the Arjun sandbox agent.)
 - No Vercel change.
 
 **Samvaad**: no prompt or tool change.

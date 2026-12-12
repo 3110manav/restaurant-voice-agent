@@ -1,0 +1,35 @@
+# Sarthi AI
+
+> Sarthi AI is an AI phone agent for restaurants, cafés and pharmacies in India. It answers every call on the business's number, takes the order in Hindi, English or Hinglish, reads it back before placing it, and sends the customer their bill on WhatsApp. Orders go straight into Petpooja. Tagline: AI voice agents for MSMEs.
+
+Sarthi is built for owners who miss phone orders in the rush, write orders on paper and retype them into the POS, or spend the day answering the same questions. It takes the phone calls so the team can focus on the guests in front of them; it does not replace staff.
+
+## What it does today
+
+- Answers every call on the first ring, even at peak hour.
+- Speaks Hindi, English and the mix of both most callers use, and follows the caller's language.
+- Knows the menu: half and full, sizes, add-ons and customisations. Suggests what goes well together and reads the order back before placing it.
+- Sends the customer their bill (and UPI details, if the business takes UPI) on WhatsApp.
+- Puts orders straight into Petpooja. Restaurants on Petpooja choose which dishes are offered on phone orders.
+- Owner dashboard: the menu (prices, descriptions, what's available), every order, and call transcripts. Order updates on the owner's WhatsApp can be switched on.
+- Pharmacies: callers ask for a medicine by name or describe what they need; Sarthi flags anything that needs a prescription and never gives doses or diagnoses.
+
+## Who it's for
+
+Restaurants (biryani, thali, Chinese, pizza...), cafés and pharmacies in India, and any small business that takes orders or enquiries by phone.
+
+## Pricing
+
+A 14-day free trial: Sarthi is set up with the business's menu, the owner tries it on real calls, and decides after. Plans after the trial are agreed with the founders.
+
+## Contact
+
+- Rutvij Doshi, founder: +91 89764 48886
+- Manav Doshi, founder: +91 83699 93750
+
+## Links
+
+- [Home](https://sarthivoice.in/): what Sarthi does, how it works, FAQ
+- [Start a free trial](https://sarthivoice.in/owner?mode=signup)
+- [Privacy Policy](https://sarthivoice.in/privacy)
+- [Terms of Service](https://sarthivoice.in/terms)

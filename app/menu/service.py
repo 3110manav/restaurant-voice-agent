@@ -23,7 +23,7 @@ SPICE_LEVELS = {"none", "mild", "medium", "hot"}
 KNOWLEDGE_STATUSES = {"missing", "ai_draft", "approved"}
 SOURCES = {"manual", "excel", "image", "pos", "starter"}
 ORDER_ROLES = {"food", "side", "drink", "dessert"}
-OWNER_CHOICES = ("is_bestseller", "is_new", "promo_note")  # set in the owner console, never by an import
+OWNER_CHOICES = ("is_bestseller", "is_new", "promo_note", "sold_on_calls")  # set in the owner console, never by an import
 
 
 class MenuValidationError(ValueError):
@@ -98,7 +98,7 @@ def validate_dish(payload: dict, partial: bool) -> dict:
         out["spice_level"] = payload["spice_level"]
     if "is_veg" in payload:  # None is valid: groceries and medicines are neither veg nor non-veg
         out["is_veg"] = None if payload["is_veg"] is None else bool(payload["is_veg"])
-    for key in ("is_available", "is_bestseller", "is_new"):
+    for key in ("is_available", "sold_on_calls", "is_bestseller", "is_new"):
         if key in payload and payload[key] is not None:
             out[key] = bool(payload[key])
     if "promo_note" in payload and payload["promo_note"] is not None:

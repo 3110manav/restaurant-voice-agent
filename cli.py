@@ -1,7 +1,7 @@
 """Quick REPL for testing the ordering agent without the API or voice layer.
 
 Usage:
-    python cli.py                  # waiter persona (Kabir)
+    python cli.py                  # waiter persona (Arjun)
     python cli.py quick_commerce   # kirana persona (Veer)
 """
 import sys

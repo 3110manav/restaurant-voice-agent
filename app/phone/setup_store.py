@@ -7,7 +7,7 @@ Add or update a store (run again to change anything):
         --catalog app/data/kirana_demo.json
 
     python -m app.phone.setup_store add --slug slice-station --name "Slice Station" --type restaurant \\
-        --agent Kabir --owner 9198XXXXXXXX --upi shop@okbank --payee "Slice Station" \\
+        --agent Arjun --owner 9198XXXXXXXX --upi shop@okbank --payee "Slice Station" \\
         --restaurant slice-station
 
 The number mapper: which dialled number reaches which store. One Samvaad agent answers every number and becomes

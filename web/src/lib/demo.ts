@@ -4,7 +4,7 @@ export interface DemoRestaurant {
   name: string;
   /** "restaurant" (dine-in, opens at a table), or a store that delivers: "kirana" (general store) or "pharmacy". */
   kind: "restaurant" | "kirana" | "pharmacy";
-  /** The assistant's name: Kabir for restaurants, Shubh for the kirana, Sehat for the pharmacy. */
+  /** The assistant's name: Arjun for restaurants, Shubh for the kirana, Sehat for the pharmacy. */
   agent: string;
   /** What the store is, shown above its name: a cuisine, or "General store". */
   cuisine: string;
@@ -23,15 +23,15 @@ export const DEMO_STORES: DemoRestaurant[] = [
   {
     slug: "borivali-biryani-centre",
     kind: "restaurant",
-    agent: "Kabir",
+    agent: "Arjun",
     name: "Borivali Biryani Centre",
     cuisine: "Biryani, Mughlai & Indo-Chinese",
-    pitch: "A 300-dish menu of biryani, tandoor, handi gravies and Chinese, ordered by voice.",
+    pitch: "A 300-dish menu of biryani, paneer, handi gravies and Chinese, ordered by voice.",
     accent: "#a16207",
     table: "5",
     dishes: "300+ dishes",
     highlights: ["Small / Big / Large biryani", "Suggests the right raita or naan", "Plain or butter breads"],
-    tryAsking: ["One chicken dum biryani, big", "Add a paneer tikka", "What goes with butter chicken?"],
+    tryAsking: ["One veg dum biryani, big", "Add a paneer tikka", "What goes with paneer makhani?"],
   },
   {
     slug: "gupta-general-store",

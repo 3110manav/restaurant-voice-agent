@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { getSupabase, supabaseConfigured } from "@/lib/supabase";
 import { formatPrice } from "@/lib/utils";
 
 // ------------------------------------------------------------------- types --
@@ -39,12 +40,18 @@ type Webhook = {
   client_authorization: string | null;
   base_url_with_token?: string | null;
   endpoints?: Record<string, string>;
+  /** Where the token Petpooja sends comes from: a new one (shown once), one we entered, or the environment's shared one. */
+  token_source?: "generated" | "entered" | "shared";
+  shared_token_hint?: string | null;
 };
+type SharedTokens = { production: string | null; sandbox: string | null };
 type Overview = {
   restaurants: Restaurant[];
   integrations: Integration[];
   encryption_ready: boolean;
   public_base_url_set: boolean;
+  /** Last 4 characters of PETPOOJA_<ENV>_WEBHOOK_TOKEN, where it is set. */
+  shared_webhook_tokens?: SharedTokens;
 };
 type MenuSummary = {
   dishes: { from_pos: number; available: number; out_of_stock: string[]; not_in_pos: number };
@@ -93,20 +100,29 @@ function when(iso: string | null | undefined): string {
   return iso ? new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "—";
 }
 
-function useAdminApi(adminKey: string) {
+/** How this page proves it's HQ: the signed-in team admin's Google token (fresh on every call), or the break-glass key. */
+type AdminAuth = { kind: "team" } | { kind: "key"; key: string };
+
+async function authHeaders(auth: AdminAuth): Promise<Record<string, string>> {
+  if (auth.kind === "key") return { "X-Admin-Key": auth.key };
+  const { data } = await getSupabase().auth.getSession();
+  return data.session ? { authorization: `Bearer ${data.session.access_token}` } : {};
+}
+
+function useAdminApi(auth: AdminAuth) {
   return useCallback(
     async <T,>(path: string, method = "GET", body?: object): Promise<T> => {
       const res = await fetch(`/api/admin/pos/${path}`, {
         method,
         cache: "no-store",
-        headers: { "X-Admin-Key": adminKey, "content-type": "application/json" },
+        headers: { ...(await authHeaders(auth)), "content-type": "application/json" },
         body: body ? JSON.stringify(body) : undefined,
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(errorText(data, `Request failed (${res.status})`));
       return data as T;
     },
-    [adminKey]
+    [auth]
   );
 }
 
@@ -171,14 +187,29 @@ function Dot({ status }: { status: Status }) {
 // ------------------------------------------------ one-time token (overlay) --
 
 function WebhookDialog({ webhook, onClose }: { webhook: Webhook; onClose: () => void }) {
+  // No new token: Petpooja already has the one it will send, so this is for reference only.
+  const known = !webhook.client_authorization;
   return (
     <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/50 p-4 sm:items-center">
       <div role="dialog" aria-modal className="w-full max-w-xl space-y-4 rounded-xl border bg-background p-5 shadow-xl">
         <div>
-          <h2 className="text-base font-semibold">Paste this into Petpooja → Configuration</h2>
+          <h2 className="text-base font-semibold">
+            {known ? "Connected · nothing new to send Petpooja" : "Paste this into Petpooja → Configuration"}
+          </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            The token is shown <strong>only now</strong>. Save it in Petpooja before closing; if it&apos;s lost, generate
-            a new one from Settings.
+            {webhook.token_source === "shared" ? (
+              <>
+                Petpooja calls with our shared token (ends in <code>{webhook.shared_token_hint}</code>), which it already
+                has. Ask them to push this restaurant&apos;s menu.
+              </>
+            ) : known ? (
+              <>Saved the token Petpooja already has. Ask them to push this restaurant&apos;s menu.</>
+            ) : (
+              <>
+                The token is shown <strong>only now</strong>. Save it in Petpooja before closing; if it&apos;s lost,
+                generate a new one from Settings.
+              </>
+            )}
           </p>
         </div>
         {webhook.base_url ? (
@@ -197,7 +228,7 @@ function WebhookDialog({ webhook, onClose }: { webhook: Webhook; onClose: () => 
           </details>
         )}
         <div className="flex justify-end">
-          <Button onClick={onClose}>I&apos;ve saved it in Petpooja</Button>
+          <Button onClick={onClose}>{known ? "Done" : "I\u2019ve saved it in Petpooja"}</Button>
         </div>
       </div>
     </div>
@@ -228,30 +259,37 @@ function EndpointTable({ endpoints }: { endpoints?: Record<string, string> }) {
 function OnboardWizard({
   api,
   restaurants,
+  sharedTokens,
   onDone,
   onCancel,
 }: {
   api: ReturnType<typeof useAdminApi>;
   restaurants: Restaurant[];
+  sharedTokens?: SharedTokens;
   onDone: (integrationId: string, webhook: Webhook, note: string | null) => void;
   onCancel: () => void;
 }) {
+  // Opened from a restaurant's page on /team: that restaurant, with the restID the field agent collected.
+  const [prefill] = useState(() => {
+    const q = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+    return { restaurant: q.get("restaurant") ?? "", restId: q.get("rest_id") ?? "" };
+  });
   const [step, setStep] = useState(1);
-  const [restaurantId, setRestaurantId] = useState(NEW);
-  const [name, setName] = useState("");
-  const [cuisine, setCuisine] = useState("");
-  const [ownerEmail, setOwnerEmail] = useState("");
-  const [environment, setEnvironment] = useState<"sandbox" | "production">("sandbox");
-  const [posId, setPosId] = useState("");
+  const [restaurantId, setRestaurantId] = useState(() =>
+    restaurants.some((r) => r.id === prefill.restaurant) ? prefill.restaurant : ""
+  );
+  const [environment, setEnvironment] = useState<"sandbox" | "production">("production");
+  const [posId, setPosId] = useState(prefill.restId);
   const [appKey, setAppKey] = useState("");
   const [appSecret, setAppSecret] = useState("");
   const [accessToken, setAccessToken] = useState("");
+  const [webhookToken, setWebhookToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const restaurantLabel =
-    restaurantId === NEW ? `${name || "New restaurant"} (new, draft)` : restaurants.find((r) => r.id === restaurantId)?.name;
-  const stepOneValid = restaurantId !== NEW || name.trim().length >= 2;
+  const restaurantLabel = restaurants.find((r) => r.id === restaurantId)?.name;
+  const sharedHint = sharedTokens?.[environment] ?? null;
+  const stepOneValid = Boolean(restaurantId);
   const stepTwoValid = posId.trim() && appKey.trim() && appSecret.trim() && accessToken.trim();
 
   async function save(event: FormEvent) {
@@ -263,20 +301,20 @@ function OnboardWizard({
         "integrations",
         "POST",
         {
-          ...(restaurantId === NEW
-            ? { new_restaurant: { name, cuisine: cuisine || null, owner_email: ownerEmail || null } }
-            : { restaurant_id: restaurantId }),
+          restaurant_id: restaurantId,
           provider: "petpooja",
           environment,
           pos_restaurant_id: posId,
           app_key: appKey,
           app_secret: appSecret,
           access_token: accessToken,
+          webhook_token: webhookToken.trim() || null,
         }
       );
       setAppKey("");
       setAppSecret("");
       setAccessToken("");
+      setWebhookToken("");
       onDone(data.integration.id, data.webhook, data.owner_note);
     } catch (err) {
       setError((err as Error).message);
@@ -289,7 +327,7 @@ function OnboardWizard({
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
-        <h2 className="text-lg font-semibold">Onboard a restaurant</h2>
+        <h2 className="text-lg font-semibold">Connect Petpooja</h2>
         <Button variant="ghost" size="sm" onClick={onCancel}>
           Cancel
         </Button>
@@ -308,9 +346,14 @@ function OnboardWizard({
       <form onSubmit={save} autoComplete="off" className="rounded-xl border bg-background p-5">
         {step === 1 && (
           <div className="space-y-4">
-            <Field label="Restaurant" hint="Test with a NEW restaurant; connect the real one only with production credentials.">
+            <Field
+              label="Restaurant"
+              hint="Restaurants are added by the field team on /team (or sign up themselves). This connects one to its Petpooja."
+            >
               <select className={selectClass} value={restaurantId} onChange={(e) => setRestaurantId(e.target.value)}>
-                <option value={NEW}>+ New restaurant</option>
+                <option value="" disabled>
+                  Pick a restaurant
+                </option>
                 {restaurants.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.name} ({r.slug}){r.status === "draft" ? " · draft" : ""}
@@ -318,31 +361,21 @@ function OnboardWizard({
                 ))}
               </select>
             </Field>
-            {restaurantId === NEW && (
-              <div className="grid gap-3 sm:grid-cols-2">
-                <Field label="Name">
-                  <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="The Fusion Kitchen" />
-                </Field>
-                <Field label="Cuisine (optional)">
-                  <Input value={cuisine} onChange={(e) => setCuisine(e.target.value)} placeholder="Multi-cuisine" />
-                </Field>
-                <Field label="Owner email (optional)" hint="Must already have a Sarthi account">
-                  <Input type="email" value={ownerEmail} onChange={(e) => setOwnerEmail(e.target.value)} />
-                </Field>
-              </div>
-            )}
-            <Field label="Environment">
+            <Field
+              label="Petpooja account"
+              hint="Always Live kitchen for a real restaurant. The test account is only for Sarthi's own certification restaurant."
+            >
               <div className="flex gap-2">
-                {(["sandbox", "production"] as const).map((env) => (
+                {(["production", "sandbox"] as const).map((env) => (
                   <button
                     key={env}
                     type="button"
                     onClick={() => setEnvironment(env)}
                     className={`flex-1 rounded-lg border px-3 py-2 text-left text-sm ${environment === env ? "border-primary bg-primary/5" : ""}`}
                   >
-                    <span className="font-medium capitalize">{env}</span>
+                    <span className="font-medium">{env === "production" ? "Live kitchen" : "Test account (sandbox)"}</span>
                     <span className="block text-xs text-muted-foreground">
-                      {env === "sandbox" ? "Petpooja's test account" : "Real orders go to the kitchen"}
+                      {env === "sandbox" ? "Petpooja's sandbox; nothing reaches a kitchen" : "Real orders go to the restaurant's Petpooja"}
                     </span>
                   </button>
                 ))}
@@ -353,8 +386,11 @@ function OnboardWizard({
 
         {step === 2 && (
           <div className="space-y-4">
-            <Field label="restID / mapping code" hint="From Petpooja's mail; sent with every order">
-              <Input value={posId} onChange={(e) => setPosId(e.target.value)} placeholder="f871uxkp" />
+            <Field
+              label="Restaurant Code (mapping code)"
+              hint="From Petpooja's mail: the 'Restaurant Code' like vmz2rt0y, not the numeric Petpooja Restaurant id. Sent with every order."
+            >
+              <Input value={posId} onChange={(e) => setPosId(e.target.value)} placeholder="vmz2rt0y" />
             </Field>
             <div className="grid gap-3 sm:grid-cols-3">
               <Field label="App key">
@@ -371,6 +407,22 @@ function OnboardWizard({
               Petpooja → Configuration (secret and token are behind &ldquo;Tap to see&rdquo;). They&apos;re encrypted before
               they&apos;re saved and are never shown again.
             </p>
+            <Field
+              label="Webhook token Petpooja already has (optional)"
+              hint={
+                sharedHint
+                  ? `Leave empty: Petpooja calls with our shared token (ends in ${sharedHint}). Fill only if they were given a different one for this restaurant.`
+                  : "The Bearer token we already sent Petpooja. Leave empty to get a new one to send them."
+              }
+            >
+              <Input
+                type="password"
+                value={webhookToken}
+                onChange={(e) => setWebhookToken(e.target.value)}
+                autoComplete="off"
+                placeholder="ppwh_…"
+              />
+            </Field>
           </div>
         )}
 
@@ -389,8 +441,18 @@ function OnboardWizard({
               <span className="text-muted-foreground">Credentials:</span> app key ••••{appKey.slice(-4)}, secret ••••
               {appSecret.slice(-4)}, token ••••{accessToken.slice(-4)}
             </p>
+            <p>
+              <span className="text-muted-foreground">Webhook token:</span>{" "}
+              {webhookToken.trim()
+                ? `the one Petpooja has, ••••${webhookToken.trim().slice(-4)}`
+                : sharedHint
+                  ? `shared, ••••${sharedHint}`
+                  : "a new one, shown next"}
+            </p>
             <p className="pt-2 text-xs text-muted-foreground">
-              Next you&apos;ll get the Base URL, Client Authorization and endpoint names to paste into Petpooja.
+              {webhookToken.trim() || sharedHint
+                ? "Petpooja already has our Base URL and token: nothing new to send them."
+                : "Next you\u2019ll get the Base URL, Client Authorization and endpoint names to paste into Petpooja."}
             </p>
           </div>
         )}
@@ -472,7 +534,9 @@ function OverviewTab({ integration, summary }: { integration: Integration; summa
           </div>
           <div>
             <dt className="text-xs text-muted-foreground">Webhook token</dt>
-            <dd className="font-mono text-xs">••••{integration.webhook_token_hint}</dd>
+            <dd className="font-mono text-xs">
+              {integration.webhook_token_hint ? `••••${integration.webhook_token_hint}` : "shared (PETPOOJA_*_WEBHOOK_TOKEN)"}
+            </dd>
           </div>
         </dl>
         {integration.notes && <p className="mt-3 text-xs text-muted-foreground">{integration.notes}</p>}
@@ -754,6 +818,7 @@ function SettingsTab({
   onWebhook: (webhook: Webhook) => void;
 }) {
   const [secrets, setSecrets] = useState({ app_key: "", app_secret: "", access_token: "" });
+  const [knownToken, setKnownToken] = useState("");
   const [message, setMessage] = useState<string | null>(null);
 
   async function run(fn: () => Promise<unknown>, done: string) {
@@ -824,8 +889,14 @@ function SettingsTab({
       <Panel title="Webhook token">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted-foreground">
-            Current token ends in <code>{integration.webhook_token_hint}</code>. A new one replaces it immediately, so
-            update Petpooja&apos;s Client Authorization right after.
+            {integration.webhook_token_hint ? (
+              <>
+                Current token ends in <code>{integration.webhook_token_hint}</code>.
+              </>
+            ) : (
+              <>Uses the shared token (PETPOOJA_{integration.environment.toUpperCase()}_WEBHOOK_TOKEN).</>
+            )}{" "}
+            A new one replaces it immediately, so update Petpooja&apos;s Client Authorization right after.
           </p>
           <Button
             variant="outline"
@@ -840,6 +911,30 @@ function SettingsTab({
             New webhook token
           </Button>
         </div>
+        <form
+          autoComplete="off"
+          className="mt-3 flex flex-wrap gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!knownToken.trim()) return;
+            run(async () => {
+              await api(`integrations/${integration.id}/webhook-token`, "POST", { token: knownToken.trim() });
+              setKnownToken("");
+            }, "Saved: Petpooja's token now works for this restaurant");
+          }}
+        >
+          <Input
+            type="password"
+            className="min-w-0 flex-1"
+            placeholder="Token Petpooja already has (ppwh_…)"
+            value={knownToken}
+            onChange={(e) => setKnownToken(e.target.value)}
+            autoComplete="off"
+          />
+          <Button type="submit" variant="outline" disabled={!knownToken.trim()}>
+            Use this token
+          </Button>
+        </form>
       </Panel>
       {message && <p className="text-sm text-muted-foreground">{message}</p>}
     </div>
@@ -934,58 +1029,88 @@ function IntegrationDetail({
 // -------------------------------------------------------------------- page --
 
 export default function OnboardingPage() {
-  const [key, setKey] = useState("");
+  const [auth, setAuth] = useState<AdminAuth | null>(null);
   const [draft, setDraft] = useState("");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [webhook, setWebhook] = useState<Webhook | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const api = useAdminApi(key);
+  const [checking, setChecking] = useState(true);
+  const api = useAdminApi(auth ?? { kind: "key", key: "" });
 
-  const load = useCallback(async (adminKey?: string) => {
+  const load = useCallback(async (using?: AdminAuth) => {
+    const how = using ?? auth;
+    if (!how) return false;
     try {
-      const res = await fetch("/api/admin/pos/overview", {
-        cache: "no-store",
-        headers: { "X-Admin-Key": adminKey ?? key },
-      });
+      const res = await fetch("/api/admin/pos/overview", { cache: "no-store", headers: await authHeaders(how) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(errorText(data, "Couldn't load"));
+      setAuth(how);
       setError(null);
       setOverview(data);
-      setSelected((current) => current ?? data.integrations[0]?.id ?? NEW);
+      // Opened from /team for one restaurant: its connection if it has one, otherwise the wizard for it.
+      const wanted = new URLSearchParams(window.location.search).get("restaurant");
+      const existing = wanted ? (data as Overview).integrations.find((i) => i.restaurant_id === wanted && i.environment === "production") : null;
+      setSelected((current) => current ?? (wanted ? (existing?.id ?? NEW) : (data.integrations[0]?.id ?? NEW)));
+      return true;
     } catch (err) {
       setError((err as Error).message);
       setOverview(null);
+      return false;
     }
-  }, [key]);
+  }, [auth]);
+
+  // A Sarthi HQ admin signed in on /team gets straight in; anyone else sees the break-glass key form.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      if (supabaseConfigured()) {
+        const { data } = await getSupabase().auth.getSession();
+        if (data.session && !cancelled) await load({ kind: "team" });
+      }
+      if (!cancelled) setChecking(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, []);
 
   if (!overview) {
+    if (checking) return <p className="p-6 text-sm text-muted-foreground">Checking your sign-in…</p>;
     return (
       <div className="flex min-h-[70vh] items-center justify-center p-4">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            setKey(draft);
-            load(draft);
-          }}
-          className="w-full max-w-sm space-y-3 rounded-xl border bg-background p-6"
-        >
+        <div className="w-full max-w-sm space-y-4 rounded-xl border bg-background p-6">
           <h1 className="text-lg font-semibold">POS integrations</h1>
-          <p className="text-sm text-muted-foreground">Admin only. The key stays in this tab&apos;s memory.</p>
-          <Input
-            type="password"
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Admin key"
-            aria-label="Admin key"
-            autoComplete="off"
-          />
-          <Button type="submit" className="w-full">
-            Open
-          </Button>
+          <p className="text-sm text-muted-foreground">
+            For Sarthi HQ admins. <a href="/team" className="font-medium underline underline-offset-4">Sign in on the team page</a> with
+            your Google account, then come back.
+          </p>
           {error && <p className="text-sm text-destructive">{error}</p>}
-        </form>
+          <details className="text-sm">
+            <summary className="cursor-pointer text-muted-foreground">Use the platform admin key instead</summary>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void load({ kind: "key", key: draft });
+              }}
+              className="mt-3 space-y-3"
+            >
+              <Input
+                type="password"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                placeholder="Admin key"
+                aria-label="Admin key"
+                autoComplete="off"
+              />
+              <Button type="submit" className="w-full">
+                Open
+              </Button>
+            </form>
+          </details>
+        </div>
       </div>
     );
   }
@@ -995,12 +1120,17 @@ export default function OnboardingPage() {
   return (
     <div className="mx-auto w-full max-w-6xl p-4">
       <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-lg font-semibold">POS integrations</h1>
+        <div className="flex items-center gap-3">
+          <h1 className="text-lg font-semibold">POS integrations</h1>
+          <a href="/team" className="text-sm text-muted-foreground underline-offset-4 hover:underline">
+            ← Team
+          </a>
+        </div>
         <Button
           variant="ghost"
           size="sm"
           onClick={() => {
-            setKey("");
+            setAuth(null);
             setDraft("");
             setOverview(null);
           }}
@@ -1019,7 +1149,7 @@ export default function OnboardingPage() {
       <div className="grid gap-5 md:grid-cols-[260px_minmax(0,1fr)]">
         <aside className="space-y-2">
           <Button className="w-full" variant={selected === NEW ? "default" : "outline"} onClick={() => setSelected(NEW)}>
-            + Onboard restaurant
+            + Connect a restaurant
           </Button>
           <ul className="space-y-1">
             {overview.integrations.map((i) => (
@@ -1050,6 +1180,7 @@ export default function OnboardingPage() {
             <OnboardWizard
               api={api}
               restaurants={overview.restaurants}
+              sharedTokens={overview.shared_webhook_tokens}
               onCancel={() => setSelected(overview.integrations[0]?.id ?? NEW)}
               onDone={(id, hook, ownerNote) => {
                 setWebhook(hook);

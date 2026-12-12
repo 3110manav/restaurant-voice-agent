@@ -1,6 +1,7 @@
 import type { AdminOrder, AdminRequest, CartLine, MenuItem } from "@/lib/api";
 import type { CornerStyle, HeadingStyle, ThemeMode } from "@/lib/brand";
 import { getSupabase } from "@/lib/supabase";
+import type { Nda, SignatureStyle } from "@/lib/team-api";
 
 export interface OwnerRestaurant {
   id: string;
@@ -28,6 +29,8 @@ export interface OwnerRestaurant {
   suggest_pairings?: boolean | null;
   promote_bestsellers?: boolean | null;
   promote_new_items?: boolean | null;
+  /** The agreement with Sarthi (migration 022): the latest signed version, and one waiting for a signature. */
+  nda?: { signed_version: number | null; pending_version: number | null } | null;
 }
 
 export interface OwnerMenu {
@@ -43,6 +46,7 @@ export interface DishInput {
   is_veg?: boolean;
   spice_level?: string;
   is_available?: boolean;
+  sold_on_calls?: boolean;
   is_bestseller?: boolean;
   is_new?: boolean;
   promo_note?: string;
@@ -174,6 +178,14 @@ export const retryPosOrder = (restaurantId: string, orderId: string) =>
 
 export const fetchOwnerMenu = (id: string) => ownerFetch<OwnerMenu>(`restaurants/${id}/menu`);
 
+export const fetchOwnerNdas = (restaurantId: string) =>
+  ownerFetch<{ ndas: Nda[] }>(`restaurants/${restaurantId}/nda`).then((r) => r.ndas);
+
+export const signOwnerNda = (restaurantId: string, ndaId: string, input: { signer_name: string; signature_style: SignatureStyle }) =>
+  ownerFetch<{ nda: Nda }>(`restaurants/${restaurantId}/nda/${ndaId}/sign`, { method: "POST", body: { ...input, agree: true } }).then(
+    (r) => r.nda
+  );
+
 export const saveDish = (restaurantId: string, dishId: string | null, dish: DishInput) =>
   ownerFetch<{ dish: MenuItem; embedding_synced: boolean }>(
     dishId ? `restaurants/${restaurantId}/dishes/${dishId}` : `restaurants/${restaurantId}/dishes`,
@@ -203,7 +215,7 @@ export interface BoardCustomer {
   orders: number;
 }
 
-/** One line of a phone call: the guest, Kabir, or (from an older end tool) the whole call as one block. */
+/** One line of a phone call: the guest, Arjun, or (from an older end tool) the whole call as one block. */
 export interface TranscriptLine {
   role: "agent" | "user" | "call";
   text: string;
@@ -490,6 +502,8 @@ export type AgentSettings = {
     upi_payee_name: string | null;
     /** false (with a UPI ID): guests pay by UPI first and reply DONE; the restaurant accepts once paid. */
     cod_available?: boolean;
+    /** New orders on the alert number's WhatsApp too. Off by default: every order is on the dashboard. */
+    order_updates_whatsapp?: boolean;
   } | null;
   whatsapp_sender: { own_number: boolean; number: string | null };
 };
@@ -499,7 +513,14 @@ export const fetchAgentSettings = (restaurantId: string) =>
 
 export const saveAgentSettings = (
   restaurantId: string,
-  patch: { rules?: string; alert_whatsapp?: string; upi_id?: string; upi_payee_name?: string; cod_available?: boolean }
+  patch: {
+    rules?: string;
+    alert_whatsapp?: string;
+    upi_id?: string;
+    upi_payee_name?: string;
+    cod_available?: boolean;
+    order_updates_whatsapp?: boolean;
+  }
 ) =>
   ownerFetch<AgentSettings>(`restaurants/${restaurantId}/agent`, { method: "PUT", body: patch });
 

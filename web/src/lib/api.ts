@@ -52,7 +52,12 @@ export interface MenuItem {
   long_description?: string;
   allergens?: string[];
   tags?: string[];
+  /** Whether the agent may sell it: in stock AND (for a POS dish) switched on for calls by the owner. */
   is_available?: boolean;
+  /** The POS's stock for the dish (Petpooja), apart from the owner's switch. */
+  in_stock?: boolean;
+  /** The owner's "Available" switch for phone orders (supabase/migrations/024_dish_sold_on_calls.sql). */
+  sold_on_calls?: boolean;
   /** Set by the owner (supabase/migrations/007_owner_promotions.sql); the waiter recommends or mentions these. */
   is_bestseller?: boolean;
   is_new?: boolean;

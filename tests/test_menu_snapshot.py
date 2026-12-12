@@ -125,6 +125,31 @@ def test_unavailable_dish_is_refused(menu):
     assert cart == []
 
 
+def test_dish_switched_off_for_calls_is_not_available_on_phone_orders():
+    # A Petpooja dish in stock that the restaurant doesn't deliver (a sizzler): the owner switched it off for calls.
+    row = {"id": "s", "name": "Sizzler", "category_id": "c", "price": "450", "is_veg": True, "is_available": True,
+           "sold_on_calls": False}
+    d = dish_from_row(row, {"c": "Sizzlers"})
+    assert d["is_available"] is False and d["in_stock"] is True and d["sold_on_calls"] is False
+    cart = []
+    assert add_item_to_cart(cart, d, 1) == "Sizzler isn't available on phone orders."
+    assert cart == []
+    # Rows from before the switch existed are sold on calls.
+    old = dish_from_row({**row, "sold_on_calls": None}, {"c": "Sizzlers"})
+    assert old["is_available"] is True and old["sold_on_calls"] is True
+
+
+def test_search_never_reads_out_a_dish_switched_off_for_calls(monkeypatch):
+    from app.menu import repository
+
+    dishes = [dish("1", "Paneer Sizzler", sold_on_calls=False, is_available=False), dish("2", "Paneer Tikka")]
+    menu = RestaurantMenu({"id": "r1", "slug": "r", "name": "R", "menu_version": 1}, [{"name": "Mains"}], dishes, 1)
+    monkeypatch.setattr(embedding, "embed_query", lambda _: [0.0])
+    monkeypatch.setattr(repository, "match_dishes", lambda rid, v, k: [{"dish_id": "1"}, {"dish_id": "2"}])
+    assert [d["name"] for d in menu.search("paneer")] == ["Paneer Tikka"]
+    assert menu.find_by_name("paneer sizzler")["id"] == "1"  # asked by name, the agent can say it isn't available
+
+
 def test_single_size_dish_needs_no_size(menu):
     cart = []
     add_item_to_cart(cart, menu.get("2"), 1)

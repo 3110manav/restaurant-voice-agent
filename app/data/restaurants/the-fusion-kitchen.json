@@ -4,7 +4,7 @@
   "name": "The Fusion Kitchen",
   "cuisine": "Global fusion: Mexican, Peruvian, Thai, Italian & Japanese",
   "tagline": "Food doesn't need a passport.",
-  "agent_name": "Kabir",
+  "agent_name": "Arjun",
   "accent_color": "#c2410c",
   "agent_rules": "- Every pasta comes veg, chicken or prawns: if the guest doesn't say, ask which. Then ask penne or spaghetti and put the shape in that dish's note. Aglio E Olio is spaghetti unless they ask for penne.\n- Shashlik Paneer Steak comes with one side: vegetables, mashed potato, garlic bread or French fries. Ask which.\n- These can be made Jain: all three soups, both salads, Over Laden Nachos, Naranja Pesto Cubes, Sriracha Paneer, Mexican Burrito Bowl, Veg Paprika, the Chipotle and Shashlik sizzlers, and veg Alfredo, Pink, Paprika and Pesto pasta. For a Jain order put \"Jain\" in that dish's note. Other dishes can't be made Jain.\n- Chicken (40) or prawns (60) can be added to any soup, chicken (90) to any salad, and chicken (20), fish or prawns (60) to any sizzler: add the matching \"Add ... to ...\" item, once per soup, salad or sizzler.\n- All desserts are eggless and made fresh in-house.\n- Camarones Cerveza is cooked in a beer sauce and Wine Glazed Chicken Steak in a wine sauce: say so if the guest asks about alcohol.\n- There are no drinks on the menu."
  },

@@ -615,7 +615,11 @@ class PhoneOrder:
             owner["text"] += "\n\nNo WhatsApp number: the customer did NOT get a bill. Please confirm the order with them."
         if self.total_unconfirmed:
             owner["text"] += f"\n\nThe customer may not have heard this total. Please confirm {format_price(order['total'])} with them."
-        outgoing = [{"recipient": self.store["owner_whatsapp"], "kind": "owner_order", "body": owner}]
+        # The restaurant gets it on WhatsApp only if the owner switched order updates on; the customer always does.
+        outgoing = (
+            [{"recipient": self.store["owner_whatsapp"], "kind": "owner_order", "body": owner}]
+            if repository.owner_gets_order_updates(self.store) else []
+        )
         if self.whatsapp:
             outgoing.append({
                 "recipient": self.whatsapp,

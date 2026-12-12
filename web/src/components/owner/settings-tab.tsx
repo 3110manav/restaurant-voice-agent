@@ -13,10 +13,13 @@ function StatusCard({
   restaurant,
   onChanged,
   readOnly,
+  liveBlocked,
 }: {
   restaurant: OwnerRestaurant;
   onChanged: () => Promise<void>;
   readOnly: boolean;
+  /** Why Live can't be picked yet (the agreement isn't signed), or null. */
+  liveBlocked?: string | null;
 }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -70,7 +73,7 @@ function StatusCard({
             <button
               key={o.value}
               type="button"
-              disabled={busy || readOnly}
+              disabled={busy || readOnly || (o.value === "live" && !live && Boolean(liveBlocked))}
               onClick={() => setStatus(o.value)}
               aria-pressed={restaurant.status === o.value}
               className={`rounded-xl border px-4 py-3 text-left text-sm transition-colors disabled:cursor-not-allowed ${
@@ -83,6 +86,7 @@ function StatusCard({
           ))}
         </div>
         {readOnly && <p className="text-xs text-muted-foreground">Sarthi HQ view: read-only.</p>}
+        {!live && liveBlocked && <p className="text-sm text-muted-foreground">{liveBlocked}</p>}
         {message && <p className="text-sm text-muted-foreground">{message}</p>}
       </CardContent>
     </Card>
@@ -93,11 +97,14 @@ export function SettingsTab({
   restaurant,
   onChanged,
   readOnly = false,
+  liveBlocked = null,
 }: {
   restaurant: OwnerRestaurant;
   onChanged: () => Promise<void>;
   /** Sarthi HQ looking in. */
   readOnly?: boolean;
+  /** Why the restaurant can't go live yet, or null. */
+  liveBlocked?: string | null;
 }) {
   const [form, setForm] = useState({
     name: restaurant.name,
@@ -159,7 +166,7 @@ export function SettingsTab({
 
   return (
     <div className="grid gap-4 lg:grid-cols-2">
-      <StatusCard restaurant={restaurant} onChanged={onChanged} readOnly={readOnly} />
+      <StatusCard restaurant={restaurant} onChanged={onChanged} readOnly={readOnly} liveBlocked={liveBlocked} />
       <BrandSettings restaurant={restaurant} onChanged={onChanged} />
       <Card>
         <CardHeader>

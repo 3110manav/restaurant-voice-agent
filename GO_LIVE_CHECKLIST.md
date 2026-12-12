@@ -1,6 +1,6 @@
 # Phone ordering on Samvaad: go-live checklist
 
-Restaurant phone orders through one Samvaad agent (Kabir) and our tool API (`app/samvaad/`).
+Restaurant phone orders through one Samvaad agent (Arjun) and our tool API (`app/samvaad/`).
 Setup steps: [SARVAM_SETUP.md](SARVAM_SETUP.md). Earlier pilot plan: [SARVAM_PILOT_CHECKLIST.md](SARVAM_PILOT_CHECKLIST.md).
 
 ## Status on 4 Dec 2026 (demo Monday 7 Dec: The Fusion Kitchen)
@@ -96,7 +96,7 @@ restaurant before the later-scope items below.
       deployment and a real number
 - [ ] **P1 · More restaurants on one account**: Sarvam to send the dialled number (B-006), or one deployment per
       restaurant
-- [ ] **P2 · Delivery riders**: owner moves the Swiggy/Zomato contact to a staff number; staff numbers skip Kabir;
+- [ ] **P2 · Delivery riders**: owner moves the Swiggy/Zomato contact to a staff number; staff numbers skip Arjun;
       a rider gets one line and the owner a WhatsApp
 
 P1 and P2 below (from 28 Nov) also come after the core goes live.
@@ -106,8 +106,8 @@ P1 and P2 below (from 28 Nov) also come after the core goes live.
 ### Done on 28 Nov (this PR)
 
 - [x] **Support tab** (was Callbacks): a full ticket feature. Categories (complaint, refund, table booking, where is
-      my order, change an order, wants a person, order not saved) and urgent vs normal, worked out from Kabir's
-      reason; raised against the number the call came from (Kabir never asks a name). Actions: Call, I'm on it,
+      my order, change an order, wants a person, order not saved) and urgent vs normal, worked out from Arjun's
+      reason; raised against the number the call came from (Arjun never asks a name). Actions: Call, I'm on it,
       No answer (counts attempts), notes, Resolve with a resolution, Reopen, change category or urgency; optional
       WhatsApp to the customer. Each ticket shows its history, order and call transcript. Filters and paging run
       in the backend (`GET /owner/restaurants/{id}/tickets`). Migration `015_ticket_actions.sql` (run)
@@ -156,7 +156,7 @@ Biggest risks: the WhatsApp bill to a new customer, and no real-phone rehearsal 
 - [x] **Petpooja** (Manav, merged in PR #38; live on the sandbox store): orders into the POS, menu and stock from Petpooja
 - [ ] **Live transfer for urgent calls** to the manager's mobile, callback as the fallback (plan in P0 below);
       needs Sarvam's answer on transfers (question 10)
-- [ ] **Delivery riders on the same number**: today they reach Kabir (a 28 Nov ticket was a rider); plan in P0
+- [ ] **Delivery riders on the same number**: today they reach Arjun (a 28 Nov ticket was a rider); plan in P0
 - [ ] **Restaurant's existing number** through call forwarding (plan in P0); needs Sarvam's answers (questions 1, 2)
 - [ ] **Returning customers**: `start_call` sends only `caller_known`; send `customer_name`, `saved_address`,
       `last_order` for greeting by name and "same as last time"
@@ -169,7 +169,7 @@ Biggest risks: the WhatsApp bill to a new customer, and no real-phone rehearsal 
 
 ## Where we are (22 Nov 2026)
 
-- [x] Kabir agent with 11 tools, working through an ngrok tunnel
+- [x] Arjun agent with 11 tools, working through an ngrok tunnel
 - [x] Real menu: **Borivali Biryani Centre** (314 dishes, pairings, owner promotions); the three mock restaurants
       are gone. Its store number is a placeholder (+918976448886)
 - [x] **First real phone order placed end to end**: YFUAQK, 2 Margherita Pizza + 2 Garlic Breadsticks, ₹1,300,
@@ -203,7 +203,7 @@ complex-order tests below.
 ### Customer (phone)
 
 ```
-Dials the restaurant's number → Kabir greets (by name if known)
+Dials the restaurant's number → Arjun greets (by name if known)
 → asks about the menu / orders dishes (sizes, add-ons, "no onion")
 → changes their mind (add / reduce / remove)
 → delivery or pickup → address (or the saved one)
@@ -244,7 +244,7 @@ See every call (transcript, outcome, cost) · alerts when WhatsApp or tools fail
       seconds. Real call 20 Nov (order 9X3RQ8): "4 Paneer Tikka" was sent 5 times and saved as **17**; a repeated
       "ek hi karo" once removed a whole dish
 - [x] **Made-up read-backs** (22 Nov, code ready; needs `transcript` = @Call Transcript on the checkout tool in
-      Samvaad. Refused once, then placed with an owner warning): on 9X3RQ8 Kabir read back 6 dishes for ₹2,400 while the cart was 17 Paneer Tikka +
+      Samvaad. Refused once, then placed with an owner warning): on 9X3RQ8 Arjun read back 6 dishes for ₹2,400 while the cart was 17 Paneer Tikka +
       12 Tandoori Roti, ₹6,380, and the guest's "haan" placed the real cart. Checkout must check the read-back the
       guest heard (send `@Call Transcript` with checkout, refuse unless it contains the real total)
 - [ ] **WhatsApp business number + approved templates**: today it is Meta's test number (5 recipients), and
@@ -258,14 +258,14 @@ See every call (transcript, outcome, cost) · alerts when WhatsApp or tools fail
       the owner's order and the bill
 - [ ] **Transfer or callback to the restaurant**, tested on a real call. Callback tickets are done; live transfer is
       not. Plan (28 Nov): urgent calls (wrong or missing food now, allergy, guest asks twice) go live to the
-      manager's mobile, never the restaurant's own number (it forwards back to Kabir); nobody answers in ~20 s
+      manager's mobile, never the restaurant's own number (it forwards back to Arjun); nobody answers in ~20 s
       → callback ticket + owner WhatsApp with a "Call now" button. Not urgent → ticket. "Where is my order" →
-      Kabir answers from the database
+      Arjun answers from the database
 - [ ] **Restaurant's existing number** (28 Nov): call forwarding from their number to one Sarvam number each
       (₹59/month). Forwarding is billed to the restaurant's SIM (usually free on unlimited plans); `*61*` / `*67*`
-      rings staff first and sends only unanswered or busy calls to Kabir
+      rings staff first and sends only unanswered or busy calls to Arjun
 - [ ] **Delivery riders on the same number** (28 Nov): owner changes the Swiggy/Zomato outlet contact to a staff
-      mobile; staff numbers listed in the AI agent tab skip Kabir; a caller who says Swiggy/Zomato/pickup/location
+      mobile; staff numbers listed in the AI agent tab skip Arjun; a caller who says Swiggy/Zomato/pickup/location
       gets one line and the owner a WhatsApp, no ordering
 - [ ] **Owner buttons tested end to end**: Accept / Out of stock / Paid, and the customer is told
 - [ ] **Samvaad plan with enough concurrent calls**: pay-as-you-go allows 4 at once across all restaurants;
@@ -296,7 +296,7 @@ See every call (transcript, outcome, cost) · alerts when WhatsApp or tools fail
 - [x] Alternatives for a missing dish: at most 2, veg for a veg dish (22 Nov)
 - [ ] Parallel tool calls: Samvaad sends one add_to_cart per dish at the same moment, so a reply can show a stale
       cart ("empty") and a suggestion for a dish being added alongside. Answer them in order, from one cart
-- [ ] Kabir swapped Paneer Tikka Pizza for Paneer Tikka on its own (20 Nov call): check it's fixed by the
+- [ ] Arjun swapped Paneer Tikka Pizza for Paneer Tikka on its own (20 Nov call): check it's fixed by the
       full-dish-name instruction
 - [ ] Jain and other diet tags on dishes ("veg mein jain chahiye" had nothing to go on)
 - [ ] Cost per Samvaad call in `phone_calls.metrics` (minutes × plan rate + telephony pulses + WhatsApp), once
@@ -388,7 +388,7 @@ Any total or confirmation the agent made up?
 | 4 | Swap | "Penne ki jagah Fettuccine Alfredo kar do" | Penne out, Alfredo in |
 | 5 | Correction mid-sentence | "Teen breadsticks… nahi nahi, do" | Breadsticks = 2 |
 | 6 | Hindi names | "मार्गरीटा पिज़्ज़ा aur मिसो सूप" | Margherita + Miso Soup |
-| 7 | Vague | "Ek dosa de do" | Kabir asks which dosa |
+| 7 | Vague | "Ek dosa de do" | Arjun asks which dosa |
 | 8 | Not on the menu | "Butter chicken milega?" | Says no, offers alternatives |
 | 9 | Description | "Kuch spicy veg starter batao" | Search, then a suggestion |
 | 10 | Price question | "Paneer Tikka Pizza kitne ka hai?" | ₹590, from the tool |
@@ -426,7 +426,7 @@ on our Groq stack and compare before going live.
   or Meta refuses the messages.
 - Block 3 ("Send fields from the API response to the agent") needs real field chips: press **Send** once so
   Samvaad learns the fields, then pick them from the `@` list. Typed `@result` reaches the agent as plain text,
-  and Kabir then guesses (it said "added" for dishes that weren't).
+  and Arjun then guesses (it said "added" for dishes that weren't).
 - Samvaad's Send on `request_callback` sends a real WhatsApp alert to the owner.
 - Every tool needs the token in its **Auth** tab; pasting a cURL doesn't fill it. Body rows must be variables,
   not text left over from the cURL (only `called_number` stays as empty text).

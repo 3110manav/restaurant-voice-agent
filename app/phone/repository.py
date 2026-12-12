@@ -203,6 +203,12 @@ def list_calls(limit: int = 30) -> list[dict]:
 # ------------------------------------------------------------------- orders --
 
 
+def owner_gets_order_updates(store: dict | None) -> bool:
+    """The owner's switch on the dashboard (migration 025): new orders and notes about them on the restaurant's
+    WhatsApp. Off by default: the order is on the dashboard (and in Petpooja), and the customer still gets theirs."""
+    return bool((store or {}).get("owner_order_updates"))
+
+
 def place_order(order: dict, messages: list[dict]) -> str:
     """Saves the order and queues its messages in one transaction."""
     return _c().rpc("place_phone_order", {"p_order": order, "p_messages": messages}).execute().data
