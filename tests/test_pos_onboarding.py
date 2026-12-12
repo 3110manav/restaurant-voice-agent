@@ -175,3 +175,72 @@ def test_find_by_restid(env, api):
     found = repository.find_by_pos_restaurant("petpooja", "f871uxkp")
     assert found and found["restaurant_id"] == "r1" and "app_secret_enc" not in found
     assert repository.find_by_pos_restaurant("petpooja", "unknown") is None
+
+
+# ------------------------------------------- tokens Petpooja already has ----
+
+SHARED = "ppwh_shared-token-for-every-restaurant-0001"
+GIVEN = "ppwh_token-we-already-sent-petpooja-5hhc"
+
+
+def test_shared_token_means_nothing_to_paste_per_restaurant(api, env, monkeypatch):
+    monkeypatch.setenv("PETPOOJA_PRODUCTION_WEBHOOK_TOKEN", SHARED)
+    res = _onboard(api, environment="production", pos_restaurant_id="vmz2rt0y")
+    assert res.status_code == 200, res.text
+    webhook = res.json()["webhook"]
+    assert webhook["token_source"] == "shared" and webhook["client_authorization"] is None
+    assert webhook["base_url_with_token"] is None and webhook["shared_token_hint"] == "0001"
+    assert SHARED not in res.text
+
+    found = repository.find_for_webhook("petpooja", ["vmz2rt0y"], SHARED)
+    assert found and found["environment"] == "production"
+    assert repository.find_for_webhook("petpooja", ["vmz2rt0y"], "ppwh_wrong-token-xxxxxxxxxxxxxxxx") is None
+    assert repository.find_for_webhook("petpooja", ["someone-else"], SHARED) is None
+
+    # Changing the shared token is one env var: the old one stops working for every restaurant.
+    monkeypatch.setenv("PETPOOJA_PRODUCTION_WEBHOOK_TOKEN", SHARED + "-v2")
+    assert repository.find_for_webhook("petpooja", ["vmz2rt0y"], SHARED) is None
+    assert repository.find_for_webhook("petpooja", ["vmz2rt0y"], SHARED + "-v2")
+
+    overview = api.get("/admin/pos/overview", headers={"X-Admin-Key": "admin-secret"})
+    assert overview.json()["shared_webhook_tokens"] == {"production": "1-v2", "sandbox": None}
+    assert SHARED not in overview.text
+
+
+def test_shared_token_is_per_environment(api, env, monkeypatch):
+    monkeypatch.setenv("PETPOOJA_PRODUCTION_WEBHOOK_TOKEN", SHARED)
+    res = _onboard(api, environment="sandbox")  # no sandbox shared token: a new one, shown once
+    assert res.json()["webhook"]["token_source"] == "generated"
+    assert repository.find_for_webhook("petpooja", ["f871uxkp"], SHARED) is None
+
+
+def test_entered_token_is_saved_not_echoed(api, env):
+    res = _onboard(api, environment="production", pos_restaurant_id="vmz2rt0y", webhook_token=f"Bearer {GIVEN}")
+    assert res.status_code == 200, res.text
+    webhook = res.json()["webhook"]
+    assert webhook["token_source"] == "entered" and webhook["client_authorization"] is None
+    assert GIVEN not in res.text
+    assert res.json()["integration"]["webhook_token_hint"] == "5hhc"
+    assert repository.find_for_webhook("petpooja", ["vmz2rt0y"], GIVEN)
+
+
+def test_entered_token_must_look_like_one(api):
+    assert _onboard(api, webhook_token="short").status_code == 422
+    assert _onboard(api, webhook_token="has a space in it somewhere ok").status_code == 422
+
+
+def test_set_existing_token_on_a_connected_restaurant(api, env, monkeypatch):
+    first = _onboard(api).json()
+    old = first["webhook"]["client_authorization"].removeprefix("Bearer ")
+    url = f"/admin/pos/integrations/{first['integration']['id']}/webhook-token"
+    res = api.post(url, json={"token": GIVEN}, headers={"X-Admin-Key": "admin-secret"})
+    assert res.status_code == 200, res.text
+    assert res.json()["webhook"]["client_authorization"] is None and GIVEN not in res.text
+    assert res.json()["integration"]["webhook_token_hint"] == "5hhc"
+    assert repository.find_for_webhook("petpooja", ["f871uxkp"], GIVEN)
+    assert repository.find_for_webhook("petpooja", ["f871uxkp"], old) is None
+
+    # A restaurant's own token keeps working next to the shared one.
+    monkeypatch.setenv("PETPOOJA_SANDBOX_WEBHOOK_TOKEN", SHARED)
+    assert repository.find_for_webhook("petpooja", ["f871uxkp"], GIVEN)
+    assert repository.find_for_webhook("petpooja", ["f871uxkp"], SHARED)

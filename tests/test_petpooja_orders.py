@@ -212,7 +212,7 @@ def live(monkeypatch):
     monkeypatch.setattr(db, "is_configured", lambda: True)
     monkeypatch.setattr(sync, "_embed", lambda rid: "skipped")
     monkeypatch.setattr(menu_cache, "invalidate", lambda slug: None)
-    integration, _ = repository.create_integration(
+    integration, _, _ = repository.create_integration(
         "r1", "petpooja", "sandbox", "f871uxkp",
         {"app_key": "K" * 32, "app_secret": "S" * 40, "access_token": "T" * 40})
     row = fake.tables["pos_integrations"][0]

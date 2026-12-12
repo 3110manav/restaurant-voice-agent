@@ -6,14 +6,17 @@ const BACKEND_URL = process.env.BACKEND_URL ?? "http://localhost:8000";
 export const maxDuration = 60;
 
 /**
- * Relays the restaurant-onboarding admin API (/admin/pos/*) with the admin's X-Admin-Key. The backend checks the
- * key; this layer only forwards. POS credentials pass through once, on their way to being encrypted, and are
- * never returned by the backend.
+ * Relays the POS admin API (/admin/pos/*) with an HQ admin's Google sign-in token, or the break-glass X-Admin-Key.
+ * The backend checks either; this layer only forwards. POS credentials pass through once, on their way to being
+ * encrypted, and are never returned by the backend.
  */
 async function relay(request: Request, { params }: { params: Promise<{ path: string[] }> }) {
   const { path } = await params;
   const target = `${BACKEND_URL}/admin/pos/${path.map(encodeURIComponent).join("/")}`;
-  const headers: Record<string, string> = { "X-Admin-Key": request.headers.get("x-admin-key") ?? "" };
+  const headers: Record<string, string> = {};
+  const auth = request.headers.get("authorization");
+  if (auth) headers.authorization = auth;
+  else headers["X-Admin-Key"] = request.headers.get("x-admin-key") ?? "";
   const hasBody = !["GET", "HEAD", "DELETE"].includes(request.method);
   if (hasBody) headers["content-type"] = "application/json";
   try {

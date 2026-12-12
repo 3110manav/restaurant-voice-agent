@@ -22,7 +22,7 @@ import contextvars
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 
-from app import agent_config, call_log, db, hq, owner_board, support, transcripts
+from app import agent_config, call_log, db, hq, owner_board, support, team, transcripts
 from app.menu import repository, service
 from app.menu.snapshot import menu_cache
 from app.phone import tickets
@@ -41,13 +41,15 @@ async def _remember_request(request: Request) -> None:
 router = APIRouter(prefix="/owner", tags=["owner"], dependencies=[Depends(_remember_request)])
 
 _TOKEN_TTL_SECONDS = 60
-_tokens: dict[str, tuple[str, float]] = {}
+_tokens: dict[str, tuple[dict, float]] = {}
 _tokens_lock = threading.Lock()
 
 EDITOR_ROLES = {"owner", "manager"}
 
 
-def current_user_id(authorization: str | None = Header(default=None)) -> str:
+def current_user(authorization: str | None = Header(default=None)) -> dict:
+    """The signed-in user as {"id", "email", "email_verified"}. The email is lower-cased; it is verified when Google
+    vouched for it or the user confirmed it, which is what linking an owner or a team member by email relies on."""
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(status_code=401, detail="Log in to continue")
     token = authorization.split(" ", 1)[1].strip()
@@ -65,12 +67,22 @@ def current_user_id(authorization: str | None = Header(default=None)) -> str:
         user = None
     if user is None:
         raise HTTPException(status_code=401, detail="Your session has expired — log in again")
+    email = (getattr(user, "email", None) or "").strip().lower()
+    info = {
+        "id": user.id,
+        "email": email,
+        "email_verified": bool(email and getattr(user, "email_confirmed_at", None)),
+    }
     with _tokens_lock:
-        _tokens[token] = (user.id, now + _TOKEN_TTL_SECONDS)
+        _tokens[token] = (info, now + _TOKEN_TTL_SECONDS)
         if len(_tokens) > 500:
             for stale in [t for t, (_, exp) in _tokens.items() if exp <= now]:
                 _tokens.pop(stale, None)
-    return user.id
+    return info
+
+
+def current_user_id(user: dict = Depends(current_user)) -> str:
+    return user["id"]
 
 
 def _restaurant_for(user_id: str, restaurant_id: str, editor: bool = False) -> dict:
@@ -198,8 +210,13 @@ def _payload(dish: DishIn) -> dict:
 
 
 @router.get("/restaurants")
-def my_restaurants(user_id: str = Depends(current_user_id)) -> dict:
+def my_restaurants(user: dict = Depends(current_user)) -> dict:
+    user_id = user["id"]
+    # An owner a field agent onboarded gets their restaurant the first time they sign in with that email.
+    team.claim_restaurants(user)
     mine = repository.list_restaurants_for_user(user_id)
+    ndas = team.nda_summaries([r["id"] for r in mine])
+    mine = [{**r, "nda": ndas.get(r["id"])} for r in mine]
     if not hq.is_platform_admin(user_id):
         return {"restaurants": mine, "hq": False}
     # Sarthi HQ: every restaurant, the ones they don't belong to marked read-only.
@@ -255,14 +272,68 @@ def update_restaurant(restaurant_id: str, body: RestaurantPatch, user_id: str = 
         if key in fields:
             fields[key] = fields[key].strip() or None  # an emptied field clears it
     _check_restaurant_fields(fields)
-    updated = repository.update_restaurant(restaurant_id, fields)
-    if "status" in fields:  # Draft closes the phone line: drop the cached answer now
-        from app.pos import store_gate
-
-        store_gate.forget(restaurant["slug"])
+    status = fields.pop("status", None)
+    if status is not None and status != restaurant["status"]:
+        set_restaurant_status(restaurant_id, status)
+    updated = repository.update_restaurant(restaurant_id, fields) if fields else repository.get_restaurant(restaurant_id)
     repository.bump_menu_version(restaurant_id)
     menu_cache.invalidate(restaurant["slug"])
     return {"restaurant": updated}
+
+
+def set_restaurant_status(restaurant_id: str, status: str) -> dict:
+    """Draft or live, for the owner's switch and HQ's. Live needs a signed NDA (the database refuses it too)."""
+    restaurant = repository.get_restaurant(restaurant_id)
+    if restaurant is None:
+        raise HTTPException(status_code=404, detail="Restaurant not found")
+    if status == "live" and restaurant["status"] != "live" and not team.has_signed_nda(restaurant_id):
+        raise HTTPException(status_code=409, detail=team.LIVE_BLOCKED.format(name=restaurant["name"]))
+    try:
+        updated = repository.update_restaurant(restaurant_id, {"status": status})
+    except Exception as exc:
+        if "NDA_NOT_SIGNED" in str(exc):
+            raise HTTPException(status_code=409, detail=team.LIVE_BLOCKED.format(name=restaurant["name"])) from exc
+        raise
+    from app.pos import store_gate
+
+    store_gate.forget(restaurant["slug"])  # Draft closes the phone line: drop the cached answer now
+    repository.bump_menu_version(restaurant_id)
+    menu_cache.invalidate(restaurant["slug"])
+    return updated
+
+
+# ----------------------------------------------------------------------- NDA --
+
+
+class SignIn(BaseModel):
+    signer_name: str
+    signature_style: str
+    agree: bool
+
+
+@router.get("/restaurants/{restaurant_id}/nda")
+def restaurant_nda(restaurant_id: str, user_id: str = Depends(current_user_id)) -> dict:
+    """Every NDA version HQ sent this restaurant, newest first, with what each one says and who signed it."""
+    _restaurant_for(user_id, restaurant_id)
+    return {"ndas": team.list_ndas(restaurant_id)}
+
+
+@router.post("/restaurants/{restaurant_id}/nda/{nda_id}/sign")
+def sign_nda(restaurant_id: str, nda_id: str, body: SignIn, request: Request, user: dict = Depends(current_user)) -> dict:
+    restaurant = _restaurant_for(user["id"], restaurant_id)
+    if restaurant["role"] != "owner":
+        raise HTTPException(status_code=403, detail="Only the restaurant's owner can sign the NDA")
+    if not body.agree:
+        raise HTTPException(status_code=422, detail="Tick the box to agree before signing")
+    forwarded = request.headers.get("x-forwarded-for", "")
+    ip = forwarded.split(",")[0].strip() or (request.client.host if request.client else None)
+    try:
+        nda = team.sign_nda(
+            restaurant_id, nda_id, user, body.signer_name, body.signature_style, ip, request.headers.get("user-agent")
+        )
+    except team.TeamError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"nda": nda}
 
 
 @router.get("/restaurants/{restaurant_id}/menu")
