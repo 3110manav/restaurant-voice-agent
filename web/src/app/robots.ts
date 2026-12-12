@@ -26,7 +26,7 @@ export default function robots(): MetadataRoute.Robots {
       { userAgent: "*", allow: "/", disallow: DISALLOW },
       { userAgent: AI_CRAWLERS, allow: ["/", "/llms.txt"], disallow: DISALLOW },
     ],
+    // No "Host:" line: Google ignores it and Search Console reports it as an error.
     sitemap: `${SITE_URL}/sitemap.xml`,
-    host: SITE_URL,
   };
 }
