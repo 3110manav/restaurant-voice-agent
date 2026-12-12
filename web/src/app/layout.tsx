@@ -31,7 +31,9 @@ const inter = Inter({
 });
 
 // Every page inherits this; the landing page adds its canonical address and structured data (app/page.tsx). The
-// link-preview image is app/opengraph-image.tsx: WhatsApp, LinkedIn and X show it with the title and description.
+// link-preview image is app/opengraph-image.jpg, a plain static file (WhatsApp skips generated images it can't cache):
+// WhatsApp, LinkedIn and X show it with the title and description. It was rendered by the generator removed in the
+// og-image-static branch (see git history of app/opengraph-image.tsx); keep it 1200×630 and well under 300 KB.
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: HOME_TITLE,
@@ -61,6 +63,10 @@ export const metadata: Metadata = {
   },
   appleWebApp: { title: SITE_NAME, statusBarStyle: "black-translucent" },
   formatDetection: { telephone: false, email: false, address: false },
+  // Google Search Console's "HTML tag" check, when the site is verified that way instead of by DNS.
+  ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
+    ? { verification: { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION } }
+    : {}),
 };
 
 export const viewport: Viewport = {
