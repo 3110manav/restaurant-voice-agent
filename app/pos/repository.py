@@ -4,6 +4,8 @@ Everything that leaves this module through list/get is MASKED: encrypted columns
 dropped, only the 4-character hints remain. The decrypted credentials come out of exactly one function,
 get_credentials(), which the POS adapters call when they talk to Petpooja; nothing returns them to a browser.
 """
+import hmac
+import os
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -71,6 +73,15 @@ def _log(integration_id: str, kind: str, detail: dict | None = None) -> None:
     _c().table("pos_integration_events").insert(
         {"integration_id": integration_id, "kind": kind, "detail": detail or {}}
     ).execute()
+
+
+def shared_webhook_token(provider: str, environment: str) -> str | None:
+    """The one webhook token the POS uses for every restaurant in this environment, if we gave it one
+    (PETPOOJA_PRODUCTION_WEBHOOK_TOKEN / PETPOOJA_SANDBOX_WEBHOOK_TOKEN). Petpooja sets our Base URL and token once,
+    for all our restaurants, before it sends any restaurant's credentials; set it here once and no restaurant needs a
+    token of its own. Changing the variable changes it for all of them."""
+    value = os.environ.get(f"{provider.upper()}_{environment.upper()}_WEBHOOK_TOKEN", "").strip()
+    return value or None
 
 
 def _is_unique_violation(exc: Exception) -> bool:
@@ -148,10 +159,22 @@ def create_integration(
     pos_restaurant_id: str,
     secrets_in: dict[str, str],
     notes: str = "",
-) -> tuple[dict, str]:
-    """Saves a new integration. Returns (masked row, webhook token) — the token is never retrievable again."""
+    webhook_token: str | None = None,
+) -> tuple[dict, str | None, str]:
+    """Saves a new integration. Returns (masked row, token to show once or None, where the token came from).
+
+    The webhook token the POS will send is, in order: `webhook_token` (one we already gave the POS), else the shared
+    token of this environment (see shared_webhook_token; the row then keeps no token of its own), else a new one,
+    which is returned so it can be shown once and is never retrievable again."""
     integration_id = str(uuid.uuid4())
-    token = crypto.new_webhook_token()
+    if webhook_token:
+        token, source, hint = webhook_token.strip(), "entered", webhook_token.strip()[-4:]
+    elif shared_webhook_token(provider, environment):
+        # A random hash nobody knows: only the shared token gets in, so changing it is one env var, not every row.
+        token, source, hint = crypto.new_webhook_token(), "shared", ""
+    else:
+        token = crypto.new_webhook_token()
+        source, hint = "generated", token[-4:]
     row = {
         "id": integration_id,
         "restaurant_id": restaurant_id,
@@ -159,7 +182,7 @@ def create_integration(
         "environment": environment,
         "pos_restaurant_id": pos_restaurant_id.strip(),
         "webhook_token_hash": crypto.hash_token(token),
-        "webhook_token_hint": token[-4:],
+        "webhook_token_hint": hint,
         "notes": notes,
         **_encrypted(integration_id, secrets_in),
     }
@@ -172,8 +195,12 @@ def create_integration(
                 "linked to another restaurant"
             ) from exc
         raise
-    _log(integration_id, "created", {"environment": environment, "pos_restaurant_id": row["pos_restaurant_id"]})
-    return get_integration(integration_id), token
+    _log(
+        integration_id,
+        "created",
+        {"environment": environment, "pos_restaurant_id": row["pos_restaurant_id"], "webhook_token": source},
+    )
+    return get_integration(integration_id), (token if source == "generated" else None), source
 
 
 def update_integration(integration_id: str, fields: dict, secrets_in: dict[str, str]) -> dict:
@@ -201,8 +228,11 @@ def update_integration(integration_id: str, fields: dict, secrets_in: dict[str, 
     return get_integration(integration_id)
 
 
-def rotate_webhook_token(integration_id: str) -> tuple[dict, str]:
-    token = crypto.new_webhook_token()
+def rotate_webhook_token(integration_id: str, token: str | None = None) -> tuple[dict, str | None]:
+    """Give this integration a new webhook token: `token` (one the POS already has; not returned) or a new one
+    (returned, to be shown once). The old token stops working at once."""
+    given = token.strip() if token else None
+    token = given or crypto.new_webhook_token()
     result = (
         _c().table("pos_integrations")
         .update({"webhook_token_hash": crypto.hash_token(token), "webhook_token_hint": token[-4:], "updated_at": _now()})
@@ -210,16 +240,29 @@ def rotate_webhook_token(integration_id: str) -> tuple[dict, str]:
     )
     if not result:
         raise LookupError("No such POS integration")
-    _log(integration_id, "webhook_token_rotated")
-    return get_integration(integration_id), token
+    _log(integration_id, "webhook_token_rotated", {"source": "entered" if given else "generated"})
+    return get_integration(integration_id), (None if given else token)
 
 
 def find_for_webhook(provider: str, pos_restaurant_ids: list[str], token: str | None) -> dict | None:
     """The integration an inbound call belongs to: one of the restaurant ids it names, AND the caller presented
-    that integration's webhook token. (The same restID can exist in sandbox and production; the token decides.)"""
+    that integration's own webhook token or its environment's shared one. (The same restID can exist in sandbox and
+    production; the token decides.)"""
     wanted = [i.strip() for i in pos_restaurant_ids if i and i.strip()]
     if not token or not wanted:
         return None
+    rows = (
+        _c().table("pos_integrations").select("*")
+        .eq("provider", provider).in_("pos_restaurant_id", wanted).execute().data
+    )
+    for row in rows:
+        if crypto.token_matches(token, row["webhook_token_hash"]):
+            return _mask(row)
+    for row in sorted(rows, key=lambda r: r["environment"] != "production"):
+        shared = shared_webhook_token(provider, row["environment"])
+        if shared and hmac.compare_digest(token.encode("utf-8"), shared.encode("utf-8")):
+            return _mask(row)
+    return None
     rows = (
         _c().table("pos_integrations").select("*")
         .eq("provider", provider).in_("pos_restaurant_id", wanted).execute().data
