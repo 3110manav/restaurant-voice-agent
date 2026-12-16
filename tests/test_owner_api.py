@@ -200,3 +200,31 @@ def test_only_sarthi_hq_sees_what_a_call_cost(hq_admin, monkeypatch):
     assert "cost" not in owner["calls"][0]  # the restaurant never sees Sarthi's cost
     hq = hq_admin.get("/owner/restaurants/r1/calls", headers=bearer("good-stranger")).json()
     assert hq["calls"][0]["cost"] == {"total": 7.8}
+
+
+def test_pairings_and_role_reach_the_service(client, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(service, "save_dish", lambda rest, did, payload: seen.update(payload=payload) or {"ok": 1})
+    body = {"pairs_with": ["Garlic Naan", "Sweet Lassi"], "order_role": None}
+    r = client.patch("/owner/restaurants/r1/dishes/d9", json=body, headers=bearer("good-owner"))
+    assert r.status_code == 200 and seen["payload"] == body  # null role is sent on: back to Auto
+
+
+def test_bulk_switches_are_one_request_through_the_service(client, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(service, "set_dish_flags", lambda rest, changes: seen.update(changes=changes) or {"updated": 2})
+    body = {"changes": [{"id": "d1", "is_bestseller": True}, {"id": "d2", "sold_on_calls": False, "is_new": None}]}
+    r = client.patch("/owner/restaurants/r1/dishes", json=body, headers=bearer("good-owner"))
+    assert r.status_code == 200 and r.json() == {"updated": 2}
+    assert seen["changes"] == [{"id": "d1", "is_bestseller": True}, {"id": "d2", "sold_on_calls": False}]
+
+
+def test_bulk_switches_need_an_editor_and_report_refusals(client, monkeypatch):
+    def refuse(*_):
+        raise service.MenuValidationError("the stock of 'X' comes from your POS")
+
+    monkeypatch.setattr(service, "set_dish_flags", refuse)
+    body = {"changes": [{"id": "d1", "is_available": False}]}
+    assert client.patch("/owner/restaurants/r1/dishes", json=body, headers=bearer("good-staff")).status_code == 404
+    r = client.patch("/owner/restaurants/r1/dishes", json=body, headers=bearer("good-owner"))
+    assert r.status_code == 422 and "POS" in r.json()["detail"]

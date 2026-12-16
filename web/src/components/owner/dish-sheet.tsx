@@ -14,7 +14,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
-import type { MenuItem } from "@/lib/api";
+import { DishPairings, ROLE_LABELS, roleOf } from "@/components/owner/dish-pairings";
+import type { MenuItem, OrderRole } from "@/lib/api";
 import { saveDish, type DishInput, type OwnerRestaurant } from "@/lib/owner-api";
 
 const SPICE_LEVELS = ["none", "mild", "medium", "hot"];
@@ -30,6 +31,8 @@ interface FormState {
   ingredients: string;
   allergens: string;
   tags: string;
+  pairs_with: string[];
+  order_role: OrderRole | "";
   is_bestseller: boolean;
   is_new: boolean;
   promo_note: string;
@@ -55,6 +58,8 @@ function initialState(dish: MenuItem | null, categories: string[]): FormState {
     ingredients: (dish?.ingredients ?? []).join(", "),
     allergens: (dish?.allergens ?? []).join(", "),
     tags: (dish?.tags ?? []).join(", "),
+    pairs_with: dish?.pairs_with ?? [],
+    order_role: dish?.order_role ?? "",
     is_bestseller: dish?.is_bestseller ?? false,
     is_new: dish?.is_new ?? false,
     promo_note: dish?.promo_note ?? "",
@@ -85,6 +90,7 @@ export function DishSheet({
   restaurant,
   dish,
   categories,
+  menu,
   onSaved,
 }: {
   open: boolean;
@@ -92,6 +98,8 @@ export function DishSheet({
   restaurant: OwnerRestaurant;
   dish: MenuItem | null;
   categories: string[];
+  /** The whole menu, to pick what goes well with this dish. */
+  menu: MenuItem[];
   onSaved: (message: string) => void;
 }) {
   // The parent remounts this sheet per dish (via `key`), so the form starts from that dish.
@@ -101,6 +109,8 @@ export function DishSheet({
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) => setForm((f) => ({ ...f, [key]: value }));
   // A dish from the POS: its name, category, price and sizes change in the POS, never here.
   const fromPos = Boolean(dish?.pos_item_id);
+  // What the waiter treats this dish as when the owner leaves the role on Auto: by its menu section.
+  const autoRole = roleOf({ order_role: null, category: form.category });
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -115,6 +125,8 @@ export function DishSheet({
       ingredients: csv(form.ingredients),
       allergens: csv(form.allergens),
       tags: csv(form.tags),
+      pairs_with: form.pairs_with,
+      order_role: form.order_role || null,
       is_bestseller: form.is_bestseller,
       is_new: form.is_new,
       promo_note: form.promo_note.trim(),
@@ -298,6 +310,35 @@ export function DishSheet({
               <Field label="Tags" hint="e.g. jain-friendly, kids-favourite">
                 <Input value={form.tags} onChange={(e) => set("tags", e.target.value)} />
               </Field>
+            </div>
+            <div className="flex flex-col gap-3 rounded-lg border p-3">
+              <p className="text-sm font-medium">Goes well with</p>
+              <Field
+                label="This dish is a"
+                hint={`${restaurant.agent_name} suggests sides and drinks with a main dish, and a dessert at the end. Auto goes by the menu section.`}
+              >
+                <select
+                  className="h-8 rounded-lg border border-input bg-transparent px-2 text-sm"
+                  value={form.order_role}
+                  onChange={(e) => set("order_role", e.target.value as OrderRole | "")}
+                >
+                  <option value="">Auto: {ROLE_LABELS[autoRole]}</option>
+                  {(Object.keys(ROLE_LABELS) as OrderRole[]).map((r) => (
+                    <option key={r} value={r}>
+                      {ROLE_LABELS[r]}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <DishPairings
+                agentName={restaurant.agent_name}
+                dishId={dish?.id ?? null}
+                dishName={form.name}
+                dishRole={form.order_role || autoRole}
+                menu={menu}
+                value={form.pairs_with}
+                onChange={(pairs) => set("pairs_with", pairs)}
+              />
             </div>
             <div className="flex flex-col gap-3 rounded-lg border p-3">
               <p className="text-sm font-medium">Push this dish</p>

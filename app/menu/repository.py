@@ -166,6 +166,12 @@ def get_or_create_category(restaurant_id: str, name: str, sort_order: int = 0) -
 
 
 @_read
+def dish_names(restaurant_id: str) -> list[dict]:
+    """Every dish's id, name and POS id: to check an owner's pairings and bulk changes against the menu."""
+    return _c().table("dishes").select("id, name, pos_item_id").eq("restaurant_id", restaurant_id).execute().data
+
+
+@_read
 def find_dish_id_by_name(restaurant_id: str, name: str) -> str | None:
     rows = (
         _c().table("dishes").select("id").eq("restaurant_id", restaurant_id).eq("name", name).limit(1).execute().data
@@ -182,6 +188,12 @@ def update_dish(restaurant_id: str, dish_id: str, fields: dict) -> dict | None:
         _c().table("dishes").update(fields).eq("restaurant_id", restaurant_id).eq("id", dish_id).execute().data
     )
     return rows[0] if rows else None
+
+
+def update_dishes(restaurant_id: str, dish_ids: list[str], fields: dict) -> int:
+    """The same fields on many dishes of one restaurant, in one write. Returns how many rows changed."""
+    rows = _c().table("dishes").update(fields).eq("restaurant_id", restaurant_id).in_("id", dish_ids).execute().data
+    return len(rows)
 
 
 def delete_dish(restaurant_id: str, dish_id: str) -> None:
