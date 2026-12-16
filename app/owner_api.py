@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 import contextvars
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import agent_config, call_log, db, hq, owner_board, support, team, transcripts
 from app.menu import repository, service
@@ -128,6 +128,10 @@ class DishIn(BaseModel):
     ingredients: list[str] | None = None
     allergens: list[str] | None = None
     tags: list[str] | None = None
+    # "Goes well with": other dishes on this menu, best first. The waiter suggests from them (app/agent/salesflow.py).
+    pairs_with: list[str] | None = None
+    # food / side / drink / dessert; null works it out from the menu section.
+    order_role: str | None = None
     variants: list[VariantIn] | None = None
     pos_item_id: str | None = None
     sort_order: int | None = None
@@ -349,6 +353,29 @@ def create_dish(restaurant_id: str, body: DishIn, user_id: str = Depends(current
     restaurant = _restaurant_for(user_id, restaurant_id, editor=True)
     try:
         return service.save_dish(restaurant, None, _payload(body))
+    except service.MenuValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+class DishFlagsIn(BaseModel):
+    id: str
+    is_bestseller: bool | None = None
+    is_new: bool | None = None
+    sold_on_calls: bool | None = None
+    is_available: bool | None = None
+
+
+class DishFlagsBatchIn(BaseModel):
+    changes: list[DishFlagsIn] = Field(max_length=service.MAX_BULK_DISHES)
+
+
+@router.patch("/restaurants/{restaurant_id}/dishes")
+def update_dish_flags(restaurant_id: str, body: DishFlagsBatchIn, user_id: str = Depends(current_user_id)) -> dict:
+    """The menu page's Bestseller / New / Available switches for many dishes in one save (one request, not one per
+    tick). All or nothing: see service.set_dish_flags."""
+    restaurant = _restaurant_for(user_id, restaurant_id, editor=True)
+    try:
+        return service.set_dish_flags(restaurant, [c.model_dump(exclude_none=True) for c in body.changes])
     except service.MenuValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

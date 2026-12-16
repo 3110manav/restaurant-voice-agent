@@ -1,4 +1,4 @@
-import type { AdminOrder, AdminRequest, CartLine, MenuItem } from "@/lib/api";
+import type { AdminOrder, AdminRequest, CartLine, MenuItem, OrderRole } from "@/lib/api";
 import type { CornerStyle, HeadingStyle, ThemeMode } from "@/lib/brand";
 import { getSupabase } from "@/lib/supabase";
 import type { Nda, SignatureStyle } from "@/lib/team-api";
@@ -55,6 +55,8 @@ export interface DishInput {
   ingredients?: string[];
   allergens?: string[];
   tags?: string[];
+  pairs_with?: string[];
+  order_role?: OrderRole | null;
   variants?: { name: string; price: number }[];
 }
 
@@ -191,6 +193,20 @@ export const saveDish = (restaurantId: string, dishId: string | null, dish: Dish
     dishId ? `restaurants/${restaurantId}/dishes/${dishId}` : `restaurants/${restaurantId}/dishes`,
     { method: dishId ? "PATCH" : "POST", body: dish }
   );
+
+/** The menu page's switches, as they are after the owner's ticks. Only what changed is sent. */
+export interface DishFlags {
+  is_bestseller?: boolean;
+  is_new?: boolean;
+  /** A POS dish's "Available": sold on calls or not (its stock is the POS's). */
+  sold_on_calls?: boolean;
+  /** A dish of this menu's own: in stock or not. */
+  is_available?: boolean;
+}
+
+/** Many dishes' switches in one request (one Save, not one request per tick). All or nothing. */
+export const saveDishFlags = (restaurantId: string, changes: (DishFlags & { id: string })[]) =>
+  ownerFetch<{ updated: number }>(`restaurants/${restaurantId}/dishes`, { method: "PATCH", body: { changes } });
 
 export const deleteDish = (restaurantId: string, dishId: string) =>
   ownerFetch<{ deleted: string }>(`restaurants/${restaurantId}/dishes/${dishId}`, { method: "DELETE" });
