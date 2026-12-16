@@ -228,3 +228,12 @@ def test_bulk_switches_need_an_editor_and_report_refusals(client, monkeypatch):
     assert client.patch("/owner/restaurants/r1/dishes", json=body, headers=bearer("good-staff")).status_code == 404
     r = client.patch("/owner/restaurants/r1/dishes", json=body, headers=bearer("good-owner"))
     assert r.status_code == 422 and "POS" in r.json()["detail"]
+
+
+def test_the_agent_name_cannot_be_changed_from_the_dashboard(client, monkeypatch):
+    saved = []
+    monkeypatch.setattr(repository, "update_restaurant", lambda rid, fields: saved.append(fields) or {**ROW, **fields})
+    monkeypatch.setattr(repository, "bump_menu_version", lambda rid: 1)
+    monkeypatch.setattr(owner_api.menu_cache, "invalidate", lambda slug: None)
+    r = client.patch("/owner/restaurants/r1", json={"tagline": "Fresh", "agent_name": "Kabir"}, headers=bearer("good-owner"))
+    assert r.status_code == 200 and saved == [{"tagline": "Fresh"}]  # Arjun for every restaurant, for now

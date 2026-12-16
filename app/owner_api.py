@@ -149,7 +149,8 @@ class RestaurantPatch(BaseModel):
     name: str | None = None
     cuisine: str | None = None
     tagline: str | None = None
-    agent_name: str | None = None
+    # No agent_name: every restaurant's agent is Arjun for now. Phone calls read the phone store's name
+    # (app/samvaad/session.py), not this one, so a rename here would show in the dashboard but never on a call.
     accent_color: str | None = None
     status: str | None = None
     logo_url: str | None = None
