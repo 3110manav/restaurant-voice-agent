@@ -211,9 +211,32 @@ def _publish(restaurant: dict) -> None:
     menu_cache.invalidate(restaurant["slug"])
 
 
+MAX_PAIRS = 10
+
+
+def _resolve_pairs(restaurant_id: str, dish_id: str | None, name: str | None, pairs: list[str]) -> list[str]:
+    """The owner's "goes well with" list, as the menu spells each dish. The waiter matches pairings by name
+    (app/agent/salesflow.py), so a name that isn't on this menu would be skipped silently: it is refused here
+    instead. The dish itself and repeats are dropped; the owner's order is kept, since the first are tried first."""
+    by_name = {d["name"].lower(): d for d in repository.dish_names(restaurant_id)}
+    out: list[str] = []
+    for pair in pairs:
+        match = by_name.get(pair.lower())
+        if match is None:
+            raise MenuValidationError(f"'{pair}' isn't on your menu: pick pairings from your own dishes")
+        if match["id"] == dish_id or (name and match["name"].lower() == name.lower()) or match["name"] in out:
+            continue
+        out.append(match["name"])
+    if len(out) > MAX_PAIRS:
+        raise MenuValidationError(f"pick at most {MAX_PAIRS} dishes that go well with this one")
+    return out
+
+
 def save_dish(restaurant: dict, dish_id: str | None, payload: dict, source: str = "manual") -> dict:
     """Create (dish_id None) or update one dish. Returns {"dish": ..., "embedding_synced": bool}."""
     fields = validate_dish(payload, partial=dish_id is not None)
+    if fields.get("pairs_with"):
+        fields["pairs_with"] = _resolve_pairs(restaurant["id"], dish_id, fields.get("name"), fields["pairs_with"])
     categories = _Categories(restaurant["id"])
     try:
         dish_id = _write_dish(restaurant["id"], dish_id, fields, categories, source, status_hint=True)
@@ -231,6 +254,49 @@ def save_dish(restaurant: dict, dish_id: str | None, payload: dict, source: str 
         synced = False
     _publish(restaurant)
     return {"dish": dish, "embedding_synced": synced}
+
+
+BULK_FLAGS = ("is_bestseller", "is_new", "sold_on_calls", "is_available")
+MAX_BULK_DISHES = 2000
+_BULK_CHUNK = 200  # dish ids per write, so the request stays a sensible size
+
+
+def set_dish_flags(restaurant: dict, changes: list[dict]) -> dict:
+    """The menu page's switches (Bestseller, New, Available) for many dishes, saved together.
+
+    `changes` is [{"id": dish id, "is_bestseller": bool, ...}], only the switches that changed. Dishes getting the
+    same switches are written together, so a whole section switched off is one write, not one per dish. None of these
+    is part of a dish's search text, so nothing is re-embedded; the menu version is bumped once.
+
+    Everything is checked before anything is written: an unknown dish, or the stock of a dish that comes from the POS
+    (that changes in the POS; its "on calls" switch is sold_on_calls), refuses the whole batch."""
+    if len(changes) > MAX_BULK_DISHES:
+        raise MenuValidationError(f"save at most {MAX_BULK_DISHES} dishes at once")
+    menu = {d["id"]: d for d in repository.dish_names(restaurant["id"])}
+    merged: dict[str, dict] = {}
+    for change in changes:
+        dish = menu.get(change.get("id"))
+        if dish is None:
+            raise MenuValidationError("a dish in this save isn't on your menu any more: reload the page")
+        fields = {k: bool(change[k]) for k in BULK_FLAGS if change.get(k) is not None}
+        if "is_available" in fields and dish.get("pos_item_id"):
+            raise MenuValidationError(
+                f"the stock of '{dish['name']}' comes from your POS: change it there (or switch it off for calls)"
+            )
+        merged.setdefault(dish["id"], {}).update(fields)
+    groups: dict[tuple, list[str]] = {}
+    for dish_id, fields in merged.items():
+        if fields:
+            groups.setdefault(tuple(sorted(fields.items())), []).append(dish_id)
+    if not groups:
+        return {"updated": 0}
+    now = datetime.now(timezone.utc).isoformat()
+    updated = 0
+    for key, ids in groups.items():
+        for i in range(0, len(ids), _BULK_CHUNK):
+            updated += repository.update_dishes(restaurant["id"], ids[i:i + _BULK_CHUNK], {**dict(key), "updated_at": now})
+    _publish(restaurant)
+    return {"updated": updated}
 
 
 def delete_dish(restaurant: dict, dish_id: str) -> None:
