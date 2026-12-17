@@ -18,6 +18,27 @@ How we work:
 
 ---
 
+## v005 · 2026-12-17 · "Say two" reaches the restaurant team (by Rutvij)
+File: [v005_2026-12-17.md](v005_2026-12-17.md) · Samvaad version: _fill in after Commit_
+
+**Why:** "two" in the greeting called `call_transfer`, which is switched off, so the guest heard that the transfer
+failed. Now the agent asks the reason, the restaurant gets it on WhatsApp, and the guest gets a number to contact.
+
+**Backend (run migration 027 first):**
+- New tool `contact_restaurant`. It sends nothing without a reason, asks for the guest's number once if the call has none,
+  and reads the contact number out to a guest who won't give theirs. Also a ticket on the Support tab.
+- The contact number is the restaurant team's number (new, dashboard → AI agent), or the owner's if that is empty.
+- WhatsApp templates `sarthi_restaurant_contact` (guest) and `sarthi_customer_request` (restaurant).
+- `request_callback` is unchanged for complaints, allergies and the rest, unless the team was already told in this call.
+
+**Tools:** `contact_restaurant` (fields and cURL in the file); three descriptions lose "Never promise".
+
+**Instructions:** two edits (THE FIRST CHOICE, RESTAURANT CLOSED).
+
+**Test after Commit:** see the end of the v005 file.
+
+---
+
 ## v004 · 2026-12-17 · Notes without "can't guarantee" (by Rutvij)
 File: [v004_2026-12-17.md](v004_2026-12-17.md) · Samvaad version: _fill in after Commit_
 

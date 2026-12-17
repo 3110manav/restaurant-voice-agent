@@ -74,6 +74,8 @@ def view(restaurant: dict) -> dict:
                 "calls_numbers": numbers_in,  # every number that reaches this restaurant (the number mapper)
                 "agent_name": store.get("agent_name"),
                 "alert_whatsapp": _pretty(store.get("owner_whatsapp")),
+                # Where a guest who asks for the restaurant team is sent (migration 027). None: alert_whatsapp is used.
+                "team_whatsapp": _pretty(store.get("team_whatsapp")),
                 # New orders on that WhatsApp too (migration 025). Off by default: the dashboard has every order.
                 "order_updates_whatsapp": store.get("owner_order_updates") is True,
                 "upi_id": store.get("upi_id"),
@@ -114,7 +116,7 @@ def _new_store(restaurant: dict, owner_whatsapp: str) -> dict:
 def update(
     restaurant: dict, rules: str | None = None, alert_whatsapp: str | None = None,
     upi_id: str | None = None, upi_payee_name: str | None = None, cod_available: bool | None = None,
-    order_updates_whatsapp: bool | None = None,
+    order_updates_whatsapp: bool | None = None, team_whatsapp: str | None = None,
 ) -> dict:
     """Saves what was sent (None = leave it as it is) and returns the new view."""
     store = phone_repository.store_for_restaurant(restaurant["slug"])
@@ -124,6 +126,11 @@ def update(
         if not number:
             raise ConfigError("Give a 10-digit Indian mobile number that has WhatsApp.")
         fields["owner_whatsapp"] = number
+    if team_whatsapp is not None:  # emptied: guests are given the owner's number again
+        team = numbers.whatsapp_number(team_whatsapp)
+        if team_whatsapp.strip() and not team:
+            raise ConfigError("Give a 10-digit Indian mobile number that has WhatsApp.")
+        fields["team_whatsapp"] = team
     if upi_id is not None:
         fields.update(_upi_fields(upi_id, upi_payee_name, restaurant))
     if cod_available is not None:

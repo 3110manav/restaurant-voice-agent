@@ -75,6 +75,13 @@ def _message(key: str, params: list[str]) -> dict:
     return body(key, params, render(key, params))
 
 
+def team_request_messages(restaurant: str, reason: str, guest: str, contact: str) -> tuple[dict, dict]:
+    """(to the guest, to the restaurant) when a caller asks for the restaurant team: the guest gets the number to
+    contact, the restaurant gets why they called and their number. Both carry the same reason."""
+    return (_message("restaurant_contact", [restaurant, reason, contact]),
+            _message("customer_request", [restaurant, reason, guest]))
+
+
 def status_message(order: dict, status: str, meta: dict, restaurant: str) -> tuple[str, dict] | None:
     """(outbox kind, body) for a POS status, or None when this step needs no message. The words are the approved
     template's (app/whatsapp/template_defs.py), sent as a template or, before approval, as the same text."""

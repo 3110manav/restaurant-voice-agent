@@ -40,6 +40,9 @@ TEMPLATES = {
     "order_delivered": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED", "sarthi_order_delivered_v2"),
     "order_delivered_review": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED_REVIEW", "sarthi_order_delivered_review_v2"),
     "order_cancelled": os.environ.get("WHATSAPP_TPL_ORDER_CANCELLED", "sarthi_order_cancelled_v2"),
+    # a guest who asked for the restaurant team on a call (app/phone/ordering.py contact_restaurant)
+    "restaurant_contact": os.environ.get("WHATSAPP_TPL_RESTAURANT_CONTACT", "sarthi_restaurant_contact"),
+    "customer_request": os.environ.get("WHATSAPP_TPL_CUSTOMER_REQUEST", "sarthi_customer_request"),
 }
 
 MAX_ALERTS_PER_HOUR = int(os.environ.get("WHATSAPP_MAX_ALERTS_PER_HOUR", "60"))

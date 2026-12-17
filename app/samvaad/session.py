@@ -1165,7 +1165,7 @@ class SamvaadSession:
         self._mark_read_back()
         return self._reply(result)
 
-    def _number_not_said(self, whatsapp_number: str, transcript) -> str | None:
+    def _number_not_said(self, whatsapp_number: str, transcript, tool: str = "set_order_details") -> str | None:
         """A WhatsApp number the guest never said. Speech-to-text heard "89764448886" (11 digits) and the LLM quietly
         dropped a digit, sending 8976444886, a real number but someone else's (order ECJV95). With the call transcript,
         the number must appear among the digits the guest said; if not, it is asked again, once. Without a transcript,
@@ -1183,7 +1183,7 @@ class SamvaadSession:
             "Sorry, I didn't catch the number clearly. Could you say your 10-digit WhatsApp number once more, slowly?"
         )
         return (f"NOT SAVED: {whatsapp_number} is not a number the guest said (they said: {', '.join(said)}). Never add, "
-                "drop or change digits. Ask the question below, then call set_order_details with exactly the digits "
+                f"drop or change digits. Ask the question below, then call {tool} with exactly the digits "
                 "they say.")
 
     def read_back(self, language: str | None = None) -> dict:
@@ -1263,6 +1263,11 @@ class SamvaadSession:
     def callback(self, reason: str, language: str | None = None, category: str | None = None) -> dict:
         self._turn(language)
         return self._reply(self.order.request_callback(reason, category))
+
+    def contact_restaurant(self, reason: str, whatsapp_number: str = "", language: str | None = None, transcript=None) -> dict:
+        self._turn(language)
+        misheard = self._number_not_said(whatsapp_number, transcript, "contact_restaurant")
+        return self._reply(misheard or self.order.contact_restaurant(reason, whatsapp_number))
 
     def close(self, transcript=None, extra: dict | None = None) -> None:
         if not self.order.ordered_in_call:
