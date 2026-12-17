@@ -702,7 +702,7 @@ class PhoneOrder:
         return fields
 
     def contact_restaurant(self, reason: str, whatsapp_number: str = "") -> str:
-        """The guest said "two": they want the restaurant team. The team hears why on WhatsApp, and the guest gets the
+        """The guest said "two" (request_callback with type "contact"): they want the restaurant team. The team hears why on WhatsApp, and the guest gets the
         team's number there, to call or message themselves. The number is the restaurant's second one, or the owner's.
 
         Only on the guest's own words: without a reason nothing is sent. Their number is asked once if the call didn't
@@ -714,7 +714,7 @@ class PhoneOrder:
         reason = " ".join((reason or "").split()).rstrip(".")[:200]
         if not reason:
             self._say("ज़रूर। किस बारे में बात करनी है?", "Sure. What is it about?")
-            return "NOT SENT: the reason is missing. Ask what it is about, then call contact_restaurant with their answer."
+            return "NOT SENT: the reason is missing. Ask what it is about, then call request_callback again with type \"contact\" and their answer."
         given = numbers.whatsapp_number(whatsapp_number)
         guest = given or self.whatsapp
         heard_wrong = bool(whatsapp_number.strip()) and any(ch.isdigit() for ch in whatsapp_number) and not given
@@ -727,7 +727,7 @@ class PhoneOrder:
                 self._say("अपना व्हाट्सएप नंबर बता दीजिए? रेस्टोरेंट टीम का नंबर उसी पर भेजूँगा।",
                           "May I have your WhatsApp number? I'll send you the restaurant team's number there.")
             return ("NOT SENT yet: the guest's WhatsApp number is needed. Ask the question below, then call "
-                    "contact_restaurant again with the same reason and their number. If they won't give one, call it "
+                    "request_callback again with type \"contact\", the same reason and their number. If they won't give one, call it "
                     "with the number empty.")
         self.team_contacted = True
         reason = messages.english(reason) or reason

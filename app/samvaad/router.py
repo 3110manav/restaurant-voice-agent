@@ -75,6 +75,7 @@ class ToolCall(BaseModel):
     whatsapp_number: str | None = None
     reason: str | None = None
     choice: str | None = None  # resume_order: "continue" or "new", about a dropped call's order
+    type: str | None = None  # request_callback: "contact" when the guest said "two"; empty for an ordinary call back
     category: str | None = None  # request_callback: complaint, refund, booking, order_status, … (optional)
     # checkout only: Samvaad's @Call Transcript so far, to check the guest heard the real total before saying yes
     transcript: str | list | dict | None = None
@@ -275,7 +276,7 @@ def start(call: ToolCall, request: Request, authorization: str | None = Header(d
 TOOLS = (
     "search_menu", "get_item_details", "add_to_cart", "remove_from_cart", "view_cart",
     "add_note", "add_special_request", "set_order_details", "read_back_order", "checkout", "request_callback",
-    "resume_order", "order_status", "set_quantity", "contact_restaurant",
+    "resume_order", "order_status", "set_quantity",
 )
 
 
@@ -342,13 +343,15 @@ def _dispatch(tool: str, call: ToolCall, session: SamvaadSession) -> dict:
                 return session.read_back(lang)
             if tool == "checkout":
                 return session.place(lang, transcript=call.transcript)
-            if tool == "contact_restaurant":
-                return session.contact_restaurant(_clean(call.reason) or "", _clean(call.whatsapp_number) or "", lang,
-                                                  transcript=call.transcript)
             if tool == "order_status":
                 return session.order_status(lang)
             if tool == "resume_order":
                 return session.resume_order(_clean(call.choice) or _clean(call.reason) or "", lang)
+            # request_callback. type "contact": the guest said "two" and contacts the restaurant themselves. Anything else
+            # (empty, or a word we don't know) is the ordinary call back.
+            if (_clean(call.type) or "").strip().lower() == "contact":
+                return session.contact_restaurant(_clean(call.reason) or "", _clean(call.whatsapp_number) or "", lang,
+                                                  transcript=call.transcript)
             return session.callback(_clean(call.reason) or "the guest asked", lang, _clean(call.category))
         except Exception:
             logger.exception("Samvaad tool %s failed on call %s", tool, call.interaction_id)

@@ -1266,7 +1266,7 @@ class SamvaadSession:
 
     def contact_restaurant(self, reason: str, whatsapp_number: str = "", language: str | None = None, transcript=None) -> dict:
         self._turn(language)
-        misheard = self._number_not_said(whatsapp_number, transcript, "contact_restaurant")
+        misheard = self._number_not_said(whatsapp_number, transcript, 'request_callback (type "contact", same reason)')
         return self._reply(misheard or self.order.contact_restaurant(reason, whatsapp_number))
 
     def close(self, transcript=None, extra: dict | None = None) -> None:
