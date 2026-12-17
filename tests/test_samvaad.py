@@ -1527,3 +1527,39 @@ def test_the_browser_page_gets_the_rates_only_for_a_live_call(api, priced):
     body = api.get("/samvaad/browser/cart/call-1").json()
     assert body["pricing"]["agent_rate_per_min"] == 3.5 and body["pricing"]["telephony_pulse_seconds"] == 30
     assert body["channel"] == "browser"
+
+
+# ------------------------------------------------------------ what the guest hears about a note --
+# Order YDDASV (17 Dec 2026): "I have written in the notes ... but I cannot guarantee that it will be exactly like that."
+
+
+def _tells_the_note_well(result: str) -> bool:
+    return "you've added the note and the restaurant will check it" in result and "never say it can't be guaranteed" in result
+
+
+def test_a_note_on_a_dish_is_confirmed_without_a_disclaimer(api):
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    body = tool(api, "add_note", item_name="Butter Naan", note="well done")
+    assert _tells_the_note_well(body["result"]) and "promise" not in body["result"]
+    assert body["cart"][0]["note"] == "well done"
+
+
+def test_a_dish_added_with_a_note_says_so_and_one_without_does_not(api):
+    plain = tool(api, "add_to_cart", item_name="Butter Naan")
+    assert "added the note" not in plain["result"]
+    noted = tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 1, "note": "less spicy"}])
+    assert _tells_the_note_well(noted["result"])
+    later = tool(api, "add_to_cart", item_name="Dal Makhani")  # the earlier dish's note isn't mentioned again
+    assert "added the note" not in later["result"]
+
+
+def test_a_wish_about_the_order_is_confirmed_without_a_disclaimer(api):
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    body = tool(api, "add_special_request", request="no cutlery")
+    assert _tells_the_note_well(body["result"]) and "promise" not in body["result"]
+
+
+def test_a_wish_after_the_read_back_only_reads_the_order_again(api):
+    order_to_read_back(api)
+    body = tool(api, "add_special_request", request="ring the bell twice")
+    assert "ring the bell twice" in body["say"] and "added the note" not in body["result"]
