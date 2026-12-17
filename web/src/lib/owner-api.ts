@@ -514,6 +514,8 @@ export type AgentSettings = {
     calls_numbers: string[];
     agent_name: string | null;
     alert_whatsapp: string | null;
+    /** Given to guests who ask for the restaurant team on a call. null: the alert number is given instead. */
+    team_whatsapp?: string | null;
     upi_id: string | null;
     upi_payee_name: string | null;
     /** false (with a UPI ID): guests pay by UPI first and reply DONE; the restaurant accepts once paid. */
@@ -532,6 +534,7 @@ export const saveAgentSettings = (
   patch: {
     rules?: string;
     alert_whatsapp?: string;
+    team_whatsapp?: string;
     upi_id?: string;
     upi_payee_name?: string;
     cod_available?: boolean;

@@ -185,3 +185,12 @@ def test_the_owner_sees_every_number_that_reaches_them(api, fake):
     repository.assign_number("tfk", "+912228000000", "old number, forwarded")
     calls = api.get("/owner/restaurants/r1/agent").json()["calls"]
     assert calls["calls_numbers"] == ["+918000000000", "+912228000000"] and calls["calls_number"] == "+918000000000"
+
+
+def test_the_restaurant_teams_number_is_saved_and_cleared(fake, api):
+    assert api.get("/owner/restaurants/r1/agent").json()["calls"]["team_whatsapp"] is None
+    saved = api.put("/owner/restaurants/r1/agent", json={"team_whatsapp": "98111 12222"}).json()
+    assert saved["calls"]["team_whatsapp"] == "+91 98111 12222"
+    assert fake.tables["phone_stores"][0]["owner_whatsapp"] == OWNER_NUMBER  # the alerts number is untouched
+    assert api.put("/owner/restaurants/r1/agent", json={"team_whatsapp": "022 2345 6789"}).status_code == 422
+    assert api.put("/owner/restaurants/r1/agent", json={"team_whatsapp": ""}).json()["calls"]["team_whatsapp"] is None

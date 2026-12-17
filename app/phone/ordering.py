@@ -20,7 +20,7 @@ from langchain_core.tools import tool
 from app.agent.tools import TELL_NOTED
 from app.currency import format_price
 from app.customers.phone import normalize_phone
-from app.phone import messages, numbers, outbox, repository, tickets, upi
+from app.phone import journey, messages, numbers, outbox, repository, tickets, upi
 from app.pos import bill as pos_bill
 from app.pos.petpooja import orders as pos_orders
 
@@ -128,6 +128,9 @@ class PhoneOrder:
         # (order id, reference). The current order is order_id; these stay placed and are never touched again.
         self.placed_orders: list[tuple[str, str]] = []
         self.callback_reason: str | None = None
+        self.team_contacted = False  # the restaurant team was told why this guest called (contact_restaurant)
+        self.team_guest_number: str | None = None  # where the team's number was sent
+        self.team_number_asked = False  # the guest's number was asked for once, for that message
         # Who this is, for the owner's dashboard. The caller ID from the phone network is verified; a number the
         # guest only told us is not (the caller of a browser demo is never verified, see SamvaadSession).
         self.customer_name = ""
@@ -677,7 +680,7 @@ class PhoneOrder:
             self._say("ऑर्डर पक्का हो गया, बिल एक मिनट में व्हाट्सएप पर आ जाएगा। धन्यवाद!", "Your order is placed, and the bill will come on WhatsApp in a minute. Thank you!")
         return f"Order placed: {order['payment_ref']}. Total: {format_price(order['total'])}."
 
-    def _open_ticket(self, reason: str, category: str | None = None) -> dict:
+    def _open_ticket(self, reason: str, category: str | None = None, number: str | None = None) -> dict:
         """A support ticket on the owner's dashboard (Support tab), so a call back isn't lost in WhatsApp.
         Returns its category and urgency, for the owner's alert."""
         fields = tickets.new_ticket_fields(reason, category)
@@ -692,13 +695,76 @@ class PhoneOrder:
                 "order_id": self.order_id,
                 # Against the number the call came from (28 Nov): no name or number needs asking. A number the guest
                 # gave is the fallback, for a call without caller ID (a browser test call).
-                "customer_phone": normalize_phone(self.caller or self.whatsapp) or self.caller or self.whatsapp,
+                "customer_phone": normalize_phone(self.caller or self.whatsapp or number) or self.caller or self.whatsapp or number,
             })
         except Exception:
             logger.exception("couldn't open a support ticket for call %s", self.call_id)
         return fields
 
+    def contact_restaurant(self, reason: str, whatsapp_number: str = "") -> str:
+        """The guest said "two" (request_callback with type "contact"): they want the restaurant team. The team hears why on WhatsApp, and the guest gets the
+        team's number there, to call or message themselves. The number is the restaurant's second one, or the owner's.
+
+        Only on the guest's own words: without a reason nothing is sent. Their number is asked once if the call didn't
+        show it; a guest who won't give one hears the contact number instead, so they always leave with a way through.
+        """
+        if self.team_contacted:
+            self._say_team_told()
+            return "The restaurant team has already been told, and the guest has their number. Do not send it again."
+        reason = " ".join((reason or "").split()).rstrip(".")[:200]
+        if not reason:
+            self._say("ज़रूर। किस बारे में बात करनी है?", "Sure. What is it about?")
+            return "NOT SENT: the reason is missing. Ask what it is about, then call request_callback again with type \"contact\" and their answer."
+        given = numbers.whatsapp_number(whatsapp_number)
+        guest = given or self.whatsapp
+        heard_wrong = bool(whatsapp_number.strip()) and any(ch.isdigit() for ch in whatsapp_number) and not given
+        if (not guest or heard_wrong) and not self.team_number_asked:
+            self.team_number_asked = True
+            if heard_wrong:
+                self._say("माफ़ कीजिए, नंबर ठीक से सुनाई नहीं दिया। अपना 10 अंकों का व्हाट्सएप नंबर फिर से बताइए?",
+                          "Sorry, I didn't catch the number. Could you say your 10-digit WhatsApp number again?")
+            else:
+                self._say("अपना व्हाट्सएप नंबर बता दीजिए? रेस्टोरेंट टीम का नंबर उसी पर भेजूँगा।",
+                          "May I have your WhatsApp number? I'll send you the restaurant team's number there.")
+            return ("NOT SENT yet: the guest's WhatsApp number is needed. Ask the question below, then call "
+                    "request_callback again with type \"contact\", the same reason and their number. If they won't give one, call it "
+                    "with the number empty.")
+        self.team_contacted = True
+        reason = messages.english(reason) or reason
+        contact = self.store.get("team_whatsapp") or self.store["owner_whatsapp"]
+        if not self.callback_reason:  # also on the dashboard's Support tab, like every request for a person
+            self.callback_reason = reason
+            self._open_ticket(reason, number=guest)
+        to_guest, to_team = journey.team_request_messages(
+            self.store["name"], reason, messages.mobile(guest) if guest else "not available", messages.mobile(contact))
+        try:
+            repository.queue_message(contact, "team_request", to_team, call_id=self.call_id)
+            if guest:
+                repository.queue_message(guest, "customer_contact", to_guest, call_id=self.call_id)
+            outbox.flush_in_background()
+        except Exception:
+            logger.exception("couldn't queue the messages for a guest who asked for the restaurant team")
+            outbox.send_alert_now(contact, to_team["text"])
+            self._say_team_told()  # nothing reached the guest's WhatsApp, so they hear the number
+            return "The restaurant team was told. Thank the guest and end the call."
+        self.team_guest_number = guest
+        self._say_team_told()
+        return ("The restaurant team has been sent the reason. Do not say they will call back: the guest contacts them. "
+                "After this sentence, end the call unless the guest wants something else.")
+
+    def _say_team_told(self) -> None:
+        if self.team_guest_number:
+            self._say("मैंने आपकी रिक्वेस्ट रेस्टोरेंट टीम को भेज दी है। उनका नंबर आपको व्हाट्सएप पर मिल जाएगा।",
+                      "I've sent your request to the restaurant team. You'll get their number on WhatsApp.")
+        else:
+            contact = numbers.spoken(self.store.get("team_whatsapp") or self.store["owner_whatsapp"])
+            self._say(f"मैंने आपकी रिक्वेस्ट रेस्टोरेंट टीम को भेज दी है। उनका नंबर है {contact}।",
+                      f"I've sent your request to the restaurant team. Their number is {contact}.")
+
     def request_callback(self, reason: str, category: str | None = None) -> str:
+        if self.team_contacted:  # they were given the team's number, not promised a call
+            self._say_team_told()
+            return "The restaurant team has already been told, and the guest has their number."
         if self.callback_reason:
             self._say("दुकान को बता दिया है, आपको जल्द फ़ोन आएगा।", "I've told the store, and they'll call you soon.")
             return "The store has already been asked to call back."

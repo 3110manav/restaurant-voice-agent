@@ -43,7 +43,7 @@ def test_the_number_of_values_the_code_sends_matches_the_template(monkeypatch):
 
 
 JOURNEY = {"order_receipt", "order_receipt_prepaid", "order_accepted", "order_ready", "order_dispatched",
-           "order_delivered", "order_delivered_review", "order_cancelled"}
+           "order_delivered", "order_delivered_review", "order_cancelled", "restaurant_contact", "customer_request"}
 
 
 def test_journey_messages_fill_every_variable(monkeypatch):
@@ -58,6 +58,7 @@ def test_journey_messages_fill_every_variable(monkeypatch):
     bodies.append(journey.status_message(order, "delivered", {**meta, "google_review_url": "https://g.page/r/x/review"}, "Fusion")[1])
     bodies.append(journey.receipt_body(order, "Fusion", {"type": "text", "text": "x"}, "Pay on delivery."))
     bodies.append(journey.receipt_body(order, "Fusion", {"type": "text", "text": "x"}, "", upi="fusion@okhdfcbank (Fusion)"))
+    bodies += journey.team_request_messages("Fusion", "table for 10", "+91 91234 56789", "+91 98765 43210")
     seen = set()
     for b in bodies:
         assert b["type"] == "template"

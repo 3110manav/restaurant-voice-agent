@@ -485,6 +485,7 @@ def calls_board(restaurant_id: str, user_id: str = Depends(current_user_id)) -> 
 class AgentSettingsIn(BaseModel):
     rules: str | None = None
     alert_whatsapp: str | None = None
+    team_whatsapp: str | None = None  # given to guests who ask for the restaurant team; "" clears it
     upi_id: str | None = None
     upi_payee_name: str | None = None
     cod_available: bool | None = None
@@ -505,7 +506,7 @@ def save_agent_settings(restaurant_id: str, body: AgentSettingsIn, user_id: str 
         return agent_config.update(
             restaurant, rules=body.rules, alert_whatsapp=body.alert_whatsapp,
             upi_id=body.upi_id, upi_payee_name=body.upi_payee_name, cod_available=body.cod_available,
-            order_updates_whatsapp=body.order_updates_whatsapp,
+            order_updates_whatsapp=body.order_updates_whatsapp, team_whatsapp=body.team_whatsapp,
         )
     except agent_config.ConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
