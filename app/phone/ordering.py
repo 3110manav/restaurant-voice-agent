@@ -17,6 +17,7 @@ import uuid
 
 from langchain_core.tools import tool
 
+from app.agent.tools import TELL_NOTED
 from app.currency import format_price
 from app.customers.phone import normalize_phone
 from app.phone import messages, numbers, outbox, repository, tickets, upi
@@ -226,10 +227,10 @@ class PhoneOrder:
             if len(self.special_requests) >= 8:
                 return "That is enough requests for one order. Tell the customer the store will call about anything else."
             self.special_requests.append(text)
-        noted = f"Noted for the store: {text}. It is a request, not a promise: do not say it will definitely be done."
+        noted = f"Noted for the store: {text}."
         if self.read_back is None:
             # Nothing was read back yet: just carry on. One read-back at the end will include it.
-            return f"{noted} Tell the guest in a few words that it's noted, then carry on with the order. Do not read the order back now."
+            return f"{noted} {TELL_NOTED} Then carry on with the order. Do not read the order back now."
         self.read_back = None  # the guest heard an order without this request: they hear it once more, with it
         return f"{noted} " + self.prepare_read_back()
 

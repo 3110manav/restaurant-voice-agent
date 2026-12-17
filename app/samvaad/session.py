@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from app.agent import promotions
 from app.agent.salesflow import HINT_PREFIX, SalesState, dessert_offer
 from app import agent_config
-from app.agent.tools import _pick_variant, add_item_to_cart, build_tools
+from app.agent.tools import TELL_NOTED, _pick_variant, add_item_to_cart, build_tools
 from app.currency import format_price
 from app.customers import repository as customers
 from app.customers import returning
@@ -723,6 +723,9 @@ class SamvaadSession:
             result += f"\n{self._ask_choice(choices, before)}"
         if unclear:
             result += f"\n{self._ask_quantity(unclear, also_added=True)}"
+        noted = any(line.get("note") and line["quantity"] > before.get((line["id"], line.get("variant")), 0) for line in self.cart)
+        if noted and any(line["note"] for line in lines) and not self.order.spoken:
+            result += f"\nConfirm the dishes added. {TELL_NOTED}"
         return self._reply(result + self._address_hint())
 
     def _start_second_order(self) -> str:
