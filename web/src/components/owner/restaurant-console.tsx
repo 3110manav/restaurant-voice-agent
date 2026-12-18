@@ -106,7 +106,7 @@ function ago(iso: string | null): string {
   return hours < 24 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
 }
 
-/** Is the menu and stock in step with the restaurant's POS? Shown in the header, always. */
+/** Are orders going to the restaurant's POS, and is the menu and stock in step with it? Shown in the header, always. */
 function PosPill({ pos }: { pos: PosInfo }) {
   const name = pos.provider === "petpooja" ? "Petpooja" : pos.provider;
   const healthy = !pos.last_error && pos.menu_sync_state !== "failed";
@@ -120,6 +120,8 @@ function PosPill({ pos }: { pos: PosInfo }) {
         <span className={cn("relative inline-flex size-2 rounded-full", healthy ? "bg-emerald-500" : "bg-amber-500")} />
       </span>
       <span className="font-medium">{name}</span>
+      {pos.status === "live" && <span className="font-medium text-emerald-600 dark:text-emerald-400">Live</span>}
+      {pos.status === "paused" && <span className="font-medium text-amber-600 dark:text-amber-400">Orders paused</span>}
       <span className="text-muted-foreground">
         {healthy ? `menu synced ${ago(pos.last_menu_sync_at)}` : "needs attention"}
         {pos.store_open === false ? " · store closed" : ""}
