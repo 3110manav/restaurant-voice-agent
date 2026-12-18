@@ -274,3 +274,56 @@ def test_staff_commands_still_work_on_a_pharmacy_number(monkeypatch):
 def test_a_complete_order_is_never_held_for_the_customers_name(world):
     world["model"].append({"language": "hinglish", "items": [DOLO], "address": ADDRESS, "action": "chat", "reply": "Apna naam bhej dijiye?"})
     assert "*YES*" in intake.handle(CH, STORE, PHONE, "text", ADDRESS)
+
+
+# ---------------------------------------------------------------------- from the first live chat (18 Dec) --
+
+
+def test_a_question_while_waiting_for_yes_keeps_the_order_waiting(world):
+    """"How many tablets in a strip?" after the read-back changes nothing: the next "Yes" sends the order."""
+    world["model"].append({"language": "hinglish", "items": [DOLO], "address": ADDRESS, "action": "ready", "reply": ""})
+    world["model"].append({"language": "hinglish", "items": [DOLO], "address": ADDRESS, "action": "chat",
+                           "reply": "Dolo 650 ka ek strip usually 15 tablets ka aata hai, pharmacist confirm kar denge. *YES* likhiye."})
+    intake.handle(CH, STORE, PHONE, "text", "2 dolo bhej do " + ADDRESS)
+    reply = intake.handle(CH, STORE, PHONE, "text", "Dolo k ek stripe mai kitna aayega tablet?")
+    assert "15 tablets" in reply
+    assert world["drafts"][("r1", PHONE)]["stage"] == "confirming"
+    intake.handle(CH, STORE, PHONE, "text", "Yes")
+    assert len(world["orders"]) == 1
+
+
+def test_a_change_while_waiting_for_yes_needs_a_new_read_back(world):
+    world["model"].append({"language": "en", "items": [DOLO], "address": ADDRESS, "action": "ready", "reply": ""})
+    world["model"].append({"language": "en", "items": [DOLO, {**DOLO, "name": "Crocin", "strength": ""}], "address": ADDRESS,
+                           "action": "chat", "reply": "Added Crocin."})
+    intake.handle(CH, STORE, PHONE, "text", "2 dolo to " + ADDRESS)
+    intake.handle(CH, STORE, PHONE, "text", "also crocin 2 strips")
+    assert world["drafts"][("r1", PHONE)]["stage"] == "collecting"
+
+
+def test_the_model_is_told_the_chat_language(monkeypatch):
+    seen = {}
+
+    class Completions:
+        def create(self, **kwargs):
+            seen["user"] = kwargs["messages"][1]["content"]
+            raise RuntimeError("stop here")
+
+    class Groq:
+        chat = type("Chat", (), {"completions": Completions()})()
+
+    monkeypatch.setattr(intake, "_groq", lambda: Groq())
+    with pytest.raises(RuntimeError):
+        intake.model_step(STORE, {**drafts.empty("r1", PHONE), "language": "hinglish"}, [], "Hi ?")
+    assert "CHAT LANGUAGE: Hinglish" in seen["user"]
+
+
+def test_mixed_hinglish_reads_as_hinglish():
+    assert intake.guess_language("Can u confirm Dolo k ek stripe mai kitna aayega tablet?") == "hinglish"
+
+
+def test_a_saved_address_is_not_repeated():
+    line = "1801 Ajmera Pristine, Yoginagar, Borivali West, Mumbai 400103"
+    assert intake.join_address(line, "Borivali West", None, "400103") == line
+    assert intake.join_address("B-4 Gokul", "Andheri", "near temple", "400058") == "B-4 Gokul, Andheri, near temple, 400058"
+    assert intake.join_address(None, "", None) is None
