@@ -12,7 +12,7 @@
 --   reviewed_at  when the pharmacist approved or rejected it
 --   review_note  the rejection reason, or a note for the customer with the approval
 --
--- Rollback: supabase/rollback/027_pharmacy_whatsapp_review_down.sql
+-- Rollback: supabase/rollback/028_pharmacy_whatsapp_review_down.sql
 
 begin;
 
