@@ -312,6 +312,7 @@ def test_the_model_is_told_the_chat_language(monkeypatch):
     class Groq:
         chat = type("Chat", (), {"completions": Completions()})()
 
+    monkeypatch.setattr(intake, "PROVIDER", "groq")
     monkeypatch.setattr(intake, "_groq", lambda: Groq())
     with pytest.raises(RuntimeError):
         intake.model_step(STORE, {**drafts.empty("r1", PHONE), "language": "hinglish"}, [], "Hi ?")
@@ -327,3 +328,108 @@ def test_a_saved_address_is_not_repeated():
     assert intake.join_address(line, "Borivali West", None, "400103") == line
     assert intake.join_address("B-4 Gokul", "Andheri", "near temple", "400058") == "B-4 Gokul, Andheri, near temple, 400058"
     assert intake.join_address(None, "", None) is None
+
+
+# ------------------------------------------------------------------------------- Sarvam as the chat model --
+
+
+def _answer(content):
+    message = type("M", (), {"content": content})()
+    return type("R", (), {"choices": [type("Ch", (), {"message": message})()]})()
+
+
+class FakeSarvam:
+    def __init__(self, content=None, error=None):
+        self.content, self.error, self.calls = content, error, []
+        outer = self
+
+        class Chat:
+            def completions(self, **kwargs):
+                outer.calls.append(kwargs)
+                if outer.error:
+                    raise outer.error
+                return _answer(outer.content)
+
+        self.chat = Chat()
+
+
+class FakeGroq:
+    def __init__(self, content):
+        self.calls = []
+        outer = self
+
+        class Completions:
+            def create(self, **kwargs):
+                outer.calls.append(kwargs)
+                return _answer(content)
+
+        self.chat = type("Chat", (), {"completions": Completions()})()
+
+
+GOOD = '{"language": "hinglish", "items": [], "address": null, "action": "chat", "reply": "Kaunsi dawai chahiye?"}'
+
+
+def test_sarvam_answers_by_default(monkeypatch):
+    sarvam, groq = FakeSarvam(GOOD), FakeGroq(GOOD)
+    monkeypatch.setattr(intake, "PROVIDER", "sarvam")
+    monkeypatch.setattr(intake, "_sarvam", lambda: sarvam)
+    monkeypatch.setattr(intake, "_groq", lambda: groq)
+    assert intake.model_step(STORE, drafts.empty("r1", PHONE), [], "hi")["reply"] == "Kaunsi dawai chahiye?"
+    assert sarvam.calls[0]["model"] == "sarvam-105b-conversations" and groq.calls == []
+
+
+@pytest.mark.parametrize("sarvam", [FakeSarvam(error=RuntimeError("timeout")), FakeSarvam('{"items": [], "reply": "no action"}'), FakeSarvam("Sorry, I can't")])
+def test_groq_answers_when_sarvam_fails_or_returns_junk(monkeypatch, sarvam):
+    groq = FakeGroq(GOOD)
+    monkeypatch.setattr(intake, "PROVIDER", "sarvam")
+    monkeypatch.setattr(intake, "_sarvam", lambda: sarvam)
+    monkeypatch.setattr(intake, "_groq", lambda: groq)
+    assert intake.model_step(STORE, drafts.empty("r1", PHONE), [], "hi")["action"] == "chat"
+    assert len(groq.calls) == 1
+
+
+def test_groq_only_never_calls_sarvam(monkeypatch):
+    sarvam, groq = FakeSarvam(GOOD), FakeGroq(GOOD)
+    monkeypatch.setattr(intake, "PROVIDER", "groq")
+    monkeypatch.setattr(intake, "_sarvam", lambda: sarvam)
+    monkeypatch.setattr(intake, "_groq", lambda: groq)
+    intake.model_step(STORE, drafts.empty("r1", PHONE), [], "hi")
+    assert sarvam.calls == [] and len(groq.calls) == 1
+
+
+def test_json_wrapped_in_prose_is_still_read():
+    assert intake.parse_answer("Here you go:\n```json\n" + GOOD + "\n```")["action"] == "chat"
+
+
+SAVED = "1801 Ajmera Pristine, Yoginagar, Borivali West, Mumbai 400103"
+
+
+@pytest.mark.parametrize("rewritten", [
+    "1901 Ajmera Pristin, Yoginagar, Borivali West, Mumbai 400103",
+    "1801 Ajmera Pristine, Yoginira, Yoginagar, Borivali West, Mumbai 400103",
+    "1801 Ajmera Pristine, Yoginagar, Yoginagar, Borivali West, Mumbai 400103",
+])
+def test_the_model_cannot_rewrite_a_saved_address(world, rewritten):
+    world["drafts"][("r1", PHONE)] = {**drafts.empty("r1", PHONE), "items": [DOLO], "address": SAVED, "stage": "confirming", "language": "hinglish"}
+    world["model"].append({"language": "hinglish", "items": [DOLO, {**DOLO, "name": "Isabgol", "strength": ""}], "address": rewritten, "action": "chat", "reply": "Isabgol add kar diya."})
+    intake.handle(CH, STORE, PHONE, "text", "aur ek isabgol powder bhi add kar do")
+    assert world["drafts"][("r1", PHONE)]["address"] == SAVED
+
+
+def test_a_customer_can_still_change_the_address(world):
+    world["drafts"][("r1", PHONE)] = {**drafts.empty("r1", PHONE), "items": [DOLO], "address": SAVED, "stage": "confirming", "language": "hinglish"}
+    new = "Flat 7, Sai Darshan, LT Road, Borivali West"
+    world["model"].append({"language": "hinglish", "items": [DOLO], "address": new, "action": "ready", "reply": ""})
+    reply = intake.handle(CH, STORE, PHONE, "text", "address badal do: Flat 7, Sai Darshan, LT Road")
+    assert new in reply
+
+
+def test_double_star_bold_becomes_whatsapp_bold(world):
+    world["model"].append({"language": "hinglish", "items": [DOLO], "address": None, "action": "chat", "reply": "**2 patta Dolo** note kar liya. Address bhejiye."})
+    assert intake.handle(CH, STORE, PHONE, "text", "2 patta dolo") == "*2 patta Dolo* note kar liya. Address bhejiye."
+
+
+def test_devanagari_means_hindi_whatever_the_model_says(world):
+    world["model"].append({"language": "hinglish", "items": [{**DOLO, "name": "Paracetamol", "strength": ""}], "address": None, "action": "chat", "reply": "पता भेजिए।"})
+    intake.handle(CH, STORE, PHONE, "text", "मुझे पैरासिटामोल की दो पत्ती चाहिए")
+    assert world["drafts"][("r1", PHONE)]["language"] == "hi"
