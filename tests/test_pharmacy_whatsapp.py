@@ -433,3 +433,90 @@ def test_devanagari_means_hindi_whatever_the_model_says(world):
     world["model"].append({"language": "hinglish", "items": [{**DOLO, "name": "Paracetamol", "strength": ""}], "address": None, "action": "chat", "reply": "पता भेजिए।"})
     intake.handle(CH, STORE, PHONE, "text", "मुझे पैरासिटामोल की दो पत्ती चाहिए")
     assert world["drafts"][("r1", PHONE)]["language"] == "hi"
+
+
+# ------------------------------------------------------------- prescription photos: Sarvam Vision, Gemini backup --
+
+
+class FakeDocAI:
+    """Sarvam Document AI: an extract job that is pending once, then finishes with `final`."""
+
+    def __init__(self, result=None, annotations=None, final="completed", error=None):
+        self.result, self.annotations, self.final, self.error = result, annotations or {}, final, error
+        self.extracts, self.polls = [], 0
+
+    def extract(self, **kwargs):
+        if self.error:
+            raise self.error
+        self.extracts.append(kwargs)
+        return type("Job", (), {"job_id": "job-1"})()
+
+    def get_status(self, job_id):
+        self.polls += 1
+        return type("Status", (), {"status": "running" if self.polls == 1 else self.final})()
+
+    def get_results(self, job_id):
+        return type("Results", (), {"result": self.result, "annotations": self.annotations})()
+
+
+@pytest.fixture
+def vision(monkeypatch):
+    from app.voice import stt
+
+    state = {"doc_ai": FakeDocAI(), "gemini": []}
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    monkeypatch.setattr(reader, "VISION_PROVIDER", "sarvam")
+    monkeypatch.setattr(reader.time, "sleep", lambda s: None)
+    monkeypatch.setattr(stt, "_sarvam", lambda: type("Client", (), {"doc_ai": state["doc_ai"]})())
+
+    def gemini(data, mime):
+        state["gemini"].append(mime)
+        return reader._tidy({"kind": "prescription", "medicines": [{"name": "Dolo", "strength": "650 mg", "confidence": "high"}]})
+
+    monkeypatch.setattr(reader, "_read_with_gemini", gemini)
+    return state
+
+
+READ = {"kind": "prescription", "medicines": [
+    {"name": "Augmentin", "strength": "625", "form": "tablet", "quantity": 0},
+    {"name": "Benadryl", "strength": None, "form": "syrup", "quantity": 2.0},
+], "patient_name": "Mrs. Priya Nair", "doctor_name": "Dr. S. Kulkarni", "date": None}
+
+
+def test_sarvam_reads_the_prescription(vision):
+    vision["doc_ai"].result = READ
+    vision["doc_ai"].annotations = {"medicines": [{"name": {"confidence": 0.97}}, {"name": {"confidence": 0.5}}]}
+    read = reader.read_prescription(b"img", "image/jpeg")
+    assert read["kind"] == "prescription" and read["doctor_name"] == "Dr. S. Kulkarni" and read["date"] == ""
+    first, second = read["medicines"]
+    assert first == {"name": "Augmentin", "strength": "625", "form": "tablet", "quantity": None, "confidence": "high"}
+    assert second["strength"] == "" and second["quantity"] == 2 and second["confidence"] == "low"
+    sent = vision["doc_ai"].extracts[0]
+    assert sent["file"][0][2] == "image/jpeg" and '"medicines"' in sent["schema"]
+    assert vision["gemini"] == []
+
+
+@pytest.mark.parametrize("doc_ai", [FakeDocAI(final="failed"), FakeDocAI(error=RuntimeError("503"))])
+def test_gemini_reads_the_photo_when_sarvam_cannot(vision, doc_ai):
+    vision["doc_ai"].__dict__.update(doc_ai.__dict__)
+    read = reader.read_prescription(b"img", "application/pdf")
+    assert read["medicines"][0]["name"] == "Dolo" and vision["gemini"] == ["application/pdf"]
+
+
+def test_a_slow_sarvam_job_hands_over_to_gemini(vision, monkeypatch):
+    vision["doc_ai"].final = "running"
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr(reader.time, "monotonic", lambda: next(clock))
+    reader.read_prescription(b"img", "image/png")
+    assert vision["gemini"] == ["image/png"]
+
+
+def test_gemini_only_never_calls_sarvam(vision, monkeypatch):
+    monkeypatch.setattr(reader, "VISION_PROVIDER", "gemini")
+    reader.read_prescription(b"img", "image/jpeg")
+    assert vision["doc_ai"].extracts == [] and vision["gemini"] == ["image/jpeg"]
+
+
+def test_an_unreadable_file_type_is_refused(vision):
+    with pytest.raises(reader.ReadError):
+        reader.read_prescription(b"x", "video/mp4")
