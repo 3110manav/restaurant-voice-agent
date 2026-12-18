@@ -82,6 +82,9 @@ def view(restaurant: dict) -> dict:
                 "upi_payee_name": store.get("upi_payee_name"),
                 # False with a UPI ID: guests pay by UPI first, then the restaurant accepts (migration 020)
                 "cod_available": store.get("cod_available") is not False,
+                # Discount on phone orders (migration 029): off, always, or only when the guest asks about an offer
+                "discount_mode": store.get("discount_mode") or "off",
+                "discount_percent": float(store.get("discount_percent") or 0),
             }
             if store else None
         ),
@@ -98,6 +101,31 @@ def _upi_fields(upi_id: str, payee: str | None, restaurant: dict) -> dict:
         raise ConfigError("A UPI ID looks like name@bank (for example fusionkitchen@okhdfcbank).")
     payee = " ".join((payee or "").split())[:80] or restaurant["name"]
     return {"upi_id": upi_id, "upi_payee_name": payee}
+
+
+DISCOUNT_MODES = ("off", "always", "on_ask")
+DISCOUNT_MAX = 50
+
+
+def _discount_fields(mode: str | None, percent: float | None, store: dict | None) -> dict:
+    """The phone discount: a mode and a percentage off the food. Switching it on needs a percentage."""
+    fields: dict = {}
+    if mode is not None:
+        mode = mode.strip().lower()
+        if mode not in DISCOUNT_MODES:
+            raise ConfigError("The discount is off, on every phone order, or only when the guest asks.")
+        fields["discount_mode"] = mode
+    if percent is not None:
+        if not 0 <= percent <= DISCOUNT_MAX:
+            raise ConfigError(f"The discount can be 0 to {DISCOUNT_MAX}% off.")
+        fields["discount_percent"] = round(float(percent), 2)
+    if not fields:
+        return fields
+    mode = fields.get("discount_mode", (store or {}).get("discount_mode") or "off")
+    pct = fields.get("discount_percent", float((store or {}).get("discount_percent") or 0))
+    if mode != "off" and pct <= 0:
+        raise ConfigError("Give the discount's percentage, for example 10.")
+    return fields
 
 
 def _new_store(restaurant: dict, owner_whatsapp: str) -> dict:
@@ -117,6 +145,7 @@ def update(
     restaurant: dict, rules: str | None = None, alert_whatsapp: str | None = None,
     upi_id: str | None = None, upi_payee_name: str | None = None, cod_available: bool | None = None,
     order_updates_whatsapp: bool | None = None, team_whatsapp: str | None = None,
+    discount_mode: str | None = None, discount_percent: float | None = None,
 ) -> dict:
     """Saves what was sent (None = leave it as it is) and returns the new view."""
     store = phone_repository.store_for_restaurant(restaurant["slug"])
@@ -137,6 +166,7 @@ def update(
         fields["cod_available"] = bool(cod_available)
     if order_updates_whatsapp is not None:
         fields["owner_order_updates"] = bool(order_updates_whatsapp)
+    fields.update(_discount_fields(discount_mode, discount_percent, store))
     # Without cash on delivery, guests must be able to pay first: that needs a UPI ID.
     has_upi = fields["upi_id"] if "upi_id" in fields else (store or {}).get("upi_id")
     cod = fields["cod_available"] if "cod_available" in fields else (store or {}).get("cod_available") is not False

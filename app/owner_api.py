@@ -490,6 +490,8 @@ class AgentSettingsIn(BaseModel):
     upi_payee_name: str | None = None
     cod_available: bool | None = None
     order_updates_whatsapp: bool | None = None  # new orders on the owner's WhatsApp (off by default)
+    discount_mode: str | None = None  # phone discount: "off", "always" or "on_ask" (migration 029)
+    discount_percent: float | None = None
 
 
 @router.get("/restaurants/{restaurant_id}/agent")
@@ -507,6 +509,7 @@ def save_agent_settings(restaurant_id: str, body: AgentSettingsIn, user_id: str 
             restaurant, rules=body.rules, alert_whatsapp=body.alert_whatsapp,
             upi_id=body.upi_id, upi_payee_name=body.upi_payee_name, cod_available=body.cod_available,
             order_updates_whatsapp=body.order_updates_whatsapp, team_whatsapp=body.team_whatsapp,
+            discount_mode=body.discount_mode, discount_percent=body.discount_percent,
         )
     except agent_config.ConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
