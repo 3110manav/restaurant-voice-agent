@@ -109,7 +109,10 @@ def guess_language(text: str) -> str | None:
     if not words:
         return None
     hinglish = {"hai", "hain", "bhai", "bhaiya", "kya", "aur", "ek", "do", "teen", "chahiye", "bhej", "dena", "de", "do",
-                "mujhe", "mera", "meri", "dawai", "dawa", "goli", "wala", "wali", "nahi", "haan", "ji", "kar", "kijiye", "jaldi"}
+                "mujhe", "mera", "meri", "dawai", "dawa", "goli", "wala", "wali", "nahi", "haan", "ji", "kar", "kijiye", "jaldi",
+                "k", "ka", "ki", "ke", "ko", "mai", "mein", "me", "kitna", "kitni", "kitne", "aayega", "aayegi", "hota",
+                "hoti", "kaise", "kab", "kahan", "kaun", "kaunsa", "batao", "bataiye", "chaiye", "chahie", "bhi", "toh",
+                "abhi", "patta", "strip", "wahi", "accha", "acha", "thik", "theek", "sab"}
     return "hinglish" if sum(w in hinglish for w in words) >= max(1, len(words) // 6) else "en"
 
 
@@ -127,6 +130,20 @@ def intake_switches(current: str | None, message: str) -> bool:
         return current != "hi"
     guess = guess_language(message)
     return bool(guess and guess != current and len(message.split()) >= 6 and not re.search(r"\d{3,}", message))
+
+
+def join_address(*parts) -> str | None:
+    """A saved address's parts as one line, skipping a part the line already holds ("Borivali West, 400103" is
+    often in the first line too)."""
+    line = ""
+    for part in parts:
+        text = re.sub(r"\s+", " ", str(part or "")).strip(" ,")
+        if not text:
+            continue
+        if line and re.sub(r"\W", "", text.lower()) in re.sub(r"\W", "", line.lower()):
+            continue
+        line = f"{line}, {text}" if line else text
+    return line or None
 
 
 def item_label(item: dict, language: str | None = None) -> str:
@@ -187,10 +204,16 @@ the whole list at once). Code then reads the order back and asks them to confirm
 - "cancel": they want to cancel the whole order.
 - "chat": anything else. Ask only for what is missing: the medicines, then the delivery address. An address with a \
 house or flat and an area is enough; don't hold the order for a landmark or pincode.
-reply: short and warm, like a helpful chemist's assistant, 1 to 3 lines, in the customer's language and script \
-(Hinglish in Roman letters). WhatsApp *bold* is fine. No prices, no doses, no "this medicine is for...". If they ask \
-about price, stock, dose, side effects or which medicine to take, say our pharmacist will tell them when checking \
-the order. For delivery time, say the pharmacist will confirm it."""
+reply: short and warm, like a helpful chemist's assistant, 1 to 3 lines, in CHAT LANGUAGE (given below; Hinglish \
+in Roman letters). Keep that language even when the new message is only a greeting, an address, a medicine name or \
+mixes in English words; set "language" to another one only when the customer has clearly started writing in it. \
+WhatsApp *bold* is fine. No prices, no doses, no "this medicine is for...". If they ask about price, stock, dose, \
+side effects or which medicine to take, say our pharmacist will tell them when checking the order. For delivery \
+time, say the pharmacist will confirm it. A pack-size question (how many tablets in a strip, how many ml in a \
+bottle) is not medical advice: for a well-known brand you are sure of, give the usual pack and add that the \
+pharmacist will confirm, e.g. "Dolo 650 ka ek strip usually 15 tablets ka aata hai, pharmacist confirm kar denge." \
+Not sure: say the pharmacist will confirm it. If our last message read the order back, end by reminding them to \
+reply *YES* to send it."""
 
 
 def _groq():
@@ -205,7 +228,11 @@ def model_step(store: dict, draft: dict, chat: list[dict], message: str) -> dict
     history = "\n".join(
         f"{'Customer' if m['direction'] == 'in' else 'Us'}: {str(m.get('body') or '')[:400]}" for m in chat[-10:]
     ) or "(no earlier messages)"
-    user = f"ORDER SO FAR:\n{json.dumps(known, ensure_ascii=False)}\n\nLATEST CHAT:\n{history}\n\nNEW MESSAGE:\n{message}"
+    language = {"en": "English", "hi": "Hindi (Devanagari)", "hinglish": "Hinglish"}.get(draft.get("language") or "", "not known yet: use the customer's")
+    user = (
+        f"CHAT LANGUAGE: {language}\n\nORDER SO FAR:\n{json.dumps(known, ensure_ascii=False)}\n\n"
+        f"LATEST CHAT:\n{history}\n\nNEW MESSAGE:\n{message}"
+    )
     response = _groq().chat.completions.create(
         model=MODEL,
         messages=[
@@ -259,7 +286,7 @@ def handle(channel: Channel, store: dict, phone: str, kind: str, text: str = "",
         context = load_context(store["id"], phone)
         draft["customer_name"] = context.name
         address = context.address or {}
-        draft["address"] = ", ".join(p for p in (address.get("line"), address.get("area"), address.get("landmark"), address.get("pincode")) if p) or None
+        draft["address"] = join_address(address.get("line"), address.get("area"), address.get("landmark"), address.get("pincode"))
     language = draft.get("language") or guess_language(text)
     message = (text or "").strip()
 
@@ -316,6 +343,7 @@ def handle(channel: Channel, store: dict, phone: str, kind: str, text: str = "",
     if said and (not draft.get("language") or intake_switches(draft.get("language"), message)):
         language = said
     draft["language"] = language
+    before = (json.dumps(draft["items"], sort_keys=True), draft["address"])
     if "items" in result:
         draft["items"] = clean_items(result.get("items"))
     if isinstance(result.get("address"), str) and len(result["address"].strip()) >= 8:
@@ -337,7 +365,11 @@ def handle(channel: Channel, store: dict, phone: str, kind: str, text: str = "",
         drafts.save(draft)
         return summary(draft)
 
-    draft["stage"] = "collecting"
+    # A question while the read-back waits for YES (pack size, delivery time, "hi?") changes nothing: the order still
+    # waits for that YES, so the next "yes" sends it.
+    unchanged = before == (json.dumps(draft["items"], sort_keys=True), draft["address"])
+    if not (draft["stage"] == "confirming" and unchanged and draft["items"] and draft["address"]):
+        draft["stage"] = "collecting"
     if not reply or medical.reply_issues(reply):
         reply = t(language, "advice") if screen == "advice" else (summary(draft) if draft["items"] and draft["address"] else t(language, "unsupported"))
     drafts.save(draft)
