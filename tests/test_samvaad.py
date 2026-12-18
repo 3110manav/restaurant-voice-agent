@@ -1527,3 +1527,123 @@ def test_the_browser_page_gets_the_rates_only_for_a_live_call(api, priced):
     body = api.get("/samvaad/browser/cart/call-1").json()
     assert body["pricing"]["agent_rate_per_min"] == 3.5 and body["pricing"]["telephony_pulse_seconds"] == 30
     assert body["channel"] == "browser"
+
+
+# ------------------------------------------------------------ what the guest hears about a note --
+# Order YDDASV (17 Dec 2026): "I have written in the notes ... but I cannot guarantee that it will be exactly like that."
+
+
+def _tells_the_note_well(result: str) -> bool:
+    return "you've added the note and the restaurant will check it" in result and "never say it can't be guaranteed" in result
+
+
+def test_a_note_on_a_dish_is_confirmed_without_a_disclaimer(api):
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    body = tool(api, "add_note", item_name="Butter Naan", note="well done")
+    assert _tells_the_note_well(body["result"]) and "promise" not in body["result"]
+    assert body["cart"][0]["note"] == "well done"
+
+
+def test_a_dish_added_with_a_note_says_so_and_one_without_does_not(api):
+    plain = tool(api, "add_to_cart", item_name="Butter Naan")
+    assert "added the note" not in plain["result"]
+    noted = tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 1, "note": "less spicy"}])
+    assert _tells_the_note_well(noted["result"])
+    later = tool(api, "add_to_cart", item_name="Dal Makhani")  # the earlier dish's note isn't mentioned again
+    assert "added the note" not in later["result"]
+
+
+def test_a_wish_about_the_order_is_confirmed_without_a_disclaimer(api):
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    body = tool(api, "add_special_request", request="no cutlery")
+    assert _tells_the_note_well(body["result"]) and "promise" not in body["result"]
+
+
+def test_a_wish_after_the_read_back_only_reads_the_order_again(api):
+    order_to_read_back(api)
+    body = tool(api, "add_special_request", request="ring the bell twice")
+    assert "ring the bell twice" in body["say"] and "added the note" not in body["result"]
+
+
+# ------------------------------------------------------------ "say two": the restaurant team --
+
+TEAM = "919811112222"
+
+
+def _outbox(fake, kind):
+    return [m for m in fake.tables.get("message_outbox", []) if m["kind"] == kind]
+
+
+def test_two_sends_the_reason_to_the_team_and_the_teams_number_to_the_guest(api, fake):
+    fake.tables["phone_stores"][0]["team_whatsapp"] = TEAM
+    body = tool(api, "request_callback", type="contact", reason="table for 10 on Saturday")
+    team, guest = _outbox(fake, "team_request"), _outbox(fake, "customer_contact")
+    assert [m["recipient"] for m in team] == [TEAM] and [m["recipient"] for m in guest] == [CUSTOMER]
+    assert "table for 10 on Saturday" in team[0]["body"]["text"] and messages.mobile(CUSTOMER) in team[0]["body"]["text"]
+    assert "table for 10 on Saturday" in guest[0]["body"]["text"] and messages.mobile(TEAM) in guest[0]["body"]["text"]
+    assert "व्हाट्सएप पर मिल जाएगा" in body["say"] and "Do not say they will call back" in body["result"]
+    ticket = fake.tables["requests"][0]
+    assert ticket["details"] == "table for 10 on Saturday" and ticket["customer_phone"] == f"+{CUSTOMER}"
+
+
+def test_without_a_second_number_the_owners_is_used(api, fake):
+    tool(api, "request_callback", type="contact", reason="complaint about yesterday")
+    assert _outbox(fake, "team_request")[0]["recipient"] == OWNER
+    assert messages.mobile(OWNER) in _outbox(fake, "customer_contact")[0]["body"]["text"]
+
+
+def test_no_reason_means_nothing_is_sent_yet(api, fake):
+    body = tool(api, "request_callback", type="contact", reason="")
+    assert body["result"].startswith("NOT SENT") and "किस बारे में" in body["say"]
+    assert not fake.tables.get("message_outbox") and not fake.tables.get("requests")
+
+
+def test_the_guests_number_is_asked_once_when_the_call_has_none(api, fake):
+    first = tool(api, "request_callback", type="contact", caller="", reason="lost my bag there")
+    assert first["result"].startswith("NOT SENT yet") and "व्हाट्सएप नंबर" in first["say"]
+    assert not fake.tables.get("message_outbox")
+    tool(api, "request_callback", type="contact", caller="", reason="lost my bag there", whatsapp_number="98111 22233")
+    assert _outbox(fake, "customer_contact")[0]["recipient"] == "919811122233"
+    assert fake.tables["requests"][0]["customer_phone"] == "+919811122233"
+
+
+def test_a_guest_who_gives_no_number_hears_the_contact_number(api, fake):
+    fake.tables["phone_stores"][0]["team_whatsapp"] = TEAM
+    tool(api, "request_callback", type="contact", caller="", reason="party order")
+    body = tool(api, "request_callback", type="contact", caller="", reason="party order")
+    assert "9 8 1 1 1, 1 2 2 2 2" in body["say"]
+    assert not _outbox(fake, "customer_contact") and "not available" in _outbox(fake, "team_request")[0]["body"]["text"]
+
+
+def test_a_number_with_digits_missing_is_asked_again(api, fake):
+    body = tool(api, "request_callback", type="contact", caller="", reason="party order", whatsapp_number="98111222")
+    assert "फिर से" in body["say"] and not fake.tables.get("message_outbox")
+
+
+def test_the_team_is_told_once_and_a_callback_after_it_promises_nothing_else(api, fake):
+    tool(api, "request_callback", type="contact", reason="party order")
+    tool(api, "request_callback", type="contact", reason="party order")
+    after = tool(api, "request_callback", reason="party order")
+    assert len(fake.tables["message_outbox"]) == 2 and len(fake.tables["requests"]) == 1
+    assert "फ़ोन आएगा" not in after["say"]
+
+
+def test_an_order_can_still_follow_a_request_to_the_team(api, fake):
+    tool(api, "request_callback", type="contact", reason="party order")
+    order_to_read_back(api)
+    assert tool(api, "checkout")["result"].startswith("Order placed")
+
+
+def test_the_team_messages_go_as_approved_templates(api, fake, monkeypatch):
+    monkeypatch.setenv("WHATSAPP_JOURNEY_TEMPLATES", "1")
+    tool(api, "request_callback", type="contact", reason="party order")
+    assert _outbox(fake, "customer_contact")[0]["body"]["key"] == "restaurant_contact"
+    assert _outbox(fake, "team_request")[0]["body"]["key"] == "customer_request"
+
+
+def test_a_callback_without_the_contact_type_is_the_ordinary_one(api, fake):
+    for i, kind in enumerate(({}, {"type": ""}, {"type": "complaint"})):
+        body = tool(api, "request_callback", interaction_id=f"plain-{i}", reason="khana thanda tha", **kind)
+        assert "फ़ोन आएगा" in body["say"]
+    assert {m["kind"] for m in fake.tables["message_outbox"]} == {"callback_alert"}
+    assert not _outbox(fake, "customer_contact")  # the guest isn't sent the owner's number

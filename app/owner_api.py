@@ -485,6 +485,7 @@ def calls_board(restaurant_id: str, user_id: str = Depends(current_user_id)) -> 
 class AgentSettingsIn(BaseModel):
     rules: str | None = None
     alert_whatsapp: str | None = None
+    team_whatsapp: str | None = None  # given to guests who ask for the restaurant team; "" clears it
     upi_id: str | None = None
     upi_payee_name: str | None = None
     cod_available: bool | None = None
@@ -505,7 +506,7 @@ def save_agent_settings(restaurant_id: str, body: AgentSettingsIn, user_id: str 
         return agent_config.update(
             restaurant, rules=body.rules, alert_whatsapp=body.alert_whatsapp,
             upi_id=body.upi_id, upi_payee_name=body.upi_payee_name, cod_available=body.cod_available,
-            order_updates_whatsapp=body.order_updates_whatsapp,
+            order_updates_whatsapp=body.order_updates_whatsapp, team_whatsapp=body.team_whatsapp,
         )
     except agent_config.ConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
@@ -706,3 +707,103 @@ def monthly_report(restaurant_id: str, month: str | None = None, user_id: str = 
         restaurant.get("baseline_turn_minutes"),
     )
     return {"month": label, **report}
+
+
+# ------------------------------------------------------------- pharmacy review (app/pharmacy/review.py) --
+
+
+class RxApproveIn(BaseModel):
+    eta: str
+    total: float | None = None
+    note: str | None = None
+    items: list[dict] | None = None
+
+
+class RxRejectIn(BaseModel):
+    reason: str
+
+
+class RxStatusIn(BaseModel):
+    status: str
+
+
+def _rx_order(order: dict) -> dict:
+    """A pharmacy order as the pharmacist's screen shows it. The pharmacist delivers it, so the full phone number
+    and address are shown; media are listed without their Meta ids (the photo loads through /media/{index})."""
+    media = [
+        {"index": i, "kind": m.get("kind"), "mime": m.get("mime"), "at": m.get("at"), "read": m.get("read"),
+         "transcript": m.get("transcript"), "caption": m.get("caption")}
+        for i, m in enumerate(order.get("rx_media") or [])
+    ]
+    keep = ("id", "short_code", "status", "items", "total", "created_at", "customer_name", "caller_phone", "address",
+            "language", "eta", "reviewed_at", "review_note", "payment_mode")
+    return {**{k: order.get(k) for k in keep}, "media": media}
+
+
+def _pharmacy(user_id: str, restaurant_id: str) -> dict:
+    store = _restaurant_for(user_id, restaurant_id)
+    if store.get("business_type") != "pharmacy":
+        raise HTTPException(status_code=404, detail="Not a pharmacy")
+    return store
+
+
+@router.get("/restaurants/{restaurant_id}/pharmacy/orders")
+def rx_orders(restaurant_id: str, status: str | None = None, user_id: str = Depends(current_user_id)) -> dict:
+    from app.pharmacy import review
+
+    _pharmacy(user_id, restaurant_id)
+    return {"orders": [_rx_order(o) for o in review.list_orders(restaurant_id, status)], "eta_choices": list(review.ETA_CHOICES)}
+
+
+@router.get("/restaurants/{restaurant_id}/pharmacy/orders/{order_id}/media/{index}")
+def rx_media(restaurant_id: str, order_id: str, index: int, user_id: str = Depends(current_user_id)):
+    from fastapi.responses import Response
+
+    from app.pharmacy import review
+
+    store = _pharmacy(user_id, restaurant_id)
+    try:
+        order = review.get_order(restaurant_id, order_id)
+        data, mime = review.media_bytes(store, order, index)
+    except review.ReviewError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except Exception:
+        logger.warning("couldn't fetch a prescription photo", exc_info=True)
+        raise HTTPException(status_code=502, detail="WhatsApp didn't return the file (it may be older than 30 days)") from None
+    return Response(content=data, media_type=mime, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.post("/restaurants/{restaurant_id}/pharmacy/orders/{order_id}/approve")
+def rx_approve(restaurant_id: str, order_id: str, body: RxApproveIn, user_id: str = Depends(current_user_id)) -> dict:
+    from app.pharmacy import review
+
+    store = _pharmacy(user_id, restaurant_id)
+    try:
+        order = review.approve(store, order_id, body.eta, body.total, body.items, body.note)
+    except review.ReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"order": _rx_order(order), "customer_told": order.get("customer_told")}
+
+
+@router.post("/restaurants/{restaurant_id}/pharmacy/orders/{order_id}/reject")
+def rx_reject(restaurant_id: str, order_id: str, body: RxRejectIn, user_id: str = Depends(current_user_id)) -> dict:
+    from app.pharmacy import review
+
+    store = _pharmacy(user_id, restaurant_id)
+    try:
+        order = review.reject(store, order_id, body.reason)
+    except review.ReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"order": _rx_order(order), "customer_told": order.get("customer_told")}
+
+
+@router.post("/restaurants/{restaurant_id}/pharmacy/orders/{order_id}/status")
+def rx_status(restaurant_id: str, order_id: str, body: RxStatusIn, user_id: str = Depends(current_user_id)) -> dict:
+    from app.pharmacy import review
+
+    store = _pharmacy(user_id, restaurant_id)
+    try:
+        order = review.mark(store, order_id, body.status)
+    except review.ReviewError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from None
+    return {"order": _rx_order(order), "customer_told": order.get("customer_told")}

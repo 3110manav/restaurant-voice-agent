@@ -18,6 +18,45 @@ How we work:
 
 ---
 
+## v005 · 2026-12-17 · "Say two" reaches the restaurant team (by Rutvij)
+File: [v005_2026-12-17.md](v005_2026-12-17.md) · Samvaad version: _fill in after Commit_
+
+**Why:** "two" in the greeting called `call_transfer`, which is switched off, so the guest heard that the transfer
+failed. Now the agent asks the reason, the restaurant gets it on WhatsApp, and the guest gets a number to contact.
+
+**Backend (run migration 027 first):**
+- `request_callback` takes `type` and `whatsapp_number`. With `type` "contact" (the guest said two) it sends nothing without a reason, asks for the guest's number once if the call has none,
+  and reads the contact number out to a guest who won't give theirs. Also a ticket on the Support tab.
+- The contact number is the restaurant team's number (new, dashboard → AI agent), or the owner's if that is empty.
+- WhatsApp templates `sarthi_restaurant_contact` (guest) and `sarthi_customer_request` (restaurant).
+- With `type` empty it is the same call back as before (complaints, allergies and the rest).
+
+**Tools:** two more fields and a new description on `request_callback`; three descriptions lose "Never promise".
+
+**Instructions:** two edits (THE FIRST CHOICE, RESTAURANT CLOSED). The file is written for an agent with the Sarvam MCP
+server, with a separate part for the PRD agent (which also needs v004 and the one/two greeting).
+
+**Test after Commit:** see the end of the v005 file.
+
+---
+
+## v004 · 2026-12-17 · Notes without "can't guarantee" (by Rutvij)
+File: [v004_2026-12-17.md](v004_2026-12-17.md) · Samvaad version: _fill in after Commit_
+
+**Why:** order YDDASV (17 Dec, The Fusion Kitchen Sandbox). Asked for more paneer and less gravy, the agent said "I have
+written in the notes … but I cannot guarantee that it will be exactly like that." The instructions told it to, and the
+tools' "a request, not a promise" pushed the same way.
+
+**Backend:** `add_note`, `add_special_request` and a dish added with a note now tell the agent to say "I've added the
+note, the restaurant will check it" and never that it can't be guaranteed. Same wording rule for the chat waiter.
+Notes themselves (cart, read-back, bill, kitchen ticket) are unchanged.
+
+**Instructions:** three replaced lines and one new line (STEP 4 and EXAMPLES). The allergy rule is unchanged.
+
+**Test after Commit:** see the end of the v004 file.
+
+---
+
 ## v003 · 2026-12-04 · Demo bugs: repeats, language, greeting (by Rutvij)
 File: [v003_2026-12-04.md](v003_2026-12-04.md) · Samvaad version: _fill in after Commit_
 

@@ -21,6 +21,7 @@ import {
   CalendarClock,
   BarChart3,
   FileSignature,
+  Pill,
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -35,6 +36,7 @@ import { ConversationsTab } from "@/components/owner/conversations-tab";
 import { LoginForm } from "@/components/owner/login-form";
 import { MenuEditor } from "@/components/owner/menu-editor";
 import { OverviewTab } from "@/components/owner/overview-tab";
+import { PharmacyReviewTab } from "@/components/owner/pharmacy-review";
 import { SarthiLogo, SarthiMark } from "@/components/brand/sarthi-mark";
 import { RestaurantTile, SarthiTopBar } from "@/components/owner/owner-chrome";
 import { CustomersTab, ReportTab, TonightTab } from "@/components/owner/pilot-tabs";
@@ -58,9 +60,10 @@ import {
 import { getSupabase } from "@/lib/supabase";
 import { cn } from "@/lib/utils";
 
-type Section = { key: string; label: string; icon: LucideIcon; group: string; table?: boolean; managers?: boolean };
+type Section = { key: string; label: string; icon: LucideIcon; group: string; table?: boolean; managers?: boolean; pharmacy?: boolean };
 
 const ALL_SECTIONS: Section[] = [
+  { key: "pharmacy", label: "WhatsApp orders", icon: Pill, group: "Today", pharmacy: true },
   { key: "overview", label: "Overview", icon: LayoutDashboard, group: "Today" },
   { key: "board", label: "Orders & calls", icon: Receipt, group: "Today" },
   { key: "callbacks", label: "Support", icon: LifeBuoy, group: "Today" },
@@ -106,7 +109,7 @@ function ago(iso: string | null): string {
   return hours < 24 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
 }
 
-/** Is the menu and stock in step with the restaurant's POS? Shown in the header, always. */
+/** Are orders going to the restaurant's POS, and is the menu and stock in step with it? Shown in the header, always. */
 function PosPill({ pos }: { pos: PosInfo }) {
   const name = pos.provider === "petpooja" ? "Petpooja" : pos.provider;
   const healthy = !pos.last_error && pos.menu_sync_state !== "failed";
@@ -120,6 +123,8 @@ function PosPill({ pos }: { pos: PosInfo }) {
         <span className={cn("relative inline-flex size-2 rounded-full", healthy ? "bg-emerald-500" : "bg-amber-500")} />
       </span>
       <span className="font-medium">{name}</span>
+      {pos.status === "live" && <span className="font-medium text-emerald-600 dark:text-emerald-400">Live</span>}
+      {pos.status === "paused" && <span className="font-medium text-amber-600 dark:text-amber-400">Orders paused</span>}
       <span className="text-muted-foreground">
         {healthy ? `menu synced ${ago(pos.last_menu_sync_at)}` : "needs attention"}
         {pos.store_open === false ? " · store closed" : ""}
@@ -172,7 +177,7 @@ function Switcher({ current, restaurants }: { current: OwnerRestaurant; restaura
 function Console({ id, email }: { id: string; email: string }) {
   const [menu, setMenu] = useState<OwnerMenu | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [section, setSection] = useState("overview");
+  const [section, setSection] = useState(""); // "": the first section (a pharmacy's WhatsApp orders, else the overview)
   const [pos, setPos] = useState<PosInfo | null>(null);
   const [restaurants, setRestaurants] = useState<OwnerRestaurant[]>([]);
   const [nda, setNda] = useState<{ signed: number | null; pending: number | null } | null>(null);
@@ -264,7 +269,10 @@ function Console({ id, email }: { id: string; email: string }) {
   const isManager = restaurant.role === "owner" || restaurant.role === "manager";
   const canView = isManager || hq; // HQ sees everything an owner sees, read-only
   const accent = isHexColor(restaurant.accent_color) ? restaurant.accent_color : "#1c1c1e";
-  const current = SECTIONS.find((s) => s.key === section) ?? SECTIONS[0];
+  const isPharmacy = restaurant.business_type === "pharmacy";
+  // A pharmacy opens on its WhatsApp orders (the pharmacist's review queue); other stores never see that tab.
+  const sections = SECTIONS.filter((s) => !s.pharmacy || isPharmacy);
+  const current = sections.find((s) => s.key === section) ?? sections[0];
   const posName = pos ? (pos.provider === "petpooja" ? "Petpooja" : pos.provider) : null;
   const restricted = current.managers && !canView;
 
@@ -274,7 +282,7 @@ function Console({ id, email }: { id: string; email: string }) {
         <div key={group}>
           <p className="mb-1.5 px-2.5 text-[11px] font-bold tracking-[0.16em] text-white/40 uppercase">{group}</p>
           <ul className="flex flex-col gap-0.5">
-            {SECTIONS.filter((s) => s.group === group).map((s) => {
+            {sections.filter((s) => s.group === group).map((s) => {
               const Icon = s.icon;
               const active = s.key === current.key;
               return (
@@ -374,7 +382,7 @@ function Console({ id, email }: { id: string; email: string }) {
           </div>
           {/* Section chips (mobile and tablet) */}
           <div className="flex gap-1 overflow-x-auto px-4 pb-2 lg:hidden">
-            {SECTIONS.map((s) => (
+            {sections.map((s) => (
               <button
                 key={s.key}
                 type="button"
@@ -419,6 +427,7 @@ function Console({ id, email }: { id: string; email: string }) {
             <p className="text-sm text-muted-foreground">Only owners and managers can see {current.label.toLowerCase()}.</p>
           ) : (
             <>
+              {current.key === "pharmacy" && <PharmacyReviewTab restaurantId={restaurant.id} readOnly={hq} />}
               {current.key === "overview" && <OverviewTab restaurantId={restaurant.id} restaurantName={restaurant.name} />}
               {current.key === "menu" && <MenuEditor menu={menu} onChanged={reload} readOnly={hq} posName={posName} />}
               {current.key === "board" && <CallsBoardTab restaurantId={restaurant.id} />}

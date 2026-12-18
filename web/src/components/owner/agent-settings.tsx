@@ -138,7 +138,7 @@ function RuleBook({
 
 const label = "text-xs font-medium tracking-wide text-muted-foreground uppercase";
 
-type Saving = "alert" | "upi" | "cod" | "updates";
+type Saving = "alert" | "team" | "upi" | "cod" | "updates";
 
 function WhatsAppNumbers({
   restaurantId,
@@ -151,6 +151,7 @@ function WhatsAppNumbers({
 }) {
   const { calls, whatsapp_sender: sender } = settings;
   const [alertNumber, setAlertNumber] = useState(calls?.alert_whatsapp ?? "");
+  const [teamNumber, setTeamNumber] = useState(calls?.team_whatsapp ?? "");
   const [upiId, setUpiId] = useState(calls?.upi_id ?? "");
   const [payee, setPayee] = useState(calls?.upi_payee_name ?? "");
   const [saving, setSaving] = useState<Saving | null>(null);
@@ -162,6 +163,7 @@ function WhatsAppNumbers({
     on: Saving,
     patch: {
       alert_whatsapp?: string;
+      team_whatsapp?: string;
       upi_id?: string;
       upi_payee_name?: string;
       cod_available?: boolean;
@@ -174,6 +176,7 @@ function WhatsAppNumbers({
       const next = await saveAgentSettings(restaurantId, patch);
       onSaved(next);
       setAlertNumber(next.calls?.alert_whatsapp ?? alertNumber);
+      setTeamNumber(next.calls?.team_whatsapp ?? "");
       setUpiId(next.calls?.upi_id ?? "");
       setPayee(next.calls?.upi_payee_name ?? "");
       setMessage({
@@ -181,6 +184,10 @@ function WhatsAppNumbers({
         text:
           on === "alert"
             ? "Saved. Alerts go to this number."
+            : on === "team"
+              ? next.calls?.team_whatsapp
+                ? "Saved. Guests who ask for your team get this number."
+                : "Removed. Guests who ask for your team get the order alerts number."
             : on === "updates"
               ? next.calls?.order_updates_whatsapp
                 ? "On. New orders now come to this WhatsApp number too."
@@ -259,6 +266,36 @@ function WhatsAppNumbers({
             the guest) arrive here on WhatsApp. Use any phone that has WhatsApp.
           </span>
           {message?.on === "alert" && <span className="text-xs">{message.text}</span>}
+        </form>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void save("team", { team_whatsapp: teamNumber });
+          }}
+          className="flex flex-col gap-2"
+        >
+          <label htmlFor="team-number" className={label}>
+            Restaurant team&apos;s number (optional)
+          </label>
+          <div className="flex gap-2">
+            <Input
+              id="team-number"
+              inputMode="tel"
+              value={teamNumber}
+              onChange={(e) => setTeamNumber(e.target.value)}
+              placeholder="10-digit WhatsApp number"
+              aria-describedby="team-number-hint"
+              disabled={!calls}
+            />
+            <Button type="submit" disabled={!calls || saving !== null || teamNumber.trim() === (calls?.team_whatsapp ?? "")}>
+              {saving === "team" ? "Saving…" : "Save"}
+            </Button>
+          </div>
+          <span id="team-number-hint" className="text-xs text-muted-foreground">
+            When a caller asks for your team, we send their reason here and give them this number on WhatsApp.
+            {!calls?.team_whatsapp && " While this is empty, guests are given the order alerts number above."}
+          </span>
+          {message?.on === "team" && <span className="text-xs">{message.text}</span>}
         </form>
         <div className="flex flex-col gap-2">
           <div className="flex items-start justify-between gap-4">

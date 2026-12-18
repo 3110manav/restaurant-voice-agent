@@ -110,6 +110,28 @@ DEFINITIONS: dict[str, dict] = {
         "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "an item ran out"],
         "footer": "Powered by Sarthi AI",
     },
+    # ---- A guest who said "two" on a call: the restaurant hears why, the guest gets the number to contact.
+    "restaurant_contact": {  # to the guest
+        "body": (
+            "Hi, thank you for calling *{{1}}*! 🙏\n\n"
+            "We've shared your request with the restaurant team.\n\n"
+            "*Your request:* {{2}}\n"
+            "*Contact number:* {{3}}\n\n"
+            "Please call or WhatsApp the team on this number for help with your request."
+        ),
+        "samples": ["The Fusion Kitchen", "Table booking for 10 people on Saturday", "+91 98765 43210"],
+        "footer": "Powered by Sarthi AI",
+    },
+    "customer_request": {  # to the restaurant team's number, or the owner's
+        "body": (
+            "Hello, a guest called *{{1}}* and asked for the restaurant team.\n\n"
+            "*Reason:* {{2}}\n"
+            "*Guest's number:* {{3}}\n\n"
+            "We've given them this number, so they may call or WhatsApp you here."
+        ),
+        "samples": ["The Fusion Kitchen", "Table booking for 10 people on Saturday", "+91 91234 56789"],
+        "footer": "Powered by Sarthi AI",
+    },
 }
 
 LANGUAGE = "en"

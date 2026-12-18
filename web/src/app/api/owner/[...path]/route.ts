@@ -33,6 +33,14 @@ async function relay(request: Request, { params }: { params: Promise<{ path: str
       body: hasBody ? await request.text() : undefined,
       cache: "no-store",
     });
+    const type = backendResponse.headers.get("content-type") ?? "";
+    if (backendResponse.ok && !type.includes("application/json")) {
+      // A file (a prescription photo or PDF from a pharmacy order): pass the bytes through as they are.
+      return new NextResponse(await backendResponse.arrayBuffer(), {
+        status: backendResponse.status,
+        headers: { "content-type": type || "application/octet-stream", "cache-control": "private, max-age=3600" },
+      });
+    }
     const data = await backendResponse.json().catch(() => ({}));
     return NextResponse.json(data, { status: backendResponse.status });
   } catch {
@@ -43,4 +51,4 @@ async function relay(request: Request, { params }: { params: Promise<{ path: str
   }
 }
 
-export { relay as GET, relay as POST, relay as PATCH, relay as DELETE };
+export { relay as GET, relay as POST, relay as PUT, relay as PATCH, relay as DELETE };

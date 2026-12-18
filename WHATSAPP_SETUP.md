@@ -90,6 +90,8 @@ Check their status:
 | `sarthi_order_delivered_v2` | Delivered: thanks, enjoy your meal |
 | `sarthi_order_delivered_review_v2` | Delivered, for restaurants with a Google review link |
 | `sarthi_order_cancelled_v2` | The kitchen cancelled, with the reason |
+| `sarthi_restaurant_contact` | To a guest who asked for the restaurant team on a call: their reason and the number to contact |
+| `sarthi_customer_request` | To the restaurant team's number (or the owner's): why that guest called, and their number |
 | `sarthi_order_alert`, `sarthi_rx_order`, `sarthi_order_confirmation`, `sarthi_rx_request`, `sarthi_order_update`, `sarthi_rx_received` | Older ones, for stores chatting from their own number |
 
 The journey templates end with the footer **"Powered by Sarthi AI"**, and carry no disclaimers. The v1 versions (without `_v2`) were replaced before approval and can be deleted in WhatsApp Manager. A template's wording can't be edited after approval. To change it, edit `template_defs.py`, give it a new name in `app/whatsapp/notify.py` (or with the `WHATSAPP_TPL_*` variable), and submit again.
@@ -98,6 +100,7 @@ The journey templates end with the footer **"Powered by Sarthi AI"**, and carry 
 
 - **AI agent → Phone, WhatsApp & payment**
   - *Order alerts go to*: the owner's WhatsApp number. It also sets up the phone line, so save it first.
+  - *Restaurant team's number* (optional): given to guests who ask for the team on a call. Empty: the number above is given.
   - *UPI for payments*: the UPI ID and name on the account.
   - *How guests pay*: **Cash on delivery** or **Pay first by UPI** (needs a UPI ID).
 - **Settings → Look and reviews:** *Google review link*, sent with the delivered message.
