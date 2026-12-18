@@ -312,6 +312,7 @@ def test_the_model_is_told_the_chat_language(monkeypatch):
     class Groq:
         chat = type("Chat", (), {"completions": Completions()})()
 
+    monkeypatch.setattr(intake, "PROVIDER", "groq")
     monkeypatch.setattr(intake, "_groq", lambda: Groq())
     with pytest.raises(RuntimeError):
         intake.model_step(STORE, {**drafts.empty("r1", PHONE), "language": "hinglish"}, [], "Hi ?")
@@ -327,3 +328,195 @@ def test_a_saved_address_is_not_repeated():
     assert intake.join_address(line, "Borivali West", None, "400103") == line
     assert intake.join_address("B-4 Gokul", "Andheri", "near temple", "400058") == "B-4 Gokul, Andheri, near temple, 400058"
     assert intake.join_address(None, "", None) is None
+
+
+# ------------------------------------------------------------------------------- Sarvam as the chat model --
+
+
+def _answer(content):
+    message = type("M", (), {"content": content})()
+    return type("R", (), {"choices": [type("Ch", (), {"message": message})()]})()
+
+
+class FakeSarvam:
+    def __init__(self, content=None, error=None):
+        self.content, self.error, self.calls = content, error, []
+        outer = self
+
+        class Chat:
+            def completions(self, **kwargs):
+                outer.calls.append(kwargs)
+                if outer.error:
+                    raise outer.error
+                return _answer(outer.content)
+
+        self.chat = Chat()
+
+
+class FakeGroq:
+    def __init__(self, content):
+        self.calls = []
+        outer = self
+
+        class Completions:
+            def create(self, **kwargs):
+                outer.calls.append(kwargs)
+                return _answer(content)
+
+        self.chat = type("Chat", (), {"completions": Completions()})()
+
+
+GOOD = '{"language": "hinglish", "items": [], "address": null, "action": "chat", "reply": "Kaunsi dawai chahiye?"}'
+
+
+def test_sarvam_answers_by_default(monkeypatch):
+    sarvam, groq = FakeSarvam(GOOD), FakeGroq(GOOD)
+    monkeypatch.setattr(intake, "PROVIDER", "sarvam")
+    monkeypatch.setattr(intake, "_sarvam", lambda: sarvam)
+    monkeypatch.setattr(intake, "_groq", lambda: groq)
+    assert intake.model_step(STORE, drafts.empty("r1", PHONE), [], "hi")["reply"] == "Kaunsi dawai chahiye?"
+    assert sarvam.calls[0]["model"] == "sarvam-105b-conversations" and groq.calls == []
+
+
+@pytest.mark.parametrize("sarvam", [FakeSarvam(error=RuntimeError("timeout")), FakeSarvam('{"items": [], "reply": "no action"}'), FakeSarvam("Sorry, I can't")])
+def test_groq_answers_when_sarvam_fails_or_returns_junk(monkeypatch, sarvam):
+    groq = FakeGroq(GOOD)
+    monkeypatch.setattr(intake, "PROVIDER", "sarvam")
+    monkeypatch.setattr(intake, "_sarvam", lambda: sarvam)
+    monkeypatch.setattr(intake, "_groq", lambda: groq)
+    assert intake.model_step(STORE, drafts.empty("r1", PHONE), [], "hi")["action"] == "chat"
+    assert len(groq.calls) == 1
+
+
+def test_groq_only_never_calls_sarvam(monkeypatch):
+    sarvam, groq = FakeSarvam(GOOD), FakeGroq(GOOD)
+    monkeypatch.setattr(intake, "PROVIDER", "groq")
+    monkeypatch.setattr(intake, "_sarvam", lambda: sarvam)
+    monkeypatch.setattr(intake, "_groq", lambda: groq)
+    intake.model_step(STORE, drafts.empty("r1", PHONE), [], "hi")
+    assert sarvam.calls == [] and len(groq.calls) == 1
+
+
+def test_json_wrapped_in_prose_is_still_read():
+    assert intake.parse_answer("Here you go:\n```json\n" + GOOD + "\n```")["action"] == "chat"
+
+
+SAVED = "1801 Ajmera Pristine, Yoginagar, Borivali West, Mumbai 400103"
+
+
+@pytest.mark.parametrize("rewritten", [
+    "1901 Ajmera Pristin, Yoginagar, Borivali West, Mumbai 400103",
+    "1801 Ajmera Pristine, Yoginira, Yoginagar, Borivali West, Mumbai 400103",
+    "1801 Ajmera Pristine, Yoginagar, Yoginagar, Borivali West, Mumbai 400103",
+])
+def test_the_model_cannot_rewrite_a_saved_address(world, rewritten):
+    world["drafts"][("r1", PHONE)] = {**drafts.empty("r1", PHONE), "items": [DOLO], "address": SAVED, "stage": "confirming", "language": "hinglish"}
+    world["model"].append({"language": "hinglish", "items": [DOLO, {**DOLO, "name": "Isabgol", "strength": ""}], "address": rewritten, "action": "chat", "reply": "Isabgol add kar diya."})
+    intake.handle(CH, STORE, PHONE, "text", "aur ek isabgol powder bhi add kar do")
+    assert world["drafts"][("r1", PHONE)]["address"] == SAVED
+
+
+def test_a_customer_can_still_change_the_address(world):
+    world["drafts"][("r1", PHONE)] = {**drafts.empty("r1", PHONE), "items": [DOLO], "address": SAVED, "stage": "confirming", "language": "hinglish"}
+    new = "Flat 7, Sai Darshan, LT Road, Borivali West"
+    world["model"].append({"language": "hinglish", "items": [DOLO], "address": new, "action": "ready", "reply": ""})
+    reply = intake.handle(CH, STORE, PHONE, "text", "address badal do: Flat 7, Sai Darshan, LT Road")
+    assert new in reply
+
+
+def test_double_star_bold_becomes_whatsapp_bold(world):
+    world["model"].append({"language": "hinglish", "items": [DOLO], "address": None, "action": "chat", "reply": "**2 patta Dolo** note kar liya. Address bhejiye."})
+    assert intake.handle(CH, STORE, PHONE, "text", "2 patta dolo") == "*2 patta Dolo* note kar liya. Address bhejiye."
+
+
+def test_devanagari_means_hindi_whatever_the_model_says(world):
+    world["model"].append({"language": "hinglish", "items": [{**DOLO, "name": "Paracetamol", "strength": ""}], "address": None, "action": "chat", "reply": "पता भेजिए।"})
+    intake.handle(CH, STORE, PHONE, "text", "मुझे पैरासिटामोल की दो पत्ती चाहिए")
+    assert world["drafts"][("r1", PHONE)]["language"] == "hi"
+
+
+# ------------------------------------------------------------- prescription photos: Sarvam Vision, Gemini backup --
+
+
+class FakeDocAI:
+    """Sarvam Document AI: an extract job that is pending once, then finishes with `final`."""
+
+    def __init__(self, result=None, annotations=None, final="completed", error=None):
+        self.result, self.annotations, self.final, self.error = result, annotations or {}, final, error
+        self.extracts, self.polls = [], 0
+
+    def extract(self, **kwargs):
+        if self.error:
+            raise self.error
+        self.extracts.append(kwargs)
+        return type("Job", (), {"job_id": "job-1"})()
+
+    def get_status(self, job_id):
+        self.polls += 1
+        return type("Status", (), {"status": "running" if self.polls == 1 else self.final})()
+
+    def get_results(self, job_id):
+        return type("Results", (), {"result": self.result, "annotations": self.annotations})()
+
+
+@pytest.fixture
+def vision(monkeypatch):
+    from app.voice import stt
+
+    state = {"doc_ai": FakeDocAI(), "gemini": []}
+    monkeypatch.setenv("SARVAM_API_KEY", "test")
+    monkeypatch.setattr(reader, "VISION_PROVIDER", "sarvam")
+    monkeypatch.setattr(reader.time, "sleep", lambda s: None)
+    monkeypatch.setattr(stt, "_sarvam", lambda: type("Client", (), {"doc_ai": state["doc_ai"]})())
+
+    def gemini(data, mime):
+        state["gemini"].append(mime)
+        return reader._tidy({"kind": "prescription", "medicines": [{"name": "Dolo", "strength": "650 mg", "confidence": "high"}]})
+
+    monkeypatch.setattr(reader, "_read_with_gemini", gemini)
+    return state
+
+
+READ = {"kind": "prescription", "medicines": [
+    {"name": "Augmentin", "strength": "625", "form": "tablet", "quantity": 0},
+    {"name": "Benadryl", "strength": None, "form": "syrup", "quantity": 2.0},
+], "patient_name": "Mrs. Priya Nair", "doctor_name": "Dr. S. Kulkarni", "date": None}
+
+
+def test_sarvam_reads_the_prescription(vision):
+    vision["doc_ai"].result = READ
+    vision["doc_ai"].annotations = {"medicines": [{"name": {"confidence": 0.97}}, {"name": {"confidence": 0.5}}]}
+    read = reader.read_prescription(b"img", "image/jpeg")
+    assert read["kind"] == "prescription" and read["doctor_name"] == "Dr. S. Kulkarni" and read["date"] == ""
+    first, second = read["medicines"]
+    assert first == {"name": "Augmentin", "strength": "625", "form": "tablet", "quantity": None, "confidence": "high"}
+    assert second["strength"] == "" and second["quantity"] == 2 and second["confidence"] == "low"
+    sent = vision["doc_ai"].extracts[0]
+    assert sent["file"][0][2] == "image/jpeg" and '"medicines"' in sent["schema"]
+    assert vision["gemini"] == []
+
+
+@pytest.mark.parametrize("doc_ai", [FakeDocAI(final="failed"), FakeDocAI(error=RuntimeError("503"))])
+def test_gemini_reads_the_photo_when_sarvam_cannot(vision, doc_ai):
+    vision["doc_ai"].__dict__.update(doc_ai.__dict__)
+    read = reader.read_prescription(b"img", "application/pdf")
+    assert read["medicines"][0]["name"] == "Dolo" and vision["gemini"] == ["application/pdf"]
+
+
+def test_a_slow_sarvam_job_hands_over_to_gemini(vision, monkeypatch):
+    vision["doc_ai"].final = "running"
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr(reader.time, "monotonic", lambda: next(clock))
+    reader.read_prescription(b"img", "image/png")
+    assert vision["gemini"] == ["image/png"]
+
+
+def test_gemini_only_never_calls_sarvam(vision, monkeypatch):
+    monkeypatch.setattr(reader, "VISION_PROVIDER", "gemini")
+    reader.read_prescription(b"img", "image/jpeg")
+    assert vision["doc_ai"].extracts == [] and vision["gemini"] == ["image/jpeg"]
+
+
+def test_an_unreadable_file_type_is_refused(vision):
+    with pytest.raises(reader.ReadError):
+        reader.read_prescription(b"x", "video/mp4")

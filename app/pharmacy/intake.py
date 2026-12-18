@@ -13,6 +13,11 @@ order up to date (app/pharmacy/drafts.py) and suggests a reply. Code, not the mo
 So the model can never place an order the customer didn't see read back, and never approves one. Medical
 questions and emergencies are caught by the same plain-code screen as the voice agent (app/agent/medical.py).
 Payment is cash on delivery, and no prices are quoted: the pharmacist sets the bill when approving.
+
+The model is Sarvam's sarvam-105b-conversations (RX_LLM_PROVIDER=sarvam, the default), with Groq's gpt-oss-120b as
+the backup when Sarvam fails or answers with something that isn't the expected JSON. RX_LLM_PROVIDER=groq turns
+Sarvam off. On ten real-chat messages (18 Dec) the Sarvam model got every one right in 0.2-0.6 s; plain
+sarvam-105b rewrote saved addresses and dropped fields, so it is not used.
 """
 import json
 import logging
@@ -31,7 +36,9 @@ from app.whatsapp.channels import Channel
 
 logger = logging.getLogger("sarthi.pharmacy")
 
-MODEL = os.environ.get("RX_LLM_MODEL", "openai/gpt-oss-120b")
+PROVIDER = os.environ.get("RX_LLM_PROVIDER", "sarvam").strip().lower()
+SARVAM_MODEL = os.environ.get("RX_SARVAM_MODEL", "sarvam-105b-conversations")
+MODEL = os.environ.get("RX_LLM_MODEL", "openai/gpt-oss-120b")  # the Groq model: the backup, or the only one
 MAX_ITEMS = 30
 _CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # matches the staff command pattern in app/whatsapp/inbound.py
 _YES = re.compile(
@@ -222,8 +229,29 @@ def _groq():
     return stt_groq()
 
 
-def model_step(store: dict, draft: dict, chat: list[dict], message: str) -> dict:
-    """The model's view of the new message: the updated order and a suggested reply. Raises on failure."""
+def _sarvam():
+    from app.voice.stt import _sarvam as stt_sarvam
+
+    return stt_sarvam()
+
+
+def parse_answer(content: str | None) -> dict:
+    """The model's JSON answer. A model can wrap it in prose or a code fence, so the outermost {...} is taken. Raises
+    ValueError when there is no usable answer: no JSON object, or no action."""
+    text = (content or "").strip()
+    try:
+        answer = json.loads(text)
+    except ValueError:
+        start, end = text.find("{"), text.rfind("}")
+        if start < 0 or end <= start:
+            raise ValueError("no JSON in the model's answer") from None
+        answer = json.loads(text[start : end + 1])
+    if not isinstance(answer, dict) or answer.get("action") not in ("chat", "ready", "confirm", "cancel"):
+        raise ValueError("the model's answer has no action")
+    return answer
+
+
+def _prompt(store: dict, draft: dict, chat: list[dict], message: str) -> list[dict]:
     known = {k: draft.get(k) for k in ("items", "address", "customer_name", "stage")}
     history = "\n".join(
         f"{'Customer' if m['direction'] == 'in' else 'Us'}: {str(m.get('body') or '')[:400]}" for m in chat[-10:]
@@ -233,17 +261,54 @@ def model_step(store: dict, draft: dict, chat: list[dict], message: str) -> dict
         f"CHAT LANGUAGE: {language}\n\nORDER SO FAR:\n{json.dumps(known, ensure_ascii=False)}\n\n"
         f"LATEST CHAT:\n{history}\n\nNEW MESSAGE:\n{message}"
     )
-    response = _groq().chat.completions.create(
-        model=MODEL,
-        messages=[
-            {"role": "system", "content": _SYSTEM.format(agent=store.get("agent_name") or "Sehat", store=store["name"])},
-            {"role": "user", "content": user},
-        ],
-        response_format={"type": "json_object"},
-        temperature=0.2,
-        max_tokens=1500,
+    return [
+        {"role": "system", "content": _SYSTEM.format(agent=store.get("agent_name") or "Sehat", store=store["name"])},
+        {"role": "user", "content": user},
+    ]
+
+
+def _ask_sarvam(messages: list[dict]) -> dict:
+    response = _sarvam().chat.completions(
+        model=SARVAM_MODEL, messages=messages, response_format={"type": "json_object"}, temperature=0.2, max_tokens=1500
     )
-    return json.loads(response.choices[0].message.content or "{}")
+    return parse_answer(response.choices[0].message.content)
+
+
+def _ask_groq(messages: list[dict]) -> dict:
+    response = _groq().chat.completions.create(
+        model=MODEL, messages=messages, response_format={"type": "json_object"}, temperature=0.2, max_tokens=1500
+    )
+    return parse_answer(response.choices[0].message.content)
+
+
+def model_step(store: dict, draft: dict, chat: list[dict], message: str) -> dict:
+    """The model's view of the new message: the updated order and a suggested reply. Sarvam first, Groq if Sarvam
+    fails. Raises when no model answered."""
+    messages = _prompt(store, draft, chat, message)
+    if PROVIDER == "sarvam":
+        try:
+            return _ask_sarvam(messages)
+        except Exception:
+            logger.warning("sarvam model step failed, asking groq", exc_info=True)
+    return _ask_groq(messages)
+
+
+def keeps_address(old: str | None, new: str | None, message: str) -> bool:
+    """Should a saved address stay as it is? Yes when the model's version only rewrites it: every word it adds is
+    missing from the customer's message ("Yoginagar" turned into "Yoginira", "1801" into "1901"). A customer
+    who gives a new address writes its words, so a real change always goes through."""
+    if not old or not new:
+        return False
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"\w+", text.lower()))
+
+    added = words(new) - words(old)
+    return not (added & words(message))
+
+
+def whatsapp_bold(reply: str) -> str:
+    """WhatsApp bolds *this*, not **this** (which shows the stars)."""
+    return re.sub(r"\*\*(.+?)\*\*", r"*\1*", reply)
 
 
 def clean_items(raw) -> list[dict]:
@@ -338,6 +403,8 @@ def handle(channel: Channel, store: dict, phone: str, kind: str, text: str = "",
     # The language sticks once known: a message that is only an address or a medicine name reads as English, but the
     # customer hasn't switched. Devanagari, or the first message, sets it.
     said = result.get("language") if result.get("language") in _LANGS else None
+    if re.search(r"[\u0900-\u097F]", message) and kind in ("text", "audio"):
+        said = "hi"  # written in Devanagari: Hindi, whatever the model called it
     if kind in ("image", "document") and not (text or "").strip():
         said = None  # a photo with no caption says nothing about the customer's language
     if said and (not draft.get("language") or intake_switches(draft.get("language"), message)):
@@ -346,12 +413,13 @@ def handle(channel: Channel, store: dict, phone: str, kind: str, text: str = "",
     before = (json.dumps(draft["items"], sort_keys=True), draft["address"])
     if "items" in result:
         draft["items"] = clean_items(result.get("items"))
-    if isinstance(result.get("address"), str) and len(result["address"].strip()) >= 8:
-        draft["address"] = result["address"].strip()[:400]
+    address = result.get("address")
+    if isinstance(address, str) and len(address.strip()) >= 8 and not keeps_address(draft["address"], address, message):
+        draft["address"] = address.strip()[:400]
     if isinstance(result.get("customer_name"), str) and result["customer_name"].strip():
         draft["customer_name"] = result["customer_name"].strip()[:80]
     action = result.get("action")
-    reply = str(result.get("reply") or "").strip()
+    reply = whatsapp_bold(str(result.get("reply") or "").strip())
 
     if action == "cancel":
         drafts.clear(store["id"], phone)
