@@ -1,0 +1,276 @@
+"""Pharmacy orders on WhatsApp (app/pharmacy): the agent writes the order down and reads it back, the customer says
+YES, the order waits for the pharmacist, and only the pharmacist approves it. No network, no database, no model."""
+import pytest
+
+from app.customers.session import CustomerContext
+from app.pharmacy import drafts, intake, reader, review
+from app.whatsapp import channels, client, notify, webhook
+from app.whatsapp.channels import Channel
+
+CH = Channel("ch1", "r1", "PNID1", "+919000011111", "WHATSAPP_ACCESS_TOKEN", ("+919811111111",), ("+919822222222",))
+STORE = {"id": "r1", "slug": "care-plus", "name": "Care Plus Medicals", "status": "live", "business_type": "pharmacy", "agent_name": "Sehat"}
+PHONE = "+919876543210"
+
+
+@pytest.fixture
+def world(monkeypatch):
+    """Drafts, saved orders and model answers in memory; every outgoing WhatsApp captured."""
+    state = {"drafts": {}, "orders": [], "model": [], "model_calls": [], "sent": []}
+
+    def load(rid, phone):
+        found = state["drafts"].get((rid, phone))
+        return {**found, "is_new": False} if found else drafts.empty(rid, phone)
+
+    monkeypatch.setattr(drafts, "load", load)
+    monkeypatch.setattr(drafts, "save", lambda d: state["drafts"].__setitem__((d["restaurant_id"], d["phone"]), {k: v for k, v in d.items() if k != "is_new"}))
+    monkeypatch.setattr(drafts, "clear", lambda rid, phone: state["drafts"].pop((rid, phone), None))
+    monkeypatch.setattr(drafts, "recent_chat", lambda rid, phone: [])
+    monkeypatch.setattr(intake, "load_context", lambda rid, phone: CustomerContext())
+    monkeypatch.setattr(intake.customers, "save_details", lambda *a, **k: ("cust-1", "addr-1"))
+
+    def record(session_id, persona, items, total, restaurant_id=None, extra=None, **_):
+        row = {"id": f"o{len(state['orders']) + 1}", "persona": persona, "items": items, "total": total, "restaurant_id": restaurant_id, **(extra or {})}
+        state["orders"].append(row)
+        return row
+
+    monkeypatch.setattr(intake.erp, "record_order", record)
+
+    def model(store, draft, chat, message):
+        state["model_calls"].append(message)
+        return state["model"].pop(0)
+
+    monkeypatch.setattr(intake, "model_step", model)
+    monkeypatch.setattr(channels, "window_open", lambda rid, peer: True)
+    monkeypatch.setattr(client, "send_text", lambda ch, to, body, order_id=None: state["sent"].append((to, body)))
+    return state
+
+
+DOLO = {"name": "Dolo", "strength": "650 mg", "form": "tablet", "quantity": 2, "unit": "strip", "note": ""}
+ADDRESS = "Flat 12, Shanti Kunj, Borivali West, near the station"
+
+
+def test_a_full_message_is_read_back_and_waits_for_yes(world):
+    world["model"].append({"language": "hinglish", "items": [DOLO], "address": ADDRESS, "action": "ready", "reply": ""})
+    reply = intake.handle(CH, STORE, PHONE, "text", "bhaiya 2 dolo 650 bhej do, " + ADDRESS)
+    assert "2 strip × Dolo 650 mg" in reply and ADDRESS in reply and "*YES*" in reply
+    assert world["drafts"][("r1", PHONE)]["stage"] == "confirming"
+    assert world["orders"] == []  # nothing is placed before the customer says yes
+
+
+def test_yes_sends_the_order_to_the_pharmacist_without_a_model_call(world):
+    world["model"].append({"language": "en", "items": [DOLO], "address": ADDRESS, "action": "ready", "reply": ""})
+    intake.handle(CH, STORE, PHONE, "text", "2 dolo 650 to " + ADDRESS)
+    reply = intake.handle(CH, STORE, PHONE, "text", "Yes")
+    (order,) = world["orders"]
+    assert order["status"] == "pending_review" and order["persona"] == "pharmacy" and order["payment_mode"] == "cod"
+    assert order["short_code"] in reply and "pharmacist" in reply
+    assert order["items"][0]["quantity"] == 2 and order["total"] == 0
+    assert ("r1", PHONE) not in world["drafts"]
+    assert len(world["model_calls"]) == 1
+    # the pharmacist gets a heads-up on WhatsApp
+    assert any(to == "+919822222222" and order["short_code"] in body for to, body in world["sent"])
+
+
+def test_the_model_cannot_submit_an_order_that_was_never_read_back(world):
+    world["model"].append({"language": "en", "items": [DOLO], "address": ADDRESS, "action": "confirm", "reply": "Done!"})
+    reply = intake.handle(CH, STORE, PHONE, "text", "2 dolo to " + ADDRESS + ", confirm")
+    assert world["orders"] == [] and "*YES*" in reply
+
+
+def test_no_address_means_the_agent_asks_for_it(world):
+    world["model"].append({"language": "en", "items": [DOLO], "address": None, "action": "ready", "reply": "Sure! Where should we deliver?"})
+    assert intake.handle(CH, STORE, PHONE, "text", "2 dolo") == "Sure! Where should we deliver?"
+    assert world["drafts"][("r1", PHONE)]["stage"] == "collecting"
+
+
+def test_a_saved_address_is_used_without_asking(world, monkeypatch):
+    monkeypatch.setattr(intake, "load_context", lambda rid, phone: CustomerContext(known=True, name="Ravi", address={"line": "B-4 Gokul", "area": "Andheri"}))
+    world["model"].append({"language": "en", "items": [DOLO], "address": None, "action": "ready", "reply": ""})
+    reply = intake.handle(CH, STORE, PHONE, "text", "2 dolo please")
+    assert "B-4 Gokul, Andheri" in reply
+
+
+def test_a_dose_answer_from_the_model_is_never_sent(world):
+    world["model"].append({"language": "en", "items": [], "address": None, "action": "chat", "reply": "Take one tablet twice a day after food."})
+    reply = intake.handle(CH, STORE, PHONE, "text", "how many dolo should i take")
+    assert "twice a day" not in reply and "pharmacist" in reply
+
+
+def test_an_emergency_never_reaches_the_model(world):
+    reply = intake.handle(CH, STORE, PHONE, "text", "my father has chest pain")
+    assert "112" in reply and world["model_calls"] == []
+
+
+def test_cancel_clears_the_draft(world):
+    world["model"].append({"language": "en", "items": [DOLO], "address": None, "action": "chat", "reply": "Address?"})
+    world["model"].append({"language": "en", "items": [], "address": None, "action": "cancel", "reply": ""})
+    intake.handle(CH, STORE, PHONE, "text", "2 dolo")
+    assert "cancelled" in intake.handle(CH, STORE, PHONE, "text", "cancel it")
+    assert ("r1", PHONE) not in world["drafts"]
+
+
+def test_a_voice_note_is_transcribed_and_kept_for_the_pharmacist(world, monkeypatch):
+    monkeypatch.setattr(client, "download_media", lambda ch, mid: (b"ogg", "audio/ogg"))
+    monkeypatch.setattr(reader, "transcribe", lambda data, mime: "do patta dolo aur ek crocin")
+    world["model"].append({"language": "hinglish", "items": [DOLO], "address": None, "action": "chat", "reply": "Address bata dijiye?"})
+    intake.handle(CH, STORE, PHONE, "audio", "", "MEDIA-A")
+    assert world["model_calls"] == ["(voice note) do patta dolo aur ek crocin"]
+    (media,) = world["drafts"][("r1", PHONE)]["media"]
+    assert media["kind"] == "audio" and media["transcript"].startswith("do patta")
+
+
+def test_an_unheard_voice_note_asks_again_without_the_model(world, monkeypatch):
+    monkeypatch.setattr(client, "download_media", lambda ch, mid: (b"ogg", "audio/ogg"))
+    monkeypatch.setattr(reader, "transcribe", lambda data, mime: "")
+    assert "voice note" in intake.handle(CH, STORE, PHONE, "audio", "", "MEDIA-A")
+    assert world["model_calls"] == []
+
+
+def test_a_prescription_photo_is_read_and_attached_to_the_order(world, monkeypatch):
+    monkeypatch.setattr(client, "download_media", lambda ch, mid: (b"jpg", "image/jpeg"))
+    read = {"kind": "prescription", "legible": True, "medicines": [
+        {"name": "Azithral", "strength": "500 mg", "form": "tablet", "quantity": None, "confidence": "high"}]}
+    monkeypatch.setattr(reader, "read_prescription", lambda data, mime: read)
+    world["model"].append({"language": "en", "items": [{"name": "Azithral", "strength": "500 mg", "note": "from prescription"}],
+                           "address": ADDRESS, "action": "ready", "reply": ""})
+    reply = intake.handle(CH, STORE, PHONE, "image", "", "MEDIA-P")
+    assert "Azithral 500 mg" in reply and "quantity confirm karni hai" in reply and "Prescription ki photo" in reply  # no words yet: Hinglish
+    assert "[photo read: a prescription showing: Azithral 500 mg tablet (high confidence)]" in world["model_calls"][0]
+    intake.handle(CH, STORE, PHONE, "text", "haan")
+    (order,) = world["orders"]
+    assert order["rx_path"] == "whatsapp" and order["rx_media"][0]["id"] == "MEDIA-P"
+    assert order["items"][0]["quantity_given"] is False  # the pharmacist sees it was never said
+
+
+def test_an_unreadable_photo_still_reaches_the_model_and_the_pharmacist(world, monkeypatch):
+    monkeypatch.setattr(client, "download_media", lambda ch, mid: (_ for _ in ()).throw(client.WhatsAppError("expired")))
+    world["model"].append({"language": "en", "items": [{"name": "Medicines as per prescription photo"}], "address": None, "action": "chat", "reply": "Got it! Address?"})
+    intake.handle(CH, STORE, PHONE, "image", "", "MEDIA-P")
+    assert "couldn't be read" in world["model_calls"][0]
+    assert world["drafts"][("r1", PHONE)]["media"][0]["id"] == "MEDIA-P"
+
+
+def test_model_items_are_cleaned():
+    items = intake.clean_items([{"name": " Dolo "}, {"name": ""}, "junk", {"name": "Crocin", "quantity": 500}, {"name": "Pan 40", "quantity": 2.0}])
+    assert [i["name"] for i in items] == ["Dolo", "Crocin", "Pan 40"]
+    assert [i["quantity"] for i in items] == [None, None, 2]
+
+
+def test_language_guess():
+    assert intake.guess_language("bhaiya 2 dolo bhej do") == "hinglish"
+    assert intake.guess_language("दो डोलो भेज दो") == "hi"
+    assert intake.guess_language("please send two strips of dolo") == "en"
+
+
+# ------------------------------------------------------------------------------------- the pharmacist --
+
+
+class _Orders:
+    """Just enough of the Supabase client for review.py."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def table(self, name):
+        return _Q(self.rows)
+
+
+class _Q:
+    def __init__(self, rows):
+        self.rows, self.filters, self.fields = rows, [], None
+
+    def select(self, *_):
+        return self
+
+    def update(self, fields):
+        self.fields = fields
+        return self
+
+    def eq(self, column, value):
+        self.filters.append((column, value))
+        return self
+
+    def order(self, *a, **k):
+        return self
+
+    def limit(self, *_):
+        return self
+
+    def execute(self):
+        hits = [r for r in self.rows if all(r.get(c) == v for c, v in self.filters)]
+        if self.fields is not None:
+            for r in hits:
+                r.update(self.fields)
+        return type("R", (), {"data": [dict(r) for r in hits]})()
+
+
+@pytest.fixture
+def pharmacist(monkeypatch):
+    rows = [{"id": "o1", "restaurant_id": "r1", "persona": "pharmacy", "status": "pending_review", "short_code": "K7M2P",
+             "items": [{"name": "Dolo", "strength": "650 mg", "quantity": 2}], "total": 0, "caller_phone": PHONE}]
+    told = []
+    monkeypatch.setattr(review, "_c", lambda: _Orders(rows))
+    monkeypatch.setattr(channels, "channel_for_store", lambda rid: CH)
+    monkeypatch.setattr(notify, "tell_customer_update", lambda ch, store, order, text: told.append(text))
+    return rows, told
+
+
+def test_approving_tells_the_customer_the_bill_and_delivery_time(pharmacist):
+    rows, told = pharmacist
+    order = review.approve(STORE, "o1", "30 minutes", 64, None, None)
+    assert order["status"] == "confirmed" and order["customer_told"]
+    assert "K7M2P" in told[0] and "₹64" in told[0] and "30 minutes" in told[0] and "2 × Dolo 650 mg" in told[0]
+
+
+def test_an_order_is_approved_only_once(pharmacist):
+    review.approve(STORE, "o1", "1 hour", None, None, None)
+    with pytest.raises(review.ReviewError, match="already confirmed"):
+        review.approve(STORE, "o1", "1 hour", None, None, None)
+
+
+def test_the_pharmacist_can_correct_the_list(pharmacist):
+    rows, told = pharmacist
+    review.approve(STORE, "o1", "Today", None, [{"name": "Azee", "strength": "500 mg", "quantity": "3"}, {"name": " "}], "Azithral swapped for Azee")
+    assert rows[0]["items"] == [{"name": "Azee", "strength": "500 mg", "quantity": 3, "quantity_given": True}]
+    assert "Azithral swapped for Azee" in told[0]
+
+
+def test_approval_needs_a_delivery_time_and_rejection_a_reason(pharmacist):
+    with pytest.raises(review.ReviewError):
+        review.approve(STORE, "o1", " ", None, None, None)
+    with pytest.raises(review.ReviewError):
+        review.reject(STORE, "o1", "")
+    order = review.reject(STORE, "o1", "Needs a valid prescription")
+    assert order["status"] == "rejected"
+    assert "Needs a valid prescription" in pharmacist[1][0]
+
+
+# ---------------------------------------------------------------------------------------- the webhook --
+
+
+def test_the_webhook_sends_a_pharmacy_customers_voice_note_to_the_intake(monkeypatch):
+    seen, sent = [], []
+    monkeypatch.setattr(channels, "channel_by_phone_number_id", lambda pid: CH)
+    monkeypatch.setattr(webhook.repository, "get_restaurant", lambda rid: STORE)
+    monkeypatch.setattr(channels, "log_message", lambda *a, **k: True)
+    monkeypatch.setattr(webhook.pharmacy_intake, "handle", lambda ch, store, phone, kind, text, media_id: seen.append((kind, media_id)) or "ok")
+    monkeypatch.setattr(client, "send_text", lambda ch, to, body, order_id=None: sent.append((to, body)))
+    webhook.process_message("PNID1", {"from": "919876543210", "id": "wamid.9", "type": "audio", "audio": {"id": "MEDIA-A", "voice": True}})
+    assert seen == [("audio", "MEDIA-A")] and sent == [(PHONE, "ok")]
+
+
+def test_staff_commands_still_work_on_a_pharmacy_number(monkeypatch):
+    monkeypatch.setattr(channels, "channel_by_phone_number_id", lambda pid: CH)
+    monkeypatch.setattr(webhook.repository, "get_restaurant", lambda rid: STORE)
+    monkeypatch.setattr(channels, "log_message", lambda *a, **k: True)
+    monkeypatch.setattr(webhook.pharmacy_intake, "handle", lambda *a: pytest.fail("a staff command isn't a customer message"))
+    monkeypatch.setattr(webhook.inbound, "staff_command", lambda ch, store, phone, cmd: f"did {cmd[0]}")
+    sent = []
+    monkeypatch.setattr(client, "send_text", lambda ch, to, body, order_id=None: sent.append(body))
+    webhook.process_message("PNID1", {"from": "919822222222", "id": "wamid.10", "type": "text", "text": {"body": "show K7M2P"}})
+    assert sent == ["did show"]
+
+
+def test_a_complete_order_is_never_held_for_the_customers_name(world):
+    world["model"].append({"language": "hinglish", "items": [DOLO], "address": ADDRESS, "action": "chat", "reply": "Apna naam bhej dijiye?"})
+    assert "*YES*" in intake.handle(CH, STORE, PHONE, "text", ADDRESS)

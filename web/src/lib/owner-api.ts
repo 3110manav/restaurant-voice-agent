@@ -12,6 +12,8 @@ export interface OwnerRestaurant {
   agent_name: string;
   accent_color: string | null;
   status: "draft" | "live";
+  /** "restaurant", "pharmacy" or "kirana": a pharmacy gets the prescription review screen. */
+  business_type?: string | null;
   /** "hq": a Sarthi HQ admin looking at a client's restaurant, read-only. */
   role?: "owner" | "manager" | "staff" | "hq";
   // Table QR pilot (supabase/migrations/003_table_pilot.sql); absent until that migration runs.
@@ -629,3 +631,91 @@ export const fetchCallDetail = (restaurantId: string, callId: string) =>
 
 export const fetchCallPhone = (restaurantId: string, callId: string) =>
   ownerFetch<{ phone: string }>(`restaurants/${restaurantId}/calls/${callId}/phone`).then((r) => r.phone);
+
+// ------------------------------------------------------ pharmacy review (WhatsApp orders) --
+
+export interface RxItem {
+  name: string;
+  strength?: string;
+  form?: string;
+  quantity: number;
+  /** False when the customer didn't say how many: the pharmacist should check. */
+  quantity_given?: boolean;
+  unit?: string;
+  note?: string;
+}
+
+export interface RxMedia {
+  index: number;
+  kind: "image" | "document" | "audio";
+  mime: string | null;
+  at: string | null;
+  /** What the vision model read from a photo. */
+  read: {
+    kind: string;
+    legible: boolean;
+    medicines: { name: string; strength: string; form: string; quantity: number | null; confidence: string }[];
+    patient_name?: string;
+    doctor_name?: string;
+  } | null;
+  transcript: string | null;
+  caption: string | null;
+}
+
+export interface RxOrder {
+  id: string;
+  short_code: string | null;
+  status: "pending_review" | "confirmed" | "rejected" | "out_for_delivery" | "delivered" | string;
+  items: RxItem[];
+  total: number | null;
+  created_at: string;
+  customer_name: string | null;
+  caller_phone: string | null;
+  address: string | null;
+  language: string | null;
+  eta: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  media: RxMedia[];
+}
+
+export const listRxOrders = (restaurantId: string) =>
+  ownerFetch<{ orders: RxOrder[]; eta_choices: string[] }>(`restaurants/${restaurantId}/pharmacy/orders`);
+
+export const approveRxOrder = (
+  restaurantId: string,
+  orderId: string,
+  body: { eta: string; total: number | null; note: string | null; items: RxItem[] }
+) =>
+  ownerFetch<{ order: RxOrder; customer_told: boolean }>(`restaurants/${restaurantId}/pharmacy/orders/${orderId}/approve`, {
+    method: "POST",
+    body,
+  });
+
+export const rejectRxOrder = (restaurantId: string, orderId: string, reason: string) =>
+  ownerFetch<{ order: RxOrder; customer_told: boolean }>(`restaurants/${restaurantId}/pharmacy/orders/${orderId}/reject`, {
+    method: "POST",
+    body: { reason },
+  });
+
+export const markRxOrder = (restaurantId: string, orderId: string, status: "out_for_delivery" | "delivered") =>
+  ownerFetch<{ order: RxOrder; customer_told: boolean }>(`restaurants/${restaurantId}/pharmacy/orders/${orderId}/status`, {
+    method: "POST",
+    body: { status },
+  });
+
+/** A prescription photo or PDF, as an object URL for <img> / a link (the request needs the owner's token). */
+export async function fetchRxMedia(restaurantId: string, orderId: string, index: number): Promise<string> {
+  const { data } = await getSupabase().auth.getSession();
+  const token = data.session?.access_token;
+  if (!token) throw new AuthRequiredError("Log in to continue");
+  const res = await fetch(`/api/owner/restaurants/${restaurantId}/pharmacy/orders/${orderId}/media/${index}`, {
+    headers: { authorization: `Bearer ${token}` },
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    throw new Error(typeof body.detail === "string" ? body.detail : `Couldn't load the file (${res.status})`);
+  }
+  return URL.createObjectURL(await res.blob());
+}

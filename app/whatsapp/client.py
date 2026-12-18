@@ -109,6 +109,29 @@ def send_template(
     return _deliver(channel, to, "template", payload, f"[{name}] " + " | ".join(clean_param(p, 80) for p in params), order_id)
 
 
+MAX_MEDIA_BYTES = 16 * 1024 * 1024  # WhatsApp's own limit for audio and video; images are 5 MB
+
+
+def download_media(channel: Channel, media_id: str) -> tuple[bytes, str]:
+    """The bytes and MIME type of a photo, document or voice note a customer sent. Two calls: the media id gives a
+    short-lived URL, and that URL (which also needs the token) gives the file. Raises WhatsAppError."""
+    token = token_for(channel)
+    if not token:
+        raise WhatsAppError(f"no access token in {channel.token_env}")
+    headers = {"Authorization": f"Bearer {token}"}
+    meta = _client().get(f"{GRAPH}/{graph_version()}/{media_id}", headers=headers)
+    if meta.status_code >= 400:
+        raise WhatsAppError(f"media {media_id}: {meta.status_code} {meta.text[:200]}")
+    info = meta.json()
+    if int(info.get("file_size") or 0) > MAX_MEDIA_BYTES:
+        raise WhatsAppError(f"media {media_id} is too large")
+    response = _client().get(info["url"], headers=headers, timeout=30.0)
+    if response.status_code >= 400:
+        raise WhatsAppError(f"media {media_id} download: {response.status_code}")
+    mime = (info.get("mime_type") or response.headers.get("content-type") or "application/octet-stream").split(";")[0]
+    return response.content, mime.strip()
+
+
 def send_image_by_id(channel: Channel, to: str, media_id: str, caption: str, order_id: str | None = None) -> str | None:
     """Pass on a photo that arrived in a webhook, by its media id (no download needed)."""
     payload = {"type": "image", "image": {"id": media_id, "caption": caption[:1000]}}

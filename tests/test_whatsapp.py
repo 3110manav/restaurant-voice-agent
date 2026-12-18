@@ -237,7 +237,7 @@ def test_with_no_app_secret_events_are_refused_unless_testing_is_switched_on(app
 def chat(monkeypatch):
     out = {"replies": [], "texts": [], "statuses": []}
     monkeypatch.setattr(channels, "channel_by_phone_number_id", lambda pid: CH if pid == "PNID1" else None)
-    monkeypatch.setattr(webhook.repository, "get_restaurant", lambda rid: STORE)
+    monkeypatch.setattr(webhook.repository, "get_restaurant", lambda rid: {**STORE, "business_type": "kirana"})  # pharmacies go to app/pharmacy
     monkeypatch.setattr(channels, "log_message", lambda *a, **k: True)
     monkeypatch.setattr(client, "send_text", lambda ch, to, body, oid=None: out["texts"].append((to, body)))
     monkeypatch.setattr(inbound, "reply_to_text", lambda store, phone, text: out["replies"].append((phone, text)) or "agent says hi")
@@ -260,7 +260,7 @@ def test_a_message_for_an_unknown_number_is_ignored(chat):
 def test_a_retried_message_is_handled_once(monkeypatch):
     handled, seen = [], set()
     monkeypatch.setattr(channels, "channel_by_phone_number_id", lambda pid: CH)
-    monkeypatch.setattr(webhook.repository, "get_restaurant", lambda rid: STORE)
+    monkeypatch.setattr(webhook.repository, "get_restaurant", lambda rid: {**STORE, "business_type": "kirana"})  # pharmacies go to app/pharmacy
     monkeypatch.setattr(channels, "log_message", lambda *a, wa_message_id=None, **k: wa_message_id not in seen and not seen.add(wa_message_id))
     monkeypatch.setattr(client, "send_text", lambda *a, **k: None)
     monkeypatch.setattr(inbound, "reply_to_text", lambda store, phone, text: handled.append(text) or "ok")

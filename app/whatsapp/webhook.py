@@ -24,6 +24,7 @@ from app.menu import repository
 from app.phone import actions as phone_actions
 from app.phone import repository as phone_repository
 from app.phone import whatsapp as phone_whatsapp
+from app.pharmacy import intake as pharmacy_intake
 from app.whatsapp import concierge, channels, client, inbound
 
 logger = logging.getLogger("sarthi.whatsapp")
@@ -111,11 +112,22 @@ def process_message(phone_number_id: str | None, message: dict) -> None:
     kind = message.get("type", "text")
     if kind == "interactive":
         return  # a button tap: handled above, with the phone-ordering stores
-    media_id = (message.get(kind) or {}).get("id") if kind in ("image", "document") else None
+    media_id = (message.get(kind) or {}).get("id") if kind in ("image", "document", "audio") else None
     text = (message.get("text") or {}).get("body", "") if kind == "text" else (message.get(kind) or {}).get("caption", "")
     logged = f"media:{media_id}|{text}" if media_id else text
     if not channels.log_message(channel, store["id"], "in", phone, kind, logged, "received", wa_message_id=message.get("id")):
         return  # Meta retried a message we already handled
+
+    if store.get("business_type") == "pharmacy":
+        # Pharmacy: the agent writes the order down and the pharmacist approves it on the dashboard (app/pharmacy).
+        command = inbound.parse_command(text) if kind == "text" else None
+        if command and phone in channel.staff():
+            reply = inbound.staff_command(channel, store, phone, command)
+        else:
+            reply = pharmacy_intake.handle(channel, store, phone, kind, text, media_id)
+        if reply:
+            client.send_text(channel, phone, reply)
+        return
 
     if kind == "text":
         command = inbound.parse_command(text)
