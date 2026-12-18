@@ -8,7 +8,13 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { AuthRequiredError, fetchAgentSettings, saveAgentSettings, type AgentSettings } from "@/lib/owner-api";
+import {
+  AuthRequiredError,
+  fetchAgentSettings,
+  saveAgentSettings,
+  type AgentSettings,
+  type DiscountMode,
+} from "@/lib/owner-api";
 
 const EXAMPLE = `- Pasta comes in penne or spaghetti: always ask which, and put it in the dish's note.
 - Every dish marked Jain-friendly can be made Jain: no onion, garlic or potato.
@@ -138,7 +144,7 @@ function RuleBook({
 
 const label = "text-xs font-medium tracking-wide text-muted-foreground uppercase";
 
-type Saving = "alert" | "team" | "upi" | "cod" | "updates";
+type Saving = "alert" | "team" | "upi" | "cod" | "updates" | "discount";
 
 function WhatsAppNumbers({
   restaurantId,
@@ -158,6 +164,8 @@ function WhatsAppNumbers({
   const [message, setMessage] = useState<{ on: Saving; text: string } | null>(null);
   const cod = calls?.cod_available !== false;
   const orderUpdates = calls?.order_updates_whatsapp === true;
+  const discountMode: DiscountMode = calls?.discount_mode ?? "off";
+  const [discountPct, setDiscountPct] = useState(String(calls?.discount_percent || 10));
 
   async function save(
     on: Saving,
@@ -168,6 +176,8 @@ function WhatsAppNumbers({
       upi_payee_name?: string;
       cod_available?: boolean;
       order_updates_whatsapp?: boolean;
+      discount_mode?: DiscountMode;
+      discount_percent?: number;
     }
   ) {
     setSaving(on);
@@ -182,7 +192,13 @@ function WhatsAppNumbers({
       setMessage({
         on,
         text:
-          on === "alert"
+          on === "discount"
+            ? next.calls?.discount_mode === "always"
+              ? `Saved. Every phone order now gets ${next.calls?.discount_percent}% off the food.`
+              : next.calls?.discount_mode === "on_ask"
+                ? `Saved. Guests who ask about an offer get ${next.calls?.discount_percent}% off the food.`
+                : "Discount off."
+          : on === "alert"
             ? "Saved. Alerts go to this number."
             : on === "team"
               ? next.calls?.team_whatsapp
@@ -391,6 +407,65 @@ function WhatsAppNumbers({
             <span className="text-xs text-muted-foreground">Save a UPI ID above to let guests pay first.</span>
           )}
           {message?.on === "cod" && <span className="text-xs">{message.text}</span>}
+        </div>
+        <div className="flex flex-col gap-2">
+          <span className={label}>Discount on phone orders</span>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {(
+              [
+                ["off", "No discount", "Guests pay the menu price."],
+                ["always", "Every phone order", "Arjun tells first-time guests it's for their first order, and regulars it's for them."],
+                ["on_ask", "Only if the guest asks", "Given when a guest asks about an offer or discount."],
+              ] as const
+            ).map(([value, title, hint]) => (
+              <button
+                key={value}
+                type="button"
+                disabled={!calls || saving !== null}
+                aria-pressed={discountMode === value}
+                onClick={() => {
+                  const pct = Number(discountPct);
+                  if (discountMode === value) return;
+                  void save("discount", value === "off" ? { discount_mode: "off" } : { discount_mode: value, discount_percent: pct });
+                }}
+                className={`rounded-xl border px-3 py-2.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                  discountMode === value ? "border-foreground bg-foreground/[0.04]" : "hover:bg-muted/60"
+                }`}
+              >
+                <span className="font-medium">{title}</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">{hint}</span>
+              </button>
+            ))}
+          </div>
+          <form
+            className="flex items-center gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save("discount", { discount_percent: Number(discountPct) });
+            }}
+          >
+            <Input
+              type="number"
+              min={1}
+              max={50}
+              step={0.5}
+              value={discountPct}
+              onChange={(e) => setDiscountPct(e.target.value)}
+              disabled={!calls || saving !== null}
+              className="w-24"
+              aria-label="Discount percentage"
+            />
+            <span className="text-muted-foreground">% off the food</span>
+            {discountMode !== "off" && (
+              <Button type="submit" size="sm" variant="outline" disabled={saving !== null}>
+                {saving === "discount" ? "Saving…" : "Save %"}
+              </Button>
+            )}
+          </form>
+          <span className="text-xs text-muted-foreground">
+            Worked out on the bill, so the total Arjun reads out, the WhatsApp bill and your POS all match.
+          </span>
+          {message?.on === "discount" && <span className="text-xs">{message.text}</span>}
         </div>
         <div className="flex flex-col gap-1">
           <span className={label}>Bills are sent from</span>

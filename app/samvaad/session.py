@@ -257,6 +257,7 @@ class SamvaadSession:
         self.order.collect_contact = True  # name and the bill's number in one question, so one read-back is enough
         self.order.tools(self.cart)  # binds the cart: the order and the tools share one list
         self.returning = self._recognise()
+        self.order.returning_guest = self.returning is not None  # how the discount is said (migration 029)
         if self.restore:
             self._restore()
         self._tools = {
@@ -1137,6 +1138,16 @@ class SamvaadSession:
         """When the guest was read the order this turn (a yes is only counted a few seconds after it)."""
         if self.order.read_back is not None and self.order.read_back_turn == self.order.turn:
             self.read_back_at = time.monotonic()
+
+    def apply_offer(self, language: str | None = None) -> dict:
+        """The guest asked about an offer or discount: the restaurant's phone discount, if it has one (migration 029)."""
+        self._turn(language)
+        gate = self._gate()
+        if gate:
+            return gate
+        result = self.order.apply_offer()
+        self._mark_read_back()
+        return self._reply(result)
 
     def add_special_request(self, request: str, language: str | None = None) -> dict:
         self._turn(language)

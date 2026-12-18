@@ -84,6 +84,11 @@ def _cart_changes(before: list[dict], after: list[dict]) -> tuple[str, str] | No
     return ", ".join(hi), ", ".join(en)
 
 
+def _pct(value: float) -> str:
+    """10.0 -> "10", 12.5 -> "12.5"."""
+    return f"{value:g}"
+
+
 def pay_link(token: str) -> str | None:
     base = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
     return f"{base}/pay/{token}" if base else None
@@ -157,6 +162,69 @@ class PhoneOrder:
         # The live menu (LiveMenu or StoreCatalog), so stock is checked again before the order is read back and before
         # it is placed: a dish the kitchen switched off mid-call never reaches the POS (QA TC-06-05). None skips it.
         self.menu = None
+        # The restaurant's phone discount (migration 029). "on_ask" applies only once the guest asked about an offer
+        # (apply_offer); returning_guest picks how it is said: "your first order" or "for our regulars".
+        self.offer_claimed = False
+        self.returning_guest = False
+        self.offer_heard = False  # the guest has heard why they get the discount
+
+    # ------------------------------------------------------------- discount --
+
+    @property
+    def discount_percent(self) -> float:
+        """The percentage off the food this order gets now (0 for none)."""
+        mode = self.store.get("discount_mode") or "off"
+        try:
+            pct = float(self.store.get("discount_percent") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+        if pct <= 0 or mode == "off" or (mode == "on_ask" and not self.offer_claimed):
+            return 0.0
+        return min(pct, 50.0)
+
+    def _discount(self) -> dict | None:
+        """The order-level discount as the POS takes it, or None."""
+        pct = self.discount_percent
+        return {"type": "P", "value": pct, "title": f"{_pct(pct)}% off on phone order"} if pct else None
+
+    def _offer_words(self) -> tuple[str, str]:
+        """The discount, said so it feels made for this guest: a first order, or a regular's thank-you."""
+        pct = _pct(self.discount_percent)
+        if self.returning_guest:
+            return (f"आप हमारे regular customer हैं, इसलिए आपको {pct}% की ख़ास छूट मिल रही है।",
+                    f"Since you're one of our regulars, you get a special {pct}% off.")
+        if self.store.get("discount_mode") == "on_ask":
+            return (f"आपके लिए {pct}% की ख़ास छूट लगा दी है।", f"I've added a special {pct}% off for you.")
+        return (f"आपका पहला ऑर्डर है, इसलिए आपको {pct}% की ख़ास छूट मिल रही है।",
+                f"Since this is your first order with us, you get a special {pct}% off.")
+
+    def apply_offer(self) -> str:
+        """The guest asked about an offer or discount. Applies the restaurant's phone discount if it has one."""
+        mode = self.store.get("discount_mode") or "off"
+        try:
+            pct = float(self.store.get("discount_percent") or 0)
+        except (TypeError, ValueError):
+            pct = 0.0
+        if mode == "off" or pct <= 0:
+            self._say("अभी फ़ोन ऑर्डर पर कोई ऑफ़र नहीं चल रहा।", "There's no offer on phone orders right now.")
+            return f"NO OFFER: this restaurant has no discount. Say exactly this to the guest: {self.spoken}"
+        if self.order_id:
+            self._say("यह ऑर्डर पक्का हो चुका है, ऑफ़र अगले ऑर्डर पर मिलेगा।",
+                      "This order is already placed, so the offer will apply on your next order.")
+            return f"Order already placed: the offer can't be added. Say exactly this to the guest: {self.spoken}"
+        already = self.discount_percent > 0
+        self.offer_claimed = True
+        hi, en = self._offer_words()
+        if self.read_back is not None:
+            self.read_back = None  # the guest heard a total without it: they hear the new one
+            result = self.prepare_read_back()
+            if already:
+                return result
+            return f"Offer applied: {_pct(pct)}% off the food. {result}"
+        self._say(f"{hi} बिल में अपने आप लग जाएगी।" if not already else hi,
+                  f"{en} It will be on your bill." if not already else en)
+        return (f"Offer applied: {_pct(pct)}% off the food, worked out in the total. Never work out the amount yourself. "
+                f"Say exactly this to the guest: {self.spoken} Then carry on with the order.")
 
     @property
     def takes_upi(self) -> bool:
@@ -301,8 +369,16 @@ class PhoneOrder:
                 and self.read_back_details == self._details() and self.read_back_words is not None)
 
     def _bill(self) -> dict | None:
-        """GST and charges as the restaurant's POS will bill them, if it is live on one (else None)."""
-        return pos_bill.for_cart(self.restaurant_id, self.cart, self.order_type)
+        """GST, charges and the discount as the restaurant's POS will bill them, if it is live on one. Not on a POS: a
+        plain bill when there is a discount (so it is shown on the bill), else None."""
+        discount = self._discount()
+        bill = pos_bill.for_cart(self.restaurant_id, self.cart, self.order_type, discount)
+        if bill is not None or not discount or not self.cart:
+            return bill
+        food = sum(line["price"] * line["quantity"] for line in self.cart)
+        off = round(food * discount["value"] / 100, 2)
+        return {"core": round(food - off, 2), "discount": off, "tax": 0, "packing": 0, "delivery": 0, "service": 0,
+                "total": round(food - off, 2)}
 
     def _total(self) -> float:
         bill = self._bill()
@@ -368,8 +444,8 @@ class PhoneOrder:
         """The order in words (Hindi, English) and its total, worked out here so it's never restated wrongly."""
         p = self._pieces()
         return (
-            f"आपका ऑर्डर: {p['items']}। {p['total_hi']}। {p['where_hi']}।{p['extra_hi']}",
-            f"Your order: {p['items']}. {p['total_en']}. {p['where_en']}.{p['extra_en']}",
+            f"आपका ऑर्डर: {p['items']}। {p['offer_hi']}{p['total_hi']}। {p['where_hi']}।{p['extra_hi']}",
+            f"Your order: {p['items']}. {p['offer_en']}{p['total_en']}. {p['where_en']}.{p['extra_en']}",
             p["total"],
         )
 
@@ -387,19 +463,27 @@ class PhoneOrder:
         total = round(bill["total"]) if bill else round(self._total())
         extra_hi = f" विशेष अनुरोध: {self.special_text()}।" if self.special_requests else ""
         extra_en = f" Special request: {self.special_text()}." if self.special_requests else ""
+        pct = self.discount_percent
+        off_hi, off_en = (f"{_pct(pct)}% छूट के बाद ", f" after {_pct(pct)}% off") if pct else ("", "")
         if bill and bill["tax"]:  # GST said out loud, so the bill on WhatsApp holds no surprise
             gst = round(bill["tax"])
-            total_hi, total_en = f"GST {gst} रुपये मिलाकर कुल {total} रुपये", f"Total {total} rupees including {gst} rupees GST"
+            total_hi = f"{off_hi}GST {gst} रुपये मिलाकर कुल {total} रुपये"
+            total_en = f"Total {total} rupees{off_en}, including {gst} rupees GST"
         else:
-            total_hi, total_en = f"कुल {total} रुपये", f"Total {total} rupees"
+            total_hi, total_en = f"{off_hi}कुल {total} रुपये", f"Total {total} rupees{off_en}"
+        # The discount is said once, the way that fits this guest; later read-backs only say "after 10% off".
+        offer_hi, offer_en = (f"{w} " for w in self._offer_words()) if pct and not self.offer_heard else ("", "")
         return {"items": items, "total": total, "total_hi": total_hi, "total_en": total_en, "where_hi": where_hi,
-                "where_en": where_en, "extra_hi": extra_hi, "extra_en": extra_en}
+                "where_en": where_en, "extra_hi": extra_hi, "extra_en": extra_en, "offer_hi": offer_hi,
+                "offer_en": offer_en}
 
     def _heard_before(self) -> bool:
         return self.heard_cart is not None
 
     def _remember_heard(self) -> None:
-        self._heard_before_this = (self.heard_cart, self.heard_where, self.heard_number, self.heard_requests)
+        self._heard_before_this = (self.heard_cart, self.heard_where, self.heard_number, self.heard_requests,
+                                   self.offer_heard)
+        self.offer_heard = self.offer_heard or self.discount_percent > 0
         self.heard_cart = copy.deepcopy(self.cart)
         self.heard_where = (self.order_type, self.address)
         self.heard_number = self.whatsapp
@@ -409,7 +493,8 @@ class PhoneOrder:
         """The read-back just prepared was not said (a dessert question went first): the guest hasn't heard it."""
         self.read_back, self.spoken = None, None
         if getattr(self, "_heard_before_this", None) is not None:
-            self.heard_cart, self.heard_where, self.heard_number, self.heard_requests = self._heard_before_this
+            (self.heard_cart, self.heard_where, self.heard_number, self.heard_requests,
+             self.offer_heard) = self._heard_before_this
             self._heard_before_this = None
 
     def _changed_read_back(self, ask_hi: str, ask_en: str) -> tuple[str, str]:
@@ -431,6 +516,9 @@ class PhoneOrder:
         if self.special_text() != self.heard_requests and self.special_requests:
             hi.append(p["extra_hi"].strip().rstrip("।"))
             en.append(p["extra_en"].strip().rstrip("."))
+        if p["offer_hi"]:  # an offer the guest asked for after hearing the order
+            hi.append(p["offer_hi"].strip().rstrip("।"))
+            en.append(p["offer_en"].strip().rstrip("."))
         hi.append(f"अब {p['total_hi']}" if hi else p["total_hi"])
         en.append(f"Now {p['total_en'][0].lower()}{p['total_en'][1:]}" if en else p["total_en"])
         return "। ".join(hi) + f"। {ask_hi}", ". ".join(en) + f". {ask_en}"
@@ -548,6 +636,7 @@ class PhoneOrder:
         self.heard_cart = self.heard_where = self.heard_number = self.heard_requests = None
         self.special_requests = []
         self.total_unconfirmed = False
+        self.offer_heard = False
         self.spoken = None
         return ref
 
@@ -593,7 +682,8 @@ class PhoneOrder:
             "persona": self.persona,
             "items": copy.deepcopy(self.cart),
             "total": self._total(),
-            "bill": self._bill(),  # GST and charges, for the messages below; not a column
+            "bill": self._bill(),  # GST, charges and discount, for the messages below; not a column
+            "pos_discount": self._discount(),  # not a column: saved in pos_meta right after
             "restaurant_id": self.restaurant_id,
             "store_id": self.store["id"],
             "call_id": self.call_id,
@@ -656,7 +746,10 @@ class PhoneOrder:
         self.order_id = order["id"]
         self.payment_ref = order["payment_ref"]
         try:  # not in place_phone_order's columns: saved right after it
-            repository.set_order_fields(order["id"], {"payment_mode": order["payment_mode"]})
+            fields = {"payment_mode": order["payment_mode"]}
+            if order.get("pos_discount"):  # sent to the POS with the order (pos_orders reads pos_meta.discount)
+                fields["pos_meta"] = {"discount": order["pos_discount"]}
+            repository.set_order_fields(order["id"], fields)
         except Exception:
             logger.exception("couldn't record the payment mode of order %s", order["id"])
         outbox.flush_in_background()

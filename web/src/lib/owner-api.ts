@@ -524,9 +524,14 @@ export type AgentSettings = {
     cod_available?: boolean;
     /** New orders on the alert number's WhatsApp too. Off by default: every order is on the dashboard. */
     order_updates_whatsapp?: boolean;
+    /** Discount on phone orders: off, on every order, or only when the guest asks about an offer. */
+    discount_mode?: DiscountMode;
+    discount_percent?: number;
   } | null;
   whatsapp_sender: { own_number: boolean; number: string | null };
 };
+
+export type DiscountMode = "off" | "always" | "on_ask";
 
 export const fetchAgentSettings = (restaurantId: string) =>
   ownerFetch<AgentSettings>(`restaurants/${restaurantId}/agent`);
@@ -541,6 +546,8 @@ export const saveAgentSettings = (
     upi_payee_name?: string;
     cod_available?: boolean;
     order_updates_whatsapp?: boolean;
+    discount_mode?: DiscountMode;
+    discount_percent?: number;
   }
 ) =>
   ownerFetch<AgentSettings>(`restaurants/${restaurantId}/agent`, { method: "PUT", body: patch });

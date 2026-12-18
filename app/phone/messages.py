@@ -56,7 +56,8 @@ def _money(amount: float) -> str:
 def _totals(order: dict) -> str:
     """Total, with the food, GST and charges above it when the restaurant's POS bills them."""
     bill = order.get("bill")
-    if not bill or not (bill.get("tax") or bill.get("packing") or bill.get("delivery") or bill.get("service")):
+    if not bill or not (bill.get("tax") or bill.get("discount") or bill.get("packing") or bill.get("delivery")
+                        or bill.get("service")):
         return f"*Total: {_money(float(order['total']))}*"
     lines = [f"Food: {_money(bill['core'] + bill.get('discount', 0))}"]
     if bill.get("discount"):
