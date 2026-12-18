@@ -51,4 +51,4 @@ async function relay(request: Request, { params }: { params: Promise<{ path: str
   }
 }
 
-export { relay as GET, relay as POST, relay as PATCH, relay as DELETE };
+export { relay as GET, relay as POST, relay as PUT, relay as PATCH, relay as DELETE };
