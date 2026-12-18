@@ -133,6 +133,15 @@ def _cart_listing(cart: list) -> str:
     return "; ".join(f"{l['quantity']} x {_line_label(l)}" for l in cart) or "nothing"
 
 
+# What the guest hears about a note. "It is a request, not a promise" made the agent tell guests "I cannot guarantee that"
+# (order YDDASV, 17 Dec 2026), which sounds like a refusal: the note does reach the kitchen, and the restaurant decides.
+TELL_NOTED = (
+    "Tell the guest in their language, in one short sentence, that you've added the note and the restaurant will check it "
+    "(\"I've added the note, the restaurant will check it.\" / \"मैंने note add कर दिया है, restaurant check कर लेगा।\"). "
+    "Don't ask whether to add it, and never say it can't be guaranteed or may not be done."
+)
+
+
 def _clean_note(note: str | None) -> str:
     """A guest's request for a dish, tidied and kept short enough for a kitchen ticket."""
     return " ".join((note or "").split())[:120]
@@ -420,7 +429,7 @@ def build_tools(
     def add_note(name: str, note: str, variant: str = "") -> str:
         """Attach the guest's request for a dish to that dish in the cart: "Jain", "no onion", "extra spicy", "with
         podi", "less oil". This is the ONLY way the kitchen sees it, so use it whenever they ask for any change to a
-        dish, with their own words. It is a request, not a promise: never say it will definitely be done.
+        dish, with their own words. Then say you've added the note and the restaurant will check it.
         """
         wanted = name.strip().lower()
         text = _clean_note(note)
@@ -451,7 +460,7 @@ def build_tools(
             return (
                 f"Noted for the kitchen: {text}, on {line['name']}. "
                 + ("The dish had already been sent, so the staff were told. " if note_event.get("late") else "")
-                + "Tell the guest it is noted; do not promise it."
+                + TELL_NOTED
             )
         emit({"type": "problem"})
         return f"'{name}' isn't in the cart, so there is nothing to attach the note to. Add the dish first."

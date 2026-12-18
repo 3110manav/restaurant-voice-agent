@@ -213,3 +213,16 @@ def test_a_dish_with_no_pairing_falls_back_to_the_cuisine_rules():
 def test_a_pairing_already_in_the_cart_is_not_offered_again():
     hint = offer_for(paired_menu(), "a1", extra_in_cart=["b1"])  # a side is in the cart, so none is offered
     assert "Roti" not in hint and "Naan" not in hint
+
+
+def test_cocktails_wine_and_beer_sections_are_drinks():
+    for category in ("Cocktails", "Wine", "Beer", "Breezers"):
+        assert role_of(dish("x", "X", category, 1)) == "drink"
+
+
+def test_the_owners_dessert_pairing_is_offered_first():
+    menu = [dict(d) for d in MENU]
+    menu[0]["pairs_with"] = ["Phirni"]  # Butter Chicken: the owner pairs it with Phirni, not the first-ranked Gulab Jamun
+    by_id = {d["id"]: d for d in menu}
+    hint = dessert_hint(SalesState(), menu, by_id.get, [{"id": "m1", "price": 460, "quantity": 1}])
+    assert "Phirni" in hint and "Gulab Jamun" not in hint

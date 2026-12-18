@@ -34,6 +34,8 @@ export interface MenuVariant {
   price: number;
 }
 
+export type OrderRole = "food" | "side" | "drink" | "dessert";
+
 export interface MenuItem {
   id: string;
   name: string;
@@ -64,6 +66,10 @@ export interface MenuItem {
   promo_note?: string;
   image_url?: string | null;
   knowledge_status?: "missing" | "ai_draft" | "approved";
+  /** "Goes well with": other dishes on the menu, best first. The waiter suggests sides, drinks and desserts from it. */
+  pairs_with?: string[];
+  /** food / side / drink / dessert as the owner set it; null means worked out from the menu section. */
+  order_role?: OrderRole | null;
   /** Set when the dish comes from the restaurant's POS: name, price, sizes and stock change there, not here. */
   pos_item_id?: string | null;
 }

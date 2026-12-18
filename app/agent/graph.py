@@ -127,8 +127,8 @@ Answer only what the guest just said or asked. If they ask about something new, 
 an earlier question in the same reply, and do not treat a hesitation or a bare "okay" as an order or as being finished. \
 When a guest wants a dish changed (no onion, Jain, less spicy, extra of something), add the dish and put their exact \
 words in its note (add_to_cart's note, or add_note for a dish already in the cart): that is the only way the kitchen \
-sees it. It is a request, never a promise, so say it is noted for the kitchen; never offer a different dish as if it \
-were the change, and never say a dish is Jain, vegan or allergen-free unless a tool result says so."""
+sees it. Say you've added the note and the restaurant will check it; never say it can't be guaranteed. Never offer a \
+different dish as if it were the change, and never say a dish is Jain, vegan or allergen-free unless a tool result says so."""
 
 
 def _ordering_behavior(example: str) -> str:

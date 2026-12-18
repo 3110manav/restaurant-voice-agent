@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from app.agent.promotions import Promotions, rotation
 
 # Whole words only: "lassi" must not match inside "Classic Veg Pizzas".
-_DRINK = re.compile(r"\b(drink|beverage|juice|shake|lassi|coffee|tea|mocktail|soda|cooler)s?\b", re.I)
+_DRINK = re.compile(r"\b(drink|beverage|juice|shake|lassi|coffee|tea|mocktail|soda|cooler|cocktail|wine|beer|breezer)s?\b", re.I)
 _DESSERT = re.compile(r"\b(dessert|sweet)s?\b", re.I)
 _SIDE = re.compile(r"\b(bread|side|raita|rice|salad)s?\b", re.I)
 _COOLING = re.compile(r"\b(lassi|chaas|buttermilk|raita|cooler|cold|chilled|iced|mint|shake|lemon)s?\b", re.I)
@@ -285,7 +285,9 @@ def dessert_offer(state: SalesState, menu: list[dict], menu_by_id, cart: list[di
     if any(role_of(d) == "dessert" for d in in_cart) or not any(role_of(d) in ("food", "side") for d in in_cart):
         return None
     veg_only = all(d.get("veg") for d in in_cart)
-    desserts = _ranked(menu, "dessert", {d["id"] for d in in_cart}, veg_only, False, 2)
+    ids = {d["id"] for d in in_cart}
+    main = [d for d in in_cart if role_of(d) == "food"]  # the owner's pairings first, as for drinks and sides
+    desserts = _curated(main, menu, "dessert", ids, veg_only, 2) or _ranked(menu, "dessert", ids, veg_only, False, 2)
     if not desserts:
         return None
     state.offered.add("dessert")

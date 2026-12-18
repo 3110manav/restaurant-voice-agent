@@ -20,7 +20,7 @@ from datetime import datetime, timedelta, timezone
 import contextvars
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app import agent_config, call_log, db, hq, owner_board, support, team, transcripts
 from app.menu import repository, service
@@ -128,6 +128,10 @@ class DishIn(BaseModel):
     ingredients: list[str] | None = None
     allergens: list[str] | None = None
     tags: list[str] | None = None
+    # "Goes well with": other dishes on this menu, best first. The waiter suggests from them (app/agent/salesflow.py).
+    pairs_with: list[str] | None = None
+    # food / side / drink / dessert; null works it out from the menu section.
+    order_role: str | None = None
     variants: list[VariantIn] | None = None
     pos_item_id: str | None = None
     sort_order: int | None = None
@@ -145,7 +149,8 @@ class RestaurantPatch(BaseModel):
     name: str | None = None
     cuisine: str | None = None
     tagline: str | None = None
-    agent_name: str | None = None
+    # No agent_name: every restaurant's agent is Arjun for now. Phone calls read the phone store's name
+    # (app/samvaad/session.py), not this one, so a rename here would show in the dashboard but never on a call.
     accent_color: str | None = None
     status: str | None = None
     logo_url: str | None = None
@@ -353,6 +358,29 @@ def create_dish(restaurant_id: str, body: DishIn, user_id: str = Depends(current
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+class DishFlagsIn(BaseModel):
+    id: str
+    is_bestseller: bool | None = None
+    is_new: bool | None = None
+    sold_on_calls: bool | None = None
+    is_available: bool | None = None
+
+
+class DishFlagsBatchIn(BaseModel):
+    changes: list[DishFlagsIn] = Field(max_length=service.MAX_BULK_DISHES)
+
+
+@router.patch("/restaurants/{restaurant_id}/dishes")
+def update_dish_flags(restaurant_id: str, body: DishFlagsBatchIn, user_id: str = Depends(current_user_id)) -> dict:
+    """The menu page's Bestseller / New / Available switches for many dishes in one save (one request, not one per
+    tick). All or nothing: see service.set_dish_flags."""
+    restaurant = _restaurant_for(user_id, restaurant_id, editor=True)
+    try:
+        return service.set_dish_flags(restaurant, [c.model_dump(exclude_none=True) for c in body.changes])
+    except service.MenuValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 # What the restaurant's POS owns on a dish it sent: changed in the POS, mirrored here on the next sync or webhook.
 POS_OWNED_FIELDS = {"name", "price", "variants", "is_available", "category", "pos_item_id"}
 
@@ -457,6 +485,7 @@ def calls_board(restaurant_id: str, user_id: str = Depends(current_user_id)) -> 
 class AgentSettingsIn(BaseModel):
     rules: str | None = None
     alert_whatsapp: str | None = None
+    team_whatsapp: str | None = None  # given to guests who ask for the restaurant team; "" clears it
     upi_id: str | None = None
     upi_payee_name: str | None = None
     cod_available: bool | None = None
@@ -477,7 +506,7 @@ def save_agent_settings(restaurant_id: str, body: AgentSettingsIn, user_id: str 
         return agent_config.update(
             restaurant, rules=body.rules, alert_whatsapp=body.alert_whatsapp,
             upi_id=body.upi_id, upi_payee_name=body.upi_payee_name, cod_available=body.cod_available,
-            order_updates_whatsapp=body.order_updates_whatsapp,
+            order_updates_whatsapp=body.order_updates_whatsapp, team_whatsapp=body.team_whatsapp,
         )
     except agent_config.ConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

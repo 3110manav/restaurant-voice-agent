@@ -1,13 +1,13 @@
 "use client";
 
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Pencil, Plus, RefreshCw, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
 import { DishSheet } from "@/components/owner/dish-sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { MenuItem } from "@/lib/api";
-import { deleteDish, saveDish, type OwnerMenu } from "@/lib/owner-api";
+import { deleteDish, saveDishFlags, type DishFlags, type OwnerMenu } from "@/lib/owner-api";
 import { cn, formatPrice } from "@/lib/utils";
 
 function priceLabel(dish: MenuItem): string {
@@ -16,6 +16,18 @@ function priceLabel(dish: MenuItem): string {
 }
 
 const STORY_BADGE: Record<string, string> = { approved: "Story ✓", ai_draft: "Story: draft", missing: "No story" };
+
+type Flag = keyof DishFlags;
+
+/** A switch as saved: "Available" is sold_on_calls for a POS dish (its stock is the POS's), is_available otherwise. */
+function saved(dish: MenuItem, flag: Flag): boolean {
+  if (flag === "is_bestseller") return Boolean(dish.is_bestseller);
+  if (flag === "is_new") return Boolean(dish.is_new);
+  if (flag === "sold_on_calls") return dish.sold_on_calls !== false;
+  return dish.is_available !== false;
+}
+
+const availableFlag = (dish: MenuItem): Flag => (dish.pos_item_id ? "sold_on_calls" : "is_available");
 
 export function MenuEditor({
   menu,
@@ -37,7 +49,9 @@ export function MenuEditor({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const [busySection, setBusySection] = useState<string | null>(null);
+  // Ticks not saved yet, per dish: one Save sends them all in one request (saveDishFlags).
+  const [pending, setPending] = useState<Record<string, DishFlags>>({});
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!notice) return;
@@ -53,6 +67,63 @@ export function MenuEditor({
       .filter((g) => g.items.length > 0);
   }, [categories, dishes, filter]);
 
+  // Only ticks that still differ from the saved menu (the page refreshes every 15 seconds, so one may have landed).
+  const changes = useMemo(() => {
+    const byId = new Map(dishes.map((d) => [d.id, d]));
+    return Object.entries(pending).flatMap(([id, flags]) => {
+      const dish = byId.get(id);
+      if (!dish) return [];
+      const diff = Object.fromEntries(
+        (Object.entries(flags) as [Flag, boolean][]).filter(([flag, value]) => value !== saved(dish, flag))
+      ) as DishFlags;
+      return Object.keys(diff).length ? [{ id, ...diff }] : [];
+    });
+  }, [dishes, pending]);
+  const dirty = new Set(changes.map((c) => c.id));
+
+  // Leaving the page with unsaved ticks asks first.
+  useEffect(() => {
+    if (!changes.length) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [changes.length]);
+
+  const value = (dish: MenuItem, flag: Flag) => pending[dish.id]?.[flag] ?? saved(dish, flag);
+
+  function tick(items: MenuItem[], flag: Flag | ((d: MenuItem) => Flag), to: boolean | null) {
+    setNotice(null);
+    setPending((p) => {
+      const next = { ...p };
+      for (const dish of items) {
+        const key = typeof flag === "function" ? flag(dish) : flag;
+        const target = to ?? !(p[dish.id]?.[key] ?? saved(dish, key)); // from the latest ticks, not this render's
+        const flags = { ...next[dish.id] };
+        if (target === saved(dish, key)) delete flags[key];
+        else flags[key] = target;
+        if (Object.keys(flags).length) next[dish.id] = flags;
+        else delete next[dish.id];
+      }
+      return next;
+    });
+  }
+
+  async function saveAll() {
+    if (!changes.length) return;
+    setError(null);
+    setSaving(true);
+    try {
+      const { updated } = await saveDishFlags(restaurant.id, changes);
+      setPending({});
+      setNotice(`Saved ${updated} ${updated === 1 ? "dish" : "dishes"}. ${restaurant.agent_name} uses the changes right away.`);
+      await onChanged();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   const withStory = dishes.filter((d) => d.long_description).length;
   const unavailable = dishes.filter((d) => d.is_available === false).length;
   const offCalls = dishes.filter((d) => d.pos_item_id && d.sold_on_calls === false).length;
@@ -63,56 +134,6 @@ export function MenuEditor({
     setEditing(dish);
     setSheetKey((k) => k + 1); // fresh form per dish
     setSheetOpen(true);
-  }
-
-  async function toggleAvailable(dish: MenuItem) {
-    setError(null);
-    try {
-      await saveDish(restaurant.id, dish.id, { is_available: dish.is_available === false });
-      await onChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-
-  /** A POS dish's "Available" switch: Petpooja sends the whole offline menu, and the owner switches off what isn't
-   * sold on calls (sizzlers, dine-in platters). Stock still comes from the POS. */
-  async function toggleOnCalls(dish: MenuItem) {
-    setError(null);
-    try {
-      await saveDish(restaurant.id, dish.id, { sold_on_calls: dish.sold_on_calls === false });
-      await onChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  }
-
-  /** Every POS dish of one section on or off for calls at once ("Sizzlers" off). */
-  async function setSectionOnCalls(category: string, items: MenuItem[], on: boolean) {
-    const change = items.filter((d) => d.pos_item_id && (d.sold_on_calls !== false) !== on);
-    if (!change.length) return;
-    setError(null);
-    setBusySection(category);
-    try {
-      for (const dish of change) await saveDish(restaurant.id, dish.id, { sold_on_calls: on });
-      setNotice(`${change.length} ${category} ${change.length === 1 ? "dish is" : "dishes are"} now ${on ? "available" : "unavailable"} on calls.`);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusySection(null);
-      await onChanged();
-    }
-  }
-
-  /** Marks or unmarks a dish for the waiter to push (see the "Suggestions" switches in Settings). */
-  async function toggleFlag(dish: MenuItem, flag: "is_bestseller" | "is_new") {
-    setError(null);
-    try {
-      await saveDish(restaurant.id, dish.id, { [flag]: !dish[flag] });
-      await onChanged();
-    } catch (err) {
-      setError((err as Error).message);
-    }
   }
 
   async function remove(dish: MenuItem) {
@@ -181,18 +202,18 @@ export function MenuEditor({
                 <Button
                   size="xs"
                   variant="ghost"
-                  disabled={busySection !== null || items.every((d) => !d.pos_item_id || d.sold_on_calls !== false)}
-                  onClick={() => setSectionOnCalls(category, items, true)}
+                  disabled={saving || items.every((d) => !d.pos_item_id || value(d, "sold_on_calls"))}
+                  onClick={() => tick(items.filter((d) => d.pos_item_id), "sold_on_calls", true)}
                 >
                   All available
                 </Button>
                 <Button
                   size="xs"
                   variant="ghost"
-                  disabled={busySection !== null || items.every((d) => !d.pos_item_id || d.sold_on_calls === false)}
-                  onClick={() => setSectionOnCalls(category, items, false)}
+                  disabled={saving || items.every((d) => !d.pos_item_id || !value(d, "sold_on_calls"))}
+                  onClick={() => tick(items.filter((d) => d.pos_item_id), "sold_on_calls", false)}
                 >
-                  {busySection === category ? "Saving…" : "All unavailable"}
+                  All unavailable
                 </Button>
               </div>
             )}
@@ -201,7 +222,11 @@ export function MenuEditor({
             {items.map((dish) => (
               <div
                 key={dish.id}
-                className={cn("flex flex-wrap items-center gap-3 px-3 py-2", dish.is_available === false && "opacity-60")}
+                className={cn(
+                  "flex flex-wrap items-center gap-3 border-l-2 border-l-transparent px-3 py-2",
+                  !value(dish, availableFlag(dish)) && "opacity-60",
+                  dirty.has(dish.id) && "border-l-amber-500 bg-amber-500/5"
+                )}
               >
                 <span
                   className={cn("size-2.5 shrink-0 rounded-full", dish.veg ? "bg-emerald-600" : "bg-red-600")}
@@ -217,9 +242,9 @@ export function MenuEditor({
                 <label className="flex items-center gap-1.5 text-xs">
                   <input
                     type="checkbox"
-                    disabled={readOnly}
-                    checked={Boolean(dish.is_bestseller)}
-                    onChange={() => toggleFlag(dish, "is_bestseller")}
+                    disabled={readOnly || saving}
+                    checked={value(dish, "is_bestseller")}
+                    onChange={() => tick([dish], "is_bestseller", null)}
                     aria-label={`${dish.name} bestseller`}
                   />
                   Bestseller
@@ -227,9 +252,9 @@ export function MenuEditor({
                 <label className="flex items-center gap-1.5 text-xs">
                   <input
                     type="checkbox"
-                    disabled={readOnly}
-                    checked={Boolean(dish.is_new)}
-                    onChange={() => toggleFlag(dish, "is_new")}
+                    disabled={readOnly || saving}
+                    checked={value(dish, "is_new")}
+                    onChange={() => tick([dish], "is_new", null)}
                     aria-label={`${dish.name} new`}
                   />
                   New
@@ -251,9 +276,9 @@ export function MenuEditor({
                     >
                       <input
                         type="checkbox"
-                        disabled={readOnly || busySection !== null}
-                        checked={dish.sold_on_calls !== false}
-                        onChange={() => toggleOnCalls(dish)}
+                        disabled={readOnly || saving}
+                        checked={value(dish, "sold_on_calls")}
+                        onChange={() => tick([dish], "sold_on_calls", null)}
                         aria-label={`${dish.name} available on calls`}
                       />
                       Available
@@ -263,9 +288,9 @@ export function MenuEditor({
                   <label className="flex items-center gap-1.5 text-xs">
                     <input
                       type="checkbox"
-                      disabled={readOnly}
-                      checked={dish.is_available !== false}
-                      onChange={() => toggleAvailable(dish)}
+                      disabled={readOnly || saving}
+                      checked={value(dish, "is_available")}
+                      onChange={() => tick([dish], "is_available", null)}
                       aria-label={`${dish.name} available`}
                     />
                     Available
@@ -288,6 +313,25 @@ export function MenuEditor({
       ))}
       {grouped.length === 0 && <p className="text-sm text-muted-foreground">No dishes match.</p>}
 
+      {!readOnly && changes.length > 0 && (
+        <div className="sticky bottom-3 z-10 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background/95 px-4 py-3 shadow-lg backdrop-blur">
+          <p className="text-sm">
+            <span className="font-medium">
+              {changes.length} {changes.length === 1 ? "dish" : "dishes"} changed
+            </span>{" "}
+            <span className="text-muted-foreground">· not saved yet</span>
+          </p>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" disabled={saving} onClick={() => setPending({})}>
+              <Undo2 className="size-3.5" /> Discard
+            </Button>
+            <Button size="sm" disabled={saving} onClick={saveAll}>
+              {saving ? "Saving…" : "Save changes"}
+            </Button>
+          </div>
+        </div>
+      )}
+
       <DishSheet
         key={sheetKey}
         open={sheetOpen}
@@ -295,6 +339,7 @@ export function MenuEditor({
         restaurant={restaurant}
         dish={editing}
         categories={categories}
+        menu={dishes}
         onSaved={(message) => {
           setNotice(message);
           void onChanged();

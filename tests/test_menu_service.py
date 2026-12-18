@@ -58,6 +58,15 @@ class FakeDb:
         self.dishes.pop(did, None)
         self.hashes.pop(did, None)
 
+    def dish_names(self, rid):
+        return [{"id": i, "name": d["name"], "pos_item_id": d.get("pos_item_id")} for i, d in self.dishes.items()]
+
+    def update_dishes(self, rid, ids, fields):
+        self.writes = getattr(self, "writes", []) + [(sorted(ids), {k: v for k, v in fields.items() if k != "updated_at"})]
+        for i in ids:
+            self.dishes[i].update(fields)
+        return len(ids)
+
     def load_menu_rows(self, rid):
         return list(self.categories), [self._nested(d) for d in self.dishes.values()]
 
@@ -79,7 +88,7 @@ def env(monkeypatch):
     db = FakeDb()
     for name in (
         "list_categories create_category insert_dish update_dish get_dish replace_variants find_dish_id_by_name "
-        "delete_dish load_menu_rows embedding_hashes upsert_embeddings bump_menu_version"
+        "delete_dish dish_names update_dishes load_menu_rows embedding_hashes upsert_embeddings bump_menu_version"
     ).split():
         monkeypatch.setattr(repository, name, getattr(db, name))
     calls = []
@@ -203,3 +212,93 @@ def test_validation_rejects_bad_dishes(payload, message):
 def test_partial_update_validation_only_checks_what_was_sent():
     assert service.validate_dish({"is_available": False}, partial=True) == {"is_available": False}
     assert service.validate_dish({"sold_on_calls": False}, partial=True) == {"sold_on_calls": False}
+
+
+# ------------------------------------------------------------ goes well with --
+
+
+def test_pairings_are_saved_as_the_menu_spells_them_in_the_owners_order(env):
+    db, _, _ = env
+    service.save_dish(RESTAURANT, None, new_dish(name="Garlic Bread", category="Sides"))
+    service.save_dish(RESTAURANT, None, new_dish(name="Cold Coffee", category="Drinks"))
+    main = service.save_dish(RESTAURANT, None, new_dish())["dish"]
+    result = service.save_dish(
+        RESTAURANT, main["id"], {"pairs_with": ["cold coffee", " Garlic Bread ", "COLD COFFEE", "paneer tikka"]}
+    )
+    # Exact menu spelling, owner's order kept, repeats and the dish itself dropped.
+    assert result["dish"]["pairs_with"] == ["Cold Coffee", "Garlic Bread"]
+
+
+def test_a_pairing_that_is_not_on_the_menu_is_refused(env):
+    db, _, _ = env
+    main = service.save_dish(RESTAURANT, None, new_dish())["dish"]
+    with pytest.raises(service.MenuValidationError, match="isn't on your menu"):
+        service.save_dish(RESTAURANT, main["id"], {"pairs_with": ["Truffle Fries"]})
+    assert db.dishes[main["id"]].get("pairs_with") in (None, [])
+
+
+def test_pairings_can_be_cleared_and_are_capped(env, monkeypatch):
+    db, _, _ = env
+    for i in range(service.MAX_PAIRS + 1):
+        service.save_dish(RESTAURANT, None, new_dish(name=f"Side {i}", category="Sides"))
+    main = service.save_dish(RESTAURANT, None, new_dish())["dish"]
+    with pytest.raises(service.MenuValidationError, match="at most"):
+        service.save_dish(RESTAURANT, main["id"], {"pairs_with": [f"Side {i}" for i in range(service.MAX_PAIRS + 1)]})
+    service.save_dish(RESTAURANT, main["id"], {"pairs_with": ["Side 1"]})
+    assert service.save_dish(RESTAURANT, main["id"], {"pairs_with": []})["dish"]["pairs_with"] == []
+
+
+def test_the_owner_sets_or_clears_a_dishs_role(env):
+    db, _, _ = env
+    main = service.save_dish(RESTAURANT, None, new_dish())["dish"]
+    assert service.save_dish(RESTAURANT, main["id"], {"order_role": "side"})["dish"]["order_role"] == "side"
+    assert service.save_dish(RESTAURANT, main["id"], {"order_role": None})["dish"]["order_role"] is None
+    with pytest.raises(service.MenuValidationError, match="order role"):
+        service.save_dish(RESTAURANT, main["id"], {"order_role": "starter"})
+
+
+# ------------------------------------------------------------- bulk switches --
+
+
+def _three(env):
+    db, calls, _ = env
+    ids = [service.save_dish(RESTAURANT, None, new_dish(name=n))["dish"]["id"] for n in ("A", "B", "C")]
+    calls.clear()
+    return db, calls, ids
+
+
+def test_bulk_switches_write_once_per_group_and_publish_once(env):
+    db, calls, ids = _three(env)
+    version = db.version
+    a, b, c = ids
+    result = service.set_dish_flags(RESTAURANT, [
+        {"id": a, "is_bestseller": True}, {"id": b, "is_bestseller": True}, {"id": c, "is_new": True, "is_available": False},
+    ])
+    assert result == {"updated": 3}
+    assert sorted(db.writes) == [([a, b], {"is_bestseller": True}), ([c], {"is_available": False, "is_new": True})]
+    assert db.version == version + 1  # one menu refresh for the whole save
+    assert calls == []  # switches aren't search text: nothing re-embedded
+    assert db.dishes[c]["is_available"] is False and db.dishes[a]["is_bestseller"] is True
+
+
+def test_bulk_switches_refuse_the_whole_save_for_an_unknown_dish(env):
+    db, _, ids = _three(env)
+    with pytest.raises(service.MenuValidationError, match="isn't on your menu"):
+        service.set_dish_flags(RESTAURANT, [{"id": ids[0], "is_new": True}, {"id": "gone", "is_new": True}])
+    assert not getattr(db, "writes", []) and not db.dishes[ids[0]].get("is_new")
+
+
+def test_bulk_switches_leave_pos_stock_to_the_pos(env):
+    db, _, ids = _three(env)
+    db.dishes[ids[0]]["pos_item_id"] = "123"
+    with pytest.raises(service.MenuValidationError, match="comes from your POS"):
+        service.set_dish_flags(RESTAURANT, [{"id": ids[0], "is_available": False}])
+    service.set_dish_flags(RESTAURANT, [{"id": ids[0], "sold_on_calls": False}])  # its "on calls" switch is fine
+    assert db.dishes[ids[0]]["sold_on_calls"] is False
+
+
+def test_bulk_switches_with_nothing_to_change_write_nothing(env):
+    db, _, ids = _three(env)
+    version = db.version
+    assert service.set_dish_flags(RESTAURANT, [{"id": ids[0]}]) == {"updated": 0}
+    assert db.version == version

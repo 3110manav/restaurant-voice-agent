@@ -110,7 +110,6 @@ export function SettingsTab({
     name: restaurant.name,
     cuisine: restaurant.cuisine ?? "",
     tagline: restaurant.tagline ?? "",
-    agent_name: restaurant.agent_name,
     accent_color: restaurant.accent_color ?? "#b45309",
   });
   const [saving, setSaving] = useState(false);
@@ -171,19 +170,15 @@ export function SettingsTab({
       <Card>
         <CardHeader>
           <CardTitle>Restaurant details</CardTitle>
-          <CardDescription>Shown to guests, and used by your waiter when it introduces itself.</CardDescription>
+          <CardDescription>
+            Shown to guests, and used by {restaurant.agent_name} when introducing your restaurant.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={save} className="flex flex-col gap-3">
             <Input required placeholder="Name" value={form.name} onChange={(e) => set("name", e.target.value)} />
             <Input placeholder="Cuisine" value={form.cuisine} onChange={(e) => set("cuisine", e.target.value)} />
             <Input placeholder="Tagline" value={form.tagline} onChange={(e) => set("tagline", e.target.value)} />
-            <Input
-              required
-              placeholder="Waiter's name"
-              value={form.agent_name}
-              onChange={(e) => set("agent_name", e.target.value)}
-            />
             <label className="flex items-center gap-3 text-sm">
               Brand colour
               <input
