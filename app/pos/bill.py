@@ -34,8 +34,10 @@ def _context(integration: dict) -> dict:
     return ctx
 
 
-def for_cart(restaurant_id: str | None, cart: list[dict], order_type: str | None) -> dict | None:
-    """{"core", "discount", "tax", "packing", "delivery", "service", "total"} or None."""
+def for_cart(restaurant_id: str | None, cart: list[dict], order_type: str | None,
+             discount: dict | None = None) -> dict | None:
+    """{"core", "discount", "tax", "packing", "delivery", "service", "total"} or None. `discount` is an order-level
+    {"type": "P"|"F", "value", "title"?}, worked out exactly as the POS will (GST on the discounted price)."""
     if not cart:
         return None
     try:
@@ -47,6 +49,7 @@ def for_cart(restaurant_id: str | None, cart: list[dict], order_type: str | None
             "order_type": order_type if order_type in ("delivery", "pickup") else "pickup",
             "address": "-",
             "pos_client_order_id": "bill",
+            "pos_discount": discount,
         }
         _, summary = order_payload.build(order, _context(integration), _NoCreds, "")
         return summary

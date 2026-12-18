@@ -18,6 +18,20 @@ How we work:
 
 ---
 
+## v006 · 2026-12-19 · Discount on phone orders (by Manav)
+File: [v006_2026-12-19.md](v006_2026-12-19.md) · Samvaad version: _fill in after Commit_
+
+**Why:** restaurants want a discount on phone orders: always on (Fusion Kitchen, 10%), or only when the guest asks.
+A line in the house rules couldn't do it: the total, read-back and bill come from code.
+
+**Backend (run migration 029 first):** `phone_stores.discount_mode` (off / always / on_ask) and `discount_percent`,
+set on the dashboard. The read-back, the order's total, the WhatsApp bill and the Petpooja order all carry it. The
+read-back says it once, as "your first order" or "for our regulars".
+
+**Tools:** new `apply_offer` (only needed for "on_ask"). **Instructions:** one edit + an OFFERS paragraph.
+
+---
+
 ## v005 · 2026-12-17 · "Say two" reaches the restaurant team (by Rutvij)
 File: [v005_2026-12-17.md](v005_2026-12-17.md) · Samvaad version: _fill in after Commit_
 
