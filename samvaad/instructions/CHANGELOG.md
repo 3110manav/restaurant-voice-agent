@@ -18,6 +18,18 @@ How we work:
 
 ---
 
+## v007 · 2026-12-19 · No "one / two": the agent works out why the guest called (by Manav)
+File: [v007_2026-12-19.md](v007_2026-12-19.md) · Samvaad version: _fill in after Commit_
+
+**Why:** the "say one, say two" choice was an extra turn before every order. The agent now tells an order from
+anything else on its own; anything else becomes a service request (ticket + the owner's WhatsApp), as
+`request_callback` with `type` empty already does. Also follows the PR that makes the menu the only judge of what
+sells: a refused Jain request ("NOT DONE") is never said as "note added", and recommendations lead with bestsellers.
+
+**Greeting:** "How can I help you today?". **Instructions:** THE FIRST CHOICE replaced, five small edits. **Tools:** none.
+
+---
+
 ## v006 · 2026-12-19 · Discount on phone orders (by Manav)
 File: [v006_2026-12-19.md](v006_2026-12-19.md) · Samvaad version: _fill in after Commit_
 
