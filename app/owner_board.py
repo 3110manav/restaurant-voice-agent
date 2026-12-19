@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from app.customers.phone import normalize_phone
 from app.db import retry_read
 from app.menu.repository import _c
+from app.phone import kitchen
 from app.phone.messages import english
 
 ORDER_LIMIT = 100
@@ -107,6 +108,7 @@ def build(restaurant: dict) -> dict:
             customer=_who(customers.get(o.get("customer_id")), o.get("customer_phone") or o.get("caller_phone"),
                           o.get("phone_verified"), seen.get(key, 0) if key else 0),
             requests=by_order.get(o["id"], []),
+            next_steps=kitchen.allowed(o),  # the kitchen's buttons, for a restaurant without a POS
             call=({"id": call["id"], "outcome": call.get("outcome"), "started_at": call.get("started_at"),
                    "ended_at": call.get("ended_at")}
                   if call else None),

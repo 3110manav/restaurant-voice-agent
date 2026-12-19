@@ -98,7 +98,7 @@ function HqTable({ rows }: { rows: HqRestaurant[] }) {
       <header className="flex items-center justify-between gap-2 border-b border-line px-5 py-4">
         <div>
           <h2 className="text-sm font-bold">Sarthi HQ · all clients</h2>
-          <p className="text-xs text-ink-muted">Today, India time. Open any restaurant to see its dashboard (read-only).</p>
+          <p className="text-xs text-ink-muted">Today, India time. Open any restaurant to see and manage its dashboard.</p>
         </div>
       </header>
       <div className="overflow-x-auto">

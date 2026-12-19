@@ -6,6 +6,7 @@ import { usePolling } from "@/components/owner/activity-tabs";
 import { CallTranscript, callLength } from "@/components/owner/call-transcript";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -13,11 +14,13 @@ import type { CartLine } from "@/lib/api";
 import {
   fetchCallDetail,
   fetchCallsBoard,
+  moveOrder,
   retryPosOrder,
   type BoardCustomer,
   type BoardOrder,
   type CallsBoard,
   type FunnelDay,
+  type KitchenStep,
   type TranscriptLine,
 } from "@/lib/owner-api";
 import { formatPrice, formatRequestType, formatTime } from "@/lib/utils";
@@ -178,6 +181,137 @@ function PosStatus({ order, restaurantId }: { order: BoardOrder; restaurantId?: 
   );
 }
 
+const PREP_MINUTES = [15, 20, 30, 45, 60];
+
+/**
+ * The kitchen's steps for a restaurant without a POS: accept with a time, food ready, out for delivery, delivered,
+ * or cancel. Each step sends the guest the same WhatsApp a POS restaurant's guest gets (app/phone/kitchen.py).
+ */
+function KitchenSteps({ order, restaurantId }: { order: BoardOrder; restaurantId?: string }) {
+  const [current, setCurrent] = useState<BoardOrder>(order);
+  const [form, setForm] = useState<"accept" | "dispatch" | "cancel" | null>(null);
+  const [rider, setRider] = useState({ name: "", phone: "" });
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  // The board polls: a newer step from the server wins over what this row last saw.
+  const shown = (order.pos_meta?.history?.length ?? 0) >= (current.pos_meta?.history?.length ?? 0) ? order : current;
+  const steps = shown.next_steps ?? [];
+  const managed = !shown.pos_relay_state || shown.pos_relay_state === "skipped";
+  if (!managed || (!shown.pos_status && steps.length === 0)) return null;
+
+  const pickup = shown.fulfilment === "pickup";
+  const label = (step: string | null | undefined) =>
+    step === "food_ready" && pickup ? "Ready for pickup" : step === "delivered" && pickup ? "Picked up" : POS_STATUS[step ?? "placed"];
+
+  async function take(step: KitchenStep, extra: Record<string, unknown> = {}) {
+    if (!restaurantId) return;
+    setBusy(true);
+    setNote(null);
+    try {
+      const { order: moved } = await moveOrder(restaurantId, shown.id, { step, ...extra });
+      setCurrent({ ...shown, ...moved });
+      setForm(null);
+    } catch (err) {
+      setNote((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const prep = shown.pos_meta?.minimum_prep_time;
+  const tone =
+    shown.pos_status === "cancelled"
+      ? "text-destructive"
+      : shown.pos_status
+        ? "text-emerald-600 dark:text-emerald-400"
+        : "text-muted-foreground";
+  return (
+    <div className="mt-1 flex flex-col gap-1 rounded-md border px-2 py-1 text-xs">
+      <span>
+        <span className="font-medium">Kitchen:</span> <span className={tone}>{label(shown.pos_status)}</span>
+      </span>
+      {prep && shown.pos_status === "accepted" ? <span className="text-muted-foreground">Ready in ~{prep} min</span> : null}
+      {shown.pos_meta?.rider_name && <span className="text-muted-foreground">Rider: {shown.pos_meta.rider_name}</span>}
+      {shown.pos_meta?.cancel_reason && shown.pos_status === "cancelled" && (
+        <span className="text-muted-foreground">{shown.pos_meta.cancel_reason}</span>
+      )}
+      {restaurantId && steps.length > 0 && form === null && (
+        <div className="flex flex-wrap gap-1">
+          {steps.includes("accepted") && (
+            <Button size="sm" className="h-6 text-xs" disabled={busy} onClick={() => setForm("accept")}>
+              Accept
+            </Button>
+          )}
+          {steps.includes("food_ready") && (
+            <Button size="sm" variant="outline" className="h-6 text-xs" disabled={busy} onClick={() => take("food_ready")}>
+              {label("food_ready")}
+            </Button>
+          )}
+          {steps.includes("dispatched") && (
+            <Button size="sm" variant="outline" className="h-6 text-xs" disabled={busy} onClick={() => setForm("dispatch")}>
+              Out for delivery
+            </Button>
+          )}
+          {steps.includes("delivered") && (
+            <Button size="sm" variant="outline" className="h-6 text-xs" disabled={busy} onClick={() => take("delivered")}>
+              {label("delivered")}
+            </Button>
+          )}
+          {steps.includes("cancelled") && (
+            <Button size="sm" variant="ghost" className="h-6 text-xs text-destructive" disabled={busy} onClick={() => setForm("cancel")}>
+              Cancel
+            </Button>
+          )}
+        </div>
+      )}
+      {form === "accept" && (
+        <div className="flex flex-col gap-1">
+          <span className="text-muted-foreground">Ready in how long? The guest is told on WhatsApp.</span>
+          <div className="flex flex-wrap gap-1">
+            {PREP_MINUTES.map((m) => (
+              <Button key={m} size="sm" variant="outline" className="h-6 text-xs" disabled={busy}
+                onClick={() => take("accepted", { prep_minutes: m })}>
+                {m} min
+              </Button>
+            ))}
+            <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => setForm(null)}>Back</Button>
+          </div>
+        </div>
+      )}
+      {form === "dispatch" && (
+        <div className="flex flex-col gap-1">
+          <Input className="h-7 text-xs" placeholder="Rider name (optional)" value={rider.name}
+            onChange={(e) => setRider({ ...rider, name: e.target.value })} />
+          <Input className="h-7 text-xs" placeholder="Rider phone (optional)" value={rider.phone}
+            onChange={(e) => setRider({ ...rider, phone: e.target.value })} />
+          <div className="flex gap-1">
+            <Button size="sm" className="h-6 text-xs" disabled={busy}
+              onClick={() => take("dispatched", { rider_name: rider.name, rider_phone: rider.phone })}>
+              Send out
+            </Button>
+            <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => setForm(null)}>Back</Button>
+          </div>
+        </div>
+      )}
+      {form === "cancel" && (
+        <div className="flex flex-col gap-1">
+          <Input className="h-7 text-xs" placeholder="Why? The guest reads this" value={reason}
+            onChange={(e) => setReason(e.target.value)} />
+          <div className="flex gap-1">
+            <Button size="sm" variant="destructive" className="h-6 text-xs" disabled={busy || !reason.trim()}
+              onClick={() => take("cancelled", { reason })}>
+              Cancel order
+            </Button>
+            <Button size="sm" variant="ghost" className="h-6 text-xs" onClick={() => setForm(null)}>Back</Button>
+          </div>
+        </div>
+      )}
+      {note && <span className="text-destructive">{note}</span>}
+    </div>
+  );
+}
+
 const CALL_OUTCOME: Record<string, string> = {
   ordered: "Ordered",
   callback: "Asked for a call back",
@@ -225,16 +359,16 @@ export function CallsBoardView({
       {error && <p className="text-sm text-destructive">{error}</p>}
       {data && <Summary funnel={data.funnel} />}
       <div className="rounded-lg border bg-background">
-        <Table>
+        <Table className="min-w-[1080px] table-fixed [&_td]:whitespace-normal [&_td]:break-words">
           <TableHeader>
             <TableRow>
-              <TableHead>Time</TableHead>
-              <TableHead>Customer</TableHead>
+              <TableHead className="w-24">Time</TableHead>
+              <TableHead className="w-40">Customer</TableHead>
               <TableHead>Order</TableHead>
-              <TableHead>Special requests</TableHead>
-              <TableHead>Delivery</TableHead>
-              <TableHead className="text-right">Total</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead className="w-40">Special requests</TableHead>
+              <TableHead className="w-52">Delivery</TableHead>
+              <TableHead className="w-24 text-right">Total</TableHead>
+              <TableHead className="w-60">Status</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -260,7 +394,7 @@ export function CallsBoardView({
                   <TableCell>
                     <Requests order={o} />
                   </TableCell>
-                  <TableCell className="max-w-56 text-sm">
+                  <TableCell className="text-sm">
                     <Badge variant="outline" className="capitalize">
                       {o.fulfilment === "dine_in" ? "Dine in" : (o.fulfilment ?? "—")}
                     </Badge>
@@ -278,6 +412,7 @@ export function CallsBoardView({
                         <span className="text-xs text-muted-foreground capitalize">{o.payment_status}</span>
                       )}
                       <PosStatus order={o} restaurantId={restaurantId} />
+                      <KitchenSteps key={`${o.id}:${o.pos_status ?? ""}`} order={o} restaurantId={restaurantId} />
                       {o.call?.outcome && (
                         <span className="text-xs text-muted-foreground">Call: {CALL_OUTCOME[o.call.outcome] ?? o.call.outcome}</span>
                       )}
@@ -346,15 +481,15 @@ export function DroppedCartsView({ data, error }: { data: CallsBoard | null; err
         {data && ` ${waiting.length} still within the window to win back, worth ${formatPrice(waiting.reduce((t, c) => t + c.total, 0))}.`}
       </p>
       <div className="rounded-lg border bg-background">
-        <Table>
+        <Table className="min-w-[900px] table-fixed [&_td]:whitespace-normal [&_td]:break-words">
           <TableHeader>
             <TableRow>
-              <TableHead>Last active</TableHead>
-              <TableHead>Customer</TableHead>
+              <TableHead className="w-28">Last active</TableHead>
+              <TableHead className="w-40">Customer</TableHead>
               <TableHead>Left in the cart</TableHead>
-              <TableHead>Delivery</TableHead>
-              <TableHead className="text-right">Value</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead className="w-52">Delivery</TableHead>
+              <TableHead className="w-24 text-right">Value</TableHead>
+              <TableHead className="w-48">Status</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -377,7 +512,7 @@ export function DroppedCartsView({ data, error }: { data: CallsBoard | null; err
                       <span className="mt-1 block text-xs font-medium text-amber-700 dark:text-amber-400">{c.special_requests}</span>
                     )}
                   </TableCell>
-                  <TableCell className="max-w-56 text-sm">
+                  <TableCell className="text-sm">
                     {c.fulfilment ? (
                       <Badge variant="outline" className="capitalize">
                         {c.fulfilment}

@@ -25,7 +25,7 @@ from pydantic import BaseModel, Field
 from app import agent_config, call_log, db, hq, owner_board, support, team, transcripts
 from app.menu import repository, service
 from app.menu.snapshot import menu_cache
-from app.phone import tickets
+from app.phone import kitchen, tickets
 from app.table import repository as table_repository, service as table_service
 
 logger = logging.getLogger("sarthi.owner_api")
@@ -435,6 +435,32 @@ def list_orders(restaurant_id: str, user_id: str = Depends(current_user_id)) -> 
     _restaurant_for(user_id, restaurant_id)
     # No pay-link token and no full phone number: the board below is where customers are shown, masked.
     return {"orders": [owner_board.owner_order(o) for o in repository.list_orders(restaurant_id)]}
+
+
+class OrderStepIn(BaseModel):
+    step: str  # accepted, food_ready, dispatched, delivered or cancelled (app/phone/kitchen.py)
+    prep_minutes: int | None = None  # with "accepted": how long until it is ready / delivered
+    rider_name: str = ""
+    rider_phone: str = ""
+    reason: str = ""  # with "cancelled": told to the guest
+
+
+@router.post("/restaurants/{restaurant_id}/orders/{order_id}/step")
+def order_step(restaurant_id: str, order_id: str, body: OrderStepIn, user_id: str = Depends(current_user_id)) -> dict:
+    """Move an order of a restaurant without a POS along (accept with a time, food ready, out for delivery,
+    delivered, cancel). The guest gets the same WhatsApp at each step as a POS restaurant's guest."""
+    restaurant = _restaurant_for(user_id, restaurant_id)
+    rows = (db.get_client().table("orders").select("*").eq("id", order_id).eq("restaurant_id", restaurant["id"])
+            .limit(1).execute().data)
+    if not rows:
+        raise HTTPException(status_code=404, detail="Order not found")
+    try:
+        moved = kitchen.move(rows[0], body.step, prep_minutes=body.prep_minutes, rider_name=body.rider_name,
+                             rider_phone=body.rider_phone, reason=body.reason,
+                             by="hq" if restaurant.get("role") == "hq" else (restaurant.get("role") or "owner"))
+    except kitchen.StepRefused as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return {"order": {**owner_board.owner_order(moved), "next_steps": kitchen.allowed(moved)}}
 
 
 @router.post("/restaurants/{restaurant_id}/orders/{order_id}/pos-retry")
