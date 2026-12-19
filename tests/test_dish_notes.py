@@ -22,10 +22,10 @@ def agent(monkeypatch):
 
 
 def test_a_note_given_with_the_dish_is_kept_on_its_line_and_said_back(agent):
-    agent.llm_with_tools = ScriptedLLM(tool_call("add_to_cart", {"items": [{"name": "Paneer Tikka", "note": "Jain, no onion"}]}))
-    reply = agent.send("one paneer tikka, Jain please")
-    assert agent.cart[0]["note"] == "Jain, no onion"
-    assert reply.startswith("Done, Paneer Tikka. Noted for the kitchen: Jain, no onion.")
+    agent.llm_with_tools = ScriptedLLM(tool_call("add_to_cart", {"items": [{"name": "Paneer Tikka", "note": "less spicy, no onion"}]}))
+    reply = agent.send("one paneer tikka, less spicy please")
+    assert agent.cart[0]["note"] == "less spicy, no onion"
+    assert reply.startswith("Done, Paneer Tikka. Noted for the kitchen: less spicy, no onion.")
 
 
 def test_a_note_can_be_added_to_a_dish_already_in_the_cart(agent):
@@ -38,11 +38,11 @@ def test_a_note_can_be_added_to_a_dish_already_in_the_cart(agent):
 
 
 def test_a_second_note_is_added_to_the_first_not_lost(agent):
-    agent.llm_with_tools = ScriptedLLM(tool_call("add_to_cart", {"items": [{"name": "Paneer Tikka", "note": "Jain"}]}))
-    agent.send("paneer tikka, Jain")
+    agent.llm_with_tools = ScriptedLLM(tool_call("add_to_cart", {"items": [{"name": "Paneer Tikka", "note": "less oil"}]}))
+    agent.send("paneer tikka, less oil")
     agent.llm_with_tools = ScriptedLLM(tool_call("add_note", {"name": "Paneer Tikka", "note": "with podi"}))
     agent.send("and podi on it")
-    assert agent.cart[0]["note"] == "Jain; with podi"
+    assert agent.cart[0]["note"] == "less oil; with podi"
 
 
 def test_a_note_for_a_dish_that_is_not_in_the_cart_is_not_silently_invented(agent):
@@ -96,12 +96,13 @@ def test_on_a_menu_that_tags_jain_dishes_only_those_take_a_jain_note_and_they_ar
     menu = [CHICKEN, NACHOS, PASTA]
     assert jain_refusal(NACHOS, "make it jain", menu) is None
     refusal = jain_refusal(PASTA, "jain please", menu)
-    assert "doesn't make it Jain" in refusal and "Over Laden Nachos" in refusal
+    assert "isn't marked Jain on the menu" in refusal and "Over Laden Nachos" in refusal
 
 
-def test_a_veg_dish_on_a_menu_without_jain_tags_is_left_to_the_restaurant():
-    assert jain_refusal(PASTA, "Jain", [PASTA]) is None
-    assert jain_refusal(CHICKEN, "no onion", [CHICKEN]) is None
+def test_the_menu_is_final_a_dish_not_marked_jain_is_a_plain_no_even_if_no_dish_is_marked():
+    refusal = jain_refusal(PASTA, "Jain", [PASTA])
+    assert refusal.startswith("NOT DONE") and "Never add a note" in refusal
+    assert jain_refusal(CHICKEN, "no onion", [CHICKEN]) is None  # not a diet: an ordinary note
 
 
 class JainStore:
@@ -144,12 +145,13 @@ def test_an_allergen_on_the_dish_rules_a_diet_out_whatever_its_tags():
 def test_only_dishes_tagged_for_a_diet_take_it_once_the_restaurant_tags_any():
     assert diets.refusal(TIRAMISU, "eggless", DESSERTS) is None
     refusal = diets.refusal(NOIR, "eggless hai na? eggless chahiye", DESSERTS)
-    assert "doesn't make it eggless" in refusal and "Tiramisu" in refusal
+    assert "isn't marked eggless" in refusal and "Tiramisu" in refusal
     assert "contains egg" in diets.refusal(OMELETTE, "without egg", DESSERTS)
 
 
-def test_a_diet_nobody_tagged_is_left_to_the_restaurant_unless_the_dish_rules_it_out():
-    assert diets.refusal(NOIR, "nut free", DESSERTS) is None  # no allergen, no nut-free tags anywhere: a note
+def test_an_allergy_is_answered_from_the_dish_and_a_diet_nobody_marked_is_a_no():
+    assert "contains" in diets.refusal(TIRAMISU, "I have a gluten allergy", DESSERTS)
+    assert "isn't marked nut-free" in diets.refusal(NOIR, "nut allergy hai", DESSERTS)
     assert diets.refusal(NOIR, "less sugar", DESSERTS) is None  # not a diet
 
 
@@ -164,4 +166,4 @@ def test_item_details_reads_out_what_the_dish_is_suitable_for_and_its_tags():
     tools = {t.name: t for t in build_tools([], Store())}
     tiramisu = tools["get_item_details"].invoke({"name": "Tiramisu"})
     assert "Contains: dairy, gluten" in tiramisu and "Suitable for: eggless." in tiramisu and "Tags: italian" in tiramisu
-    assert "never say it is" in tools["get_item_details"].invoke({"name": "Chocolate Noir"})
+    assert "it is none of these" in tools["get_item_details"].invoke({"name": "Chocolate Noir"})
