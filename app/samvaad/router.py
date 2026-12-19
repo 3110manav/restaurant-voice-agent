@@ -67,6 +67,9 @@ class ToolCall(BaseModel):
     quantity: int | float | str | None = None
     variant: str | None = None
     note: str | None = None  # a change to one dish: "no beans", "extra spicy"
+    # add_to_cart / add_note: a diet or allergy the guest asked for on this dish (Jain, vegan, eggless, gluten-free,
+    # dairy-free, nut-free, or "nut allergy"...). Its own field, so it can't be lost from the note: the menu decides.
+    diet: str | None = None
     customer_name: str | None = None
     request: str | None = None  # a wish about the whole order: "deliver after 8"
     items: list | str | None = None
@@ -163,7 +166,15 @@ def _items(call: ToolCall) -> list[dict]:
     if name:
         items.append({"name": name, "quantity": _quantity(call.quantity), "variant": _clean(call.variant) or "",
                       "note": _clean(call.note) or ""})
-    return items
+    return [{**i, "note": _with_diet(i["note"], call.diet)} for i in items]
+
+
+def _with_diet(note: str, diet: str | None) -> str:
+    """The note, with the diet the guest asked for when the agent sent it in its own field ("Jain")."""
+    diet = (_clean(diet) or "").strip()
+    if not diet or diet.lower() in ("none", "no", "n/a", "na", "-") or diet.lower() in (note or "").lower():
+        return note or ""
+    return f"{diet}, {note}" if note else diet
 
 
 UNASSIGNED_LINE = (
@@ -322,7 +333,8 @@ def _dispatch(tool: str, call: ToolCall, session: SamvaadSession) -> dict:
             if tool == "add_to_cart":
                 return session.add(_items(call), lang)
             if tool == "add_note":
-                return session.add_note(_clean(call.item_name) or _clean(call.name) or "", _clean(call.note) or "",
+                return session.add_note(_clean(call.item_name) or _clean(call.name) or "",
+                                        _with_diet(_clean(call.note) or "", call.diet),
                                         _clean(call.variant) or "", lang)
             if tool == "remove_from_cart":
                 name = _clean(call.item_name) or _clean(call.name) or ""
