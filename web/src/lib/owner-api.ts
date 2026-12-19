@@ -780,3 +780,26 @@ export async function fetchRxMedia(restaurantId: string, orderId: string, index:
   }
   return URL.createObjectURL(await res.blob());
 }
+
+// When each menu category is served (breakfast 7-11:30), for restaurants without a POS (app/menu/timings.py).
+export interface ServeWindow {
+  from: string;
+  to: string;
+  /** 0 = Monday … 6 = Sunday; missing = every day. */
+  days?: number[];
+}
+
+export interface CategoryTimes {
+  id: string;
+  name: string;
+  serve_times: ServeWindow[];
+}
+
+export const fetchMenuTimings = (restaurantId: string) =>
+  ownerFetch<{ categories: CategoryTimes[] }>(`restaurants/${restaurantId}/menu/timings`).then((r) => r.categories);
+
+export const saveCategoryTimes = (restaurantId: string, categoryId: string, serveTimes: ServeWindow[]) =>
+  ownerFetch<{ category: CategoryTimes }>(`restaurants/${restaurantId}/menu/categories/${categoryId}/timings`, {
+    method: "PUT",
+    body: { serve_times: serveTimes },
+  });

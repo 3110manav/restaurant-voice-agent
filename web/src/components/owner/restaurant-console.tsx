@@ -40,6 +40,7 @@ import { PharmacyReviewTab } from "@/components/owner/pharmacy-review";
 import { SarthiLogo, SarthiMark } from "@/components/brand/sarthi-mark";
 import { RestaurantTile, SarthiTopBar } from "@/components/owner/owner-chrome";
 import { CustomersTab } from "@/components/owner/customers-tab";
+import { ServingTimes } from "@/components/owner/serving-times";
 import { ReportTab, TonightTab } from "@/components/owner/pilot-tabs";
 import { SettingsTab } from "@/components/owner/settings-tab";
 import { SupportTab } from "@/components/owner/support-tab";
@@ -430,7 +431,13 @@ function Console({ id, email }: { id: string; email: string }) {
             <>
               {current.key === "pharmacy" && <PharmacyReviewTab restaurantId={restaurant.id} />}
               {current.key === "overview" && <OverviewTab restaurantId={restaurant.id} restaurantName={restaurant.name} />}
-              {current.key === "menu" && <MenuEditor menu={menu} onChanged={reload} posName={posName} />}
+              {current.key === "menu" && (
+                <div className="flex flex-col gap-4">
+                  {/* A POS restaurant's menu follows the POS's own item timings. */}
+                  {!posName && <ServingTimes restaurantId={restaurant.id} />}
+                  <MenuEditor menu={menu} onChanged={reload} posName={posName} />
+                </div>
+              )}
               {current.key === "board" && <CallsBoardTab restaurantId={restaurant.id} />}
               {current.key === "callbacks" && <SupportTab restaurantId={restaurant.id} />}
               {current.key === "calls" && <CallLogTab restaurantId={restaurant.id} />}
