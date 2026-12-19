@@ -1647,3 +1647,14 @@ def test_a_callback_without_the_contact_type_is_the_ordinary_one(api, fake):
         assert "फ़ोन आएगा" in body["say"]
     assert {m["kind"] for m in fake.tables["message_outbox"]} == {"callback_alert"}
     assert not _outbox(fake, "customer_contact")  # the guest isn't sent the owner's number
+
+
+def test_a_diet_in_its_own_field_is_checked_against_the_menu_even_with_no_note(api):
+    # A real call: "Chicken Tikka, make it Jain" went in with no note, and the agent said it had noted Jain.
+    body = tool(api, "add_to_cart", item_name="Butter Naan", quantity=1, diet="Jain")
+    assert "NOT DONE" in body["result"] and "Jain" in body["result"]
+    assert not samvaad_session.sessions.get("call-1").cart
+    later = tool(api, "add_to_cart", item_name="Butter Naan", quantity=1, diet="none")
+    assert "NOT DONE" not in later["result"]
+    noted = tool(api, "add_note", item_name="Butter Naan", note="", diet="vegan")
+    assert noted["result"].startswith("NOT DONE")
