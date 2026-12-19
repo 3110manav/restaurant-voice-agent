@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from app import erp
 from app.customers.session import CustomerSession
-from app.agent import promotions
+from app.agent import diets, promotions
 from app.agent.salesflow import SalesState, dessert_offer, first_order_offer
 from app.currency import format_price
 from app.table.service import unplaced
@@ -68,8 +68,7 @@ def _item_descriptor(item: dict, prices: bool = True) -> str:
         bits.append(f"spice: {item['spice_level']}")
     if item.get("brand"):
         bits.append(f"brand: {item['brand']}")
-    if JAIN_TAG in (item.get("tags") or []):
-        bits.append("can be made Jain")
+    bits += diets.labels(item)
     if item.get("sold_on_calls") is False:
         bits.append("not available on phone orders")
     elif item.get("is_available") is False:
@@ -144,26 +143,12 @@ TELL_NOTED = (
 )
 
 
-_JAIN = re.compile(r"\bjain\b|जैन", re.I)
-JAIN_TAG = "jain-available"
+def diet_refusal(item: dict, note: str, menu: list[dict]) -> str | None:
+    """A Jain / vegan / eggless / gluten-free... request this dish can't meet, from its own data (app/agent/diets.py)."""
+    return diets.refusal(item, note, menu)
 
 
-def jain_refusal(item: dict, note: str, menu: list[dict]) -> str | None:
-    """A Jain request the dish can't meet, as an instruction for the agent, or None. A non-veg dish is never Jain.
-    When the menu tags its Jain dishes (tag "jain-available"), only those can be made Jain; a menu with no Jain
-    tags at all leaves it to the restaurant, as a note. Before this, "make the Chicken Tikka Nachos Jain" was noted
-    for the kitchen and the guest was told the restaurant would check it."""
-    if not _JAIN.search(note or ""):
-        return None
-    tagged = [d for d in menu if JAIN_TAG in (d.get("tags") or []) and d.get("is_available", True)]
-    if item.get("veg") is not False and (not tagged or JAIN_TAG in (item.get("tags") or [])):
-        return None
-    why = "it is non-veg" if item.get("veg") is False else "the restaurant doesn't make it Jain"
-    options = ", ".join(d["name"] for d in tagged[:6])
-    offer = (f" Dishes the restaurant can make Jain: {options}. Offer one or two of these that suit what they asked for."
-             if options else " Ask what else they would like.")
-    return (f"NOT DONE: {item['name']} can't be made Jain ({why}). Never note it for the kitchen or say the restaurant "
-            f"will check: tell the guest plainly it can't be made Jain.{offer}")
+jain_refusal = diet_refusal  # the first diet this covered
 
 
 # "What do you recommend?", "kuch accha batao", "what's popular": a question about the menu as a whole, answered
@@ -173,6 +158,45 @@ _RECOMMEND = re.compile(
     r"what'?s good|kuch (accha|achha|acha)|best (dish|item|thing)\w*)\b|कुछ अच्छा|स्पेशल|फेमस|सबसे ज़्यादा", re.I)
 _NON_VEG = re.compile(r"\bnon[- ]?veg|chicken|fish|prawn|egg|नॉन", re.I)
 _VEG = re.compile(r"\bveg\b|vegetarian|शाकाहारी|वेज", re.I)
+
+
+SEARCH_SHOWN = 5
+SEARCH_POOL = 12
+# Words that ask for more, not for a kind of dish: "aur paneer options" searches paneer.
+_MORE_WORDS = {"more", "other", "others", "another", "options", "option", "else", "some", "something", "any", "please",
+               "aur", "dusra", "dusre", "doosra", "kuch", "koi", "bhi", "batao", "dikhao", "aur", "different", "the", "a",
+               "in", "with", "for", "me", "dish", "dishes", "items", "item", "have", "you", "do", "what"}
+
+
+def _search_words(query: str) -> list[str]:
+    return [w for w in re.findall(r"\w+", (query or "").lower()) if w not in _MORE_WORDS and len(w) > 2]
+
+
+def _search_key(query: str) -> str:
+    """The same search said again ("paneer", "aur paneer options") shares what was already offered."""
+    return " ".join(sorted(set(_search_words(query)))) or (query or "").strip().lower()
+
+
+def _search_pool(menu_store, query: str) -> list[dict]:
+    """Every dish a search could offer, best first: dishes whose NAME has the guest's words, then the closest by
+    meaning. A paneer search once offered three dishes by meaning and left out "Sriracha Paneer"."""
+    words = _search_words(query)
+    menu = [d for d in getattr(menu_store, "menu", None) or [] if d.get("is_available", True)]
+    named = [d for d in menu if words and all(w in d["name"].lower() for w in words)]
+    named += [d for d in menu if words and d not in named and any(w in d["name"].lower() for w in words)]
+    try:
+        close = menu_store.search(query, k=SEARCH_POOL)
+    except TypeError:
+        close = menu_store.search(query)
+    pool = []
+    for d in named + list(close or []):
+        if d.get("is_available", True) and d["name"] not in {p["name"] for p in pool}:
+            pool.append(d)
+    # Bestsellers first among equals: a pasta question hears the most-ordered pasta first.
+    head = [d for d in pool if d in named]
+    tail = [d for d in pool if d not in named]
+    best_first = lambda ds: sorted(ds, key=lambda d: "bestseller" not in (d.get("featured") or []))
+    return best_first(head) + best_first(tail)
 
 
 def _bestsellers_for(menu_store, query: str, limit: int = 5) -> list[dict]:
@@ -363,6 +387,7 @@ def build_tools(
         if events is not None:
             events.append(event)
 
+    offered: dict[str, list[str]] = {}  # search words -> dishes already offered for them in this call
     emit = note  # add_note has a parameter called `note`, which hides the function above inside it
 
     @tool
@@ -370,8 +395,11 @@ def build_tools(
         """Search the menu by description, ingredient, dietary need or mood. Use it for
         recommendations and "what do you have for..." questions.
         """
-        best = _bestsellers_for(menu_store, query)
+        key = _search_key(query)
+        seen = offered.setdefault(key, [])
+        best = [d for d in _bestsellers_for(menu_store, query) if d["name"] not in seen]
         if best:
+            seen += [d["name"] for d in best]
             lines = [f"- {d['name']} ({_item_descriptor(d, prices())}) [bestseller]: {d['description']}" for d in best]
             sections = ", ".join(getattr(menu_store, "categories", None) or [])
             return "\n".join(lines) + (
@@ -379,17 +407,26 @@ def build_tools(
                 "something else, ask what they feel like (or name a few menu sections"
                 + (f": {sections}" if sections else "") + ") and call search_menu with their words."
             )
-        matches = menu_store.search(query)
-        if not matches:
+        pool = _search_pool(menu_store, query)
+        if not pool:
             return "No matching items found."
-        # Bestsellers first among what matched: a pasta question hears the most-ordered pasta first.
-        matches = sorted(matches, key=lambda d: "bestseller" not in (d.get("featured") or []))
-        lines = []
-        for item in matches:
+        fresh = [d for d in pool if d["name"] not in seen]
+        repeat = not fresh  # asked again (more options, or a price): the same dishes, and the truth that's all
+        shown = (pool if repeat else fresh)[:SEARCH_SHOWN]
+        seen += [d["name"] for d in shown if d["name"] not in seen]
+        lines = [f"NO MORE: every dish matching \"{query}\" was already offered in this call. If the guest asked for "
+                 "other options, tell them that's all we have for that, and offer something different or ask what they "
+                 "feel like. The dishes, again:"] if repeat else []
+        for item in shown:
             line = f"- {item['name']} ({_item_descriptor(item, prices())}){promotions.label(item)}: {item['description']}"
             if _medicine_note(item):
                 line += f" [{_medicine_note(item)}]"
             lines.append(line)
+        more = len(fresh) > len(shown)
+        if not repeat:
+            lines.append("There are more matches: if the guest wants other options, call search_menu again with the same "
+                         "words." if more else "These are the last matches for this search; if the guest asks for "
+                         "more, call search_menu again and it will say so.")
         return "\n".join(lines)
 
     @tool
@@ -405,6 +442,14 @@ def build_tools(
             lines.append(f"Ingredients: {', '.join(item['ingredients'])}")
         if item.get("allergens"):
             lines.append(f"Contains: {', '.join(item['allergens'])}")
+        suits = diets.labels(item)
+        if "veg" in item:  # food only: medicines and groceries have no diets
+            lines.append(f"Suitable for: {', '.join(suits)}." if suits else
+                         "Not marked Jain, vegan, eggless, gluten-free, dairy-free or nut-free: never say it is; for those, "
+                         "the guest can ask for it as a note on the dish.")
+        others = [t for t in item.get("tags") or [] if t not in diets.FEATURE_TAGS]
+        if others:
+            lines.append(f"Tags: {', '.join(others)}")
         if item.get("brand"):
             lines.append(f"Brand: {item['brand']}")
         if _medicine_note(item):
@@ -428,7 +473,7 @@ def build_tools(
                 results.append(issue)
                 problem = True
                 continue
-            refusal = jain_refusal(item, line.note, getattr(menu_store, "menu", None) or [])
+            refusal = diet_refusal(item, line.note, getattr(menu_store, "menu", None) or [])
             if refusal:
                 results.append(refusal)
                 problem = True
@@ -507,7 +552,7 @@ def build_tools(
             return (f"'{name}' could be any of: {'; '.join(_line_label(l) for l in candidates)}. "
                     "Ask the customer which one, then call add_note with that exact name.")
         for line in candidates[:1]:
-            refusal = jain_refusal((getattr(menu_store, "get", None) or (lambda _: None))(line["id"]) or line, text, getattr(menu_store, "menu", None) or [])
+            refusal = diet_refusal((getattr(menu_store, "get", None) or (lambda _: None))(line["id"]) or line, text, getattr(menu_store, "menu", None) or [])
             if refusal:
                 emit({"type": "problem"})
                 return refusal

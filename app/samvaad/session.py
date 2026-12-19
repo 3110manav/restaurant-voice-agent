@@ -640,15 +640,15 @@ class SamvaadSession:
     def search_menu(self, query: str, language: str | None = None) -> dict:
         self._turn(language)
         result = self._tool("search_menu", {"query": query})
-        if not result.lstrip().startswith("- "):
+        if not result.lstrip().startswith(("- ", "NO MORE")):
             refused = self._refuse_not_sold(query)
             if refused:
                 return refused
-        if result.lstrip().startswith("- "):
+        if result.lstrip().startswith(("- ", "NO MORE")):
             # Samvaad's LLM sometimes searched for a dish the guest ordered and then never added it.
             result += (
-                "\nThese are the only matching dishes on the menu; never suggest or promise a dish that is not in a "
-                "tool result. If the guest asked for one of these by name, call add_to_cart for it with its exact "
+                "\nNever suggest or promise a dish that is not in a tool result, and never say these are the only "
+                "ones unless a result starts with NO MORE. If the guest asked for one of these by name, call add_to_cart for it with its exact "
                 "name. If they asked for a dish that is not in this list, tell them it is not on the menu and ask what "
                 "else they would like. Offer one of these only if it is the same kind of food (a curry for a curry, a "
                 "pasta for a pasta); never jump to a different kind (a sabji is never answered with a sandwich or a "

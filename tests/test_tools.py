@@ -180,3 +180,39 @@ def test_an_ordinary_search_lists_matching_bestsellers_first():
     from app.agent.tools import build_tools
     tools = {t.name: t for t in build_tools([], _BestStore())}
     assert tools["search_menu"].invoke({"query": "creamy"}).startswith("- Veg Alfredo Pasta")
+
+
+class _PaneerStore:
+    """The Fusion Kitchen's paneer dishes. Search by meaning ranks a dish whose story mentions paneer above one with
+    "Paneer" in its name, as it did on a real call."""
+    categories = ["Starters", "Mains"]
+    menu = [
+        {"id": str(i), "name": n, "category": "Starters", "price": 500.0, "veg": True, "description": "", "featured": [],
+         "is_available": True}
+        for i, n in enumerate(["Shaslik Paneer Steak", "Spicy Thai Paneer With Beetroot Rice", "Naranja Pesto Cubes",
+                               "Sriracha Paneer", "Greek Salad", "Veg Pink Pasta", "Lotus Stem Chilli"])
+    ]
+
+    def search(self, query, k=4):
+        order = ["Naranja Pesto Cubes", "Greek Salad", "Veg Pink Pasta", "Lotus Stem Chilli"]
+        return [next(d for d in self.menu if d["name"] == n) for n in order][:k]
+
+
+def test_a_dish_named_after_what_the_guest_asked_is_never_left_out():
+    from app.agent.tools import build_tools
+    tools = {t.name: t for t in build_tools([], _PaneerStore())}
+    first = tools["search_menu"].invoke({"query": "paneer"})
+    names = [line[2:].split(" (")[0] for line in first.splitlines() if line.startswith("- ")]
+    assert names[:4] == ["Shaslik Paneer Steak", "Spicy Thai Paneer With Beetroot Rice", "Sriracha Paneer",
+                         "Naranja Pesto Cubes"]
+
+
+def test_more_options_brings_new_dishes_then_says_plainly_there_are_no_more():
+    from app.agent.tools import build_tools
+    tools = {t.name: t for t in build_tools([], _PaneerStore())}
+    first = tools["search_menu"].invoke({"query": "paneer"})
+    assert "There are more matches" in first
+    more = tools["search_menu"].invoke({"query": "aur paneer options"})
+    assert more.startswith("- ") and "Sriracha Paneer" not in more and "Lotus Stem Chilli" in more
+    last = tools["search_menu"].invoke({"query": "some other paneer options please"})
+    assert last.startswith("NO MORE") and "Shaslik Paneer Steak" in last  # still listed, for a price question
