@@ -26,6 +26,7 @@ from app import agent_config, call_log, db, hq, owner_board, support, team, tran
 from app.menu import repository, service
 from app.menu.snapshot import menu_cache
 from app.phone import kitchen, tickets
+from app.customers import directory as customer_directory
 from app.table import repository as table_repository, service as table_service
 
 logger = logging.getLogger("sarthi.owner_api")
@@ -649,9 +650,20 @@ def table_close(restaurant_id: str, row_id: str, user_id: str = Depends(current_
 
 @router.get("/restaurants/{restaurant_id}/customers")
 def customers(restaurant_id: str, user_id: str = Depends(current_user_id)) -> dict:
-    """The restaurant's own customer list (owners and managers only: it holds phone numbers)."""
+    """The restaurant's own customers: everyone who ordered (call, WhatsApp, web) or left a number at a table, with
+    their orders and spend. Owners and managers only: it holds full phone numbers."""
     _restaurant_for(user_id, restaurant_id, editor=True)
-    return {"customers": table_repository.list_customers(restaurant_id)}
+    return {"customers": customer_directory.list_customers(restaurant_id)}
+
+
+@router.get("/restaurants/{restaurant_id}/customers/by-key/{key}")
+def customer_history(restaurant_id: str, key: str, user_id: str = Depends(current_user_id)) -> dict:
+    """One customer: their saved addresses and every past order."""
+    _restaurant_for(user_id, restaurant_id, editor=True)
+    found = customer_directory.history(restaurant_id, key)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return found
 
 
 @router.get("/restaurants/{restaurant_id}/customers/{customer_id}/visits")

@@ -439,15 +439,47 @@ export interface Tonight {
   sessions: number;
 }
 
+/** One guest of the restaurant, by phone number: every order they placed (call, WhatsApp, web) and table visits. */
 export interface Customer {
-  id: string;
-  phone: string;
+  /** Opaque id for this guest's page; never their number. */
+  key: string;
+  customer_id: string | null;
   name: string | null;
+  phone: string;
+  orders: number;
+  /** Total of their orders, cancelled ones left out. */
+  spent: number;
+  table_visits: number;
+  channels: string[];
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  last_address: string | null;
   offers_opt_in: boolean;
-  visits: number;
-  first_seen_at: string;
-  last_visit_at: string;
 }
+
+export interface CustomerOrder {
+  id: string;
+  created_at: string;
+  ref: string | null;
+  channel: string;
+  fulfilment: string | null;
+  status: string | null;
+  payment_status: string | null;
+  total: number;
+  address: string | null;
+  special_requests: string | null;
+  items: { name: string; quantity: number; variant: string | null; note: string | null }[];
+  call_id: string | null;
+}
+
+export interface CustomerHistory {
+  customer: Customer;
+  addresses: { line: string; area: string | null; landmark: string | null; is_default: boolean }[];
+  orders: CustomerOrder[];
+}
+
+export const fetchCustomerHistory = (restaurantId: string, key: string) =>
+  ownerFetch<CustomerHistory>(`restaurants/${restaurantId}/customers/by-key/${encodeURIComponent(key)}`);
 
 export interface MonthlyReport {
   month: string;
