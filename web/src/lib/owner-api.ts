@@ -39,6 +39,8 @@ export interface OwnerMenu {
   restaurant: OwnerRestaurant;
   categories: string[];
   dishes: MenuItem[];
+  /** Categories with serving times: how the agent says them, and whether they are served at this moment. */
+  serving?: Record<string, { times: string; now: boolean }>;
 }
 
 export interface DishInput {

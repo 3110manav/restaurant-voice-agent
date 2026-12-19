@@ -14,7 +14,7 @@ comes back False and `sync_restaurant_embeddings` catches it up later.
 import logging
 from datetime import datetime, timezone
 
-from app.menu import embedding, repository
+from app.menu import embedding, repository, timings
 from app.menu.snapshot import dish_from_row, menu_cache
 
 logger = logging.getLogger("sarthi.menu")
@@ -334,11 +334,18 @@ def menu_for_owner(restaurant_id: str) -> dict:
     """Fresh (uncached) menu for the owner's editor, including unavailable dishes."""
     categories, rows = repository.load_menu_rows(restaurant_id)
     names = {c["id"]: c["name"] for c in categories}
+    times = {c["id"]: c.get("serve_times") or [] for c in categories}
     order = {c["name"]: i for i, c in enumerate(categories)}
     dishes = sorted(
-        (dish_from_row(r, names) for r in rows), key=lambda d: (order.get(d["category"], 999), d["sort_order"])
+        (dish_from_row(r, names, times) for r in rows), key=lambda d: (order.get(d["category"], 999), d["sort_order"])
     )
-    return {"categories": list(order), "dishes": dishes}
+    # Whether each timed category is served at this moment, for the editor's "Not served now" badges. The dishes'
+    # own switches (is_available...) are left as the owner set them: the time only changes what a call can sell.
+    serving = {
+        c["name"]: {"times": timings.describe(c["serve_times"]), "now": timings.served_now(c["serve_times"])}
+        for c in categories if c.get("serve_times")
+    }
+    return {"categories": list(order), "dishes": dishes, "serving": serving}
 
 
 def ensure_categories(restaurant: dict, names: list[str]) -> None:

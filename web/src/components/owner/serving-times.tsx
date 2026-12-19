@@ -19,7 +19,16 @@ function summary(windows: ServeWindow[]): string {
 }
 
 /** The Menu tab's "Serving times": breakfast only in the morning, lunch from noon, checked on every call. */
-export function ServingTimes({ restaurantId }: { restaurantId: string }) {
+export function ServingTimes({
+  restaurantId,
+  serving,
+  onChanged,
+}: {
+  restaurantId: string;
+  /** From the menu: whether each timed category is served at this moment. */
+  serving?: Record<string, { times: string; now: boolean }>;
+  onChanged?: () => Promise<void>;
+}) {
   const load = useCallback(() => fetchMenuTimings(restaurantId), [restaurantId]);
   const { data, error, refresh } = usePolled<CategoryTimes[]>(load, 0);
   const [editing, setEditing] = useState<string | null>(null);
@@ -57,6 +66,7 @@ export function ServingTimes({ restaurantId }: { restaurantId: string }) {
                   onDone={() => {
                     setEditing(null);
                     refresh();
+                    void onChanged?.(); // the menu list's badges
                   }}
                 />
               ) : (
@@ -64,6 +74,18 @@ export function ServingTimes({ restaurantId }: { restaurantId: string }) {
                   <span className="font-medium">{c.name}</span>
                   <span className="flex items-center gap-3">
                     <span className={cn(c.serve_times.length ? "" : "text-muted-foreground")}>{summary(c.serve_times)}</span>
+                    {c.serve_times.length > 0 && serving?.[c.name] && (
+                      <span
+                        className={cn(
+                          "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                          serving[c.name].now
+                            ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+                        )}
+                      >
+                        {serving[c.name].now ? "Serving now" : "Not served now"}
+                      </span>
+                    )}
                     <Button size="sm" variant="ghost" className="h-8" onClick={() => setEditing(c.id)}>
                       Edit
                     </Button>

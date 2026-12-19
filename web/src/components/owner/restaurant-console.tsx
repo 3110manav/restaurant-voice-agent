@@ -434,7 +434,7 @@ function Console({ id, email }: { id: string; email: string }) {
               {current.key === "menu" && (
                 <div className="flex flex-col gap-4">
                   {/* A POS restaurant's menu follows the POS's own item timings. */}
-                  {!posName && <ServingTimes restaurantId={restaurant.id} />}
+                  {!posName && <ServingTimes restaurantId={restaurant.id} serving={menu.serving} onChanged={reload} />}
                   <MenuEditor menu={menu} onChanged={reload} posName={posName} />
                 </div>
               )}
