@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 
 from app import db
+from app.phone import not_sold
 from app.menu import repository as menu_repository
 from app.menu import service as menu_service
 from app.menu.snapshot import menu_cache
@@ -203,7 +204,10 @@ def _import(restaurant_id: str, menu: Menu) -> dict:
             updates.append(fields)
         else:
             inserts.append(
-                {**fields, "source": "pos", "short_description": item.description, "spice_level": item.spice_level}
+                {**fields, "source": "pos", "short_description": item.description, "spice_level": item.spice_level,
+                 # A new bar item or billing line starts off for calls; the owner can switch it on, and later pushes
+                 # never touch the switch (app/phone/not_sold.py).
+                 "sold_on_calls": not not_sold.off_by_default(name, category_name)}
             )
         imported_ids.add(dish_id)
         seen_variant_names = set()
