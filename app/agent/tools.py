@@ -160,6 +160,45 @@ _NON_VEG = re.compile(r"\bnon[- ]?veg|chicken|fish|prawn|egg|नॉन", re.I)
 _VEG = re.compile(r"\bveg\b|vegetarian|शाकाहारी|वेज", re.I)
 
 
+SEARCH_SHOWN = 5
+SEARCH_POOL = 12
+# Words that ask for more, not for a kind of dish: "aur paneer options" searches paneer.
+_MORE_WORDS = {"more", "other", "others", "another", "options", "option", "else", "some", "something", "any", "please",
+               "aur", "dusra", "dusre", "doosra", "kuch", "koi", "bhi", "batao", "dikhao", "aur", "different", "the", "a",
+               "in", "with", "for", "me", "dish", "dishes", "items", "item", "have", "you", "do", "what"}
+
+
+def _search_words(query: str) -> list[str]:
+    return [w for w in re.findall(r"\w+", (query or "").lower()) if w not in _MORE_WORDS and len(w) > 2]
+
+
+def _search_key(query: str) -> str:
+    """The same search said again ("paneer", "aur paneer options") shares what was already offered."""
+    return " ".join(sorted(set(_search_words(query)))) or (query or "").strip().lower()
+
+
+def _search_pool(menu_store, query: str) -> list[dict]:
+    """Every dish a search could offer, best first: dishes whose NAME has the guest's words, then the closest by
+    meaning. A paneer search once offered three dishes by meaning and left out "Sriracha Paneer"."""
+    words = _search_words(query)
+    menu = [d for d in getattr(menu_store, "menu", None) or [] if d.get("is_available", True)]
+    named = [d for d in menu if words and all(w in d["name"].lower() for w in words)]
+    named += [d for d in menu if words and d not in named and any(w in d["name"].lower() for w in words)]
+    try:
+        close = menu_store.search(query, k=SEARCH_POOL)
+    except TypeError:
+        close = menu_store.search(query)
+    pool = []
+    for d in named + list(close or []):
+        if d.get("is_available", True) and d["name"] not in {p["name"] for p in pool}:
+            pool.append(d)
+    # Bestsellers first among equals: a pasta question hears the most-ordered pasta first.
+    head = [d for d in pool if d in named]
+    tail = [d for d in pool if d not in named]
+    best_first = lambda ds: sorted(ds, key=lambda d: "bestseller" not in (d.get("featured") or []))
+    return best_first(head) + best_first(tail)
+
+
 def _bestsellers_for(menu_store, query: str, limit: int = 5) -> list[dict]:
     """The bestsellers to name for a general "what's good here" question, or [] when it isn't one (or none are
     marked). A guest who says veg (and not non-veg) hears only veg bestsellers."""
@@ -348,6 +387,7 @@ def build_tools(
         if events is not None:
             events.append(event)
 
+    offered: dict[str, list[str]] = {}  # search words -> dishes already offered for them in this call
     emit = note  # add_note has a parameter called `note`, which hides the function above inside it
 
     @tool
@@ -355,8 +395,11 @@ def build_tools(
         """Search the menu by description, ingredient, dietary need or mood. Use it for
         recommendations and "what do you have for..." questions.
         """
-        best = _bestsellers_for(menu_store, query)
+        key = _search_key(query)
+        seen = offered.setdefault(key, [])
+        best = [d for d in _bestsellers_for(menu_store, query) if d["name"] not in seen]
         if best:
+            seen += [d["name"] for d in best]
             lines = [f"- {d['name']} ({_item_descriptor(d, prices())}) [bestseller]: {d['description']}" for d in best]
             sections = ", ".join(getattr(menu_store, "categories", None) or [])
             return "\n".join(lines) + (
@@ -364,17 +407,26 @@ def build_tools(
                 "something else, ask what they feel like (or name a few menu sections"
                 + (f": {sections}" if sections else "") + ") and call search_menu with their words."
             )
-        matches = menu_store.search(query)
-        if not matches:
+        pool = _search_pool(menu_store, query)
+        if not pool:
             return "No matching items found."
-        # Bestsellers first among what matched: a pasta question hears the most-ordered pasta first.
-        matches = sorted(matches, key=lambda d: "bestseller" not in (d.get("featured") or []))
-        lines = []
-        for item in matches:
+        fresh = [d for d in pool if d["name"] not in seen]
+        repeat = not fresh  # asked again (more options, or a price): the same dishes, and the truth that's all
+        shown = (pool if repeat else fresh)[:SEARCH_SHOWN]
+        seen += [d["name"] for d in shown if d["name"] not in seen]
+        lines = [f"NO MORE: every dish matching \"{query}\" was already offered in this call. If the guest asked for "
+                 "other options, tell them that's all we have for that, and offer something different or ask what they "
+                 "feel like. The dishes, again:"] if repeat else []
+        for item in shown:
             line = f"- {item['name']} ({_item_descriptor(item, prices())}){promotions.label(item)}: {item['description']}"
             if _medicine_note(item):
                 line += f" [{_medicine_note(item)}]"
             lines.append(line)
+        more = len(fresh) > len(shown)
+        if not repeat:
+            lines.append("There are more matches: if the guest wants other options, call search_menu again with the same "
+                         "words." if more else "These are the last matches for this search; if the guest asks for "
+                         "more, call search_menu again and it will say so.")
         return "\n".join(lines)
 
     @tool
