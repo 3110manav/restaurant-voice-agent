@@ -627,19 +627,15 @@ class SamvaadSession:
         return "NOT ADDED: the store is closed now, so no order can be taken. Do not take the order."
 
     def _refuse_not_sold(self, asked: str) -> dict | None:
-        """A guest asking about a drink or line a phone order never sells hears why (QA TC-06-07, TC-06-08)."""
+        """A guest asking for a dish the owner switched off for calls hears that it isn't available on phone orders.
+        Only the menu decides (dishes.sold_on_calls); nothing is refused for its name or kind."""
         not_sold = getattr(self.menu, "not_sold", None)
-        why = not_sold(asked) if not_sold and asked.strip() else None
-        if not why:
+        if not (not_sold and asked.strip() and not_sold(asked)):
             return None
-        if why == "alcohol":
-            self.order._say("माफ़ कीजिए, फ़ोन पर शराब या बियर का ऑर्डर नहीं लेते। कोई मॉकटेल या कोल्ड ड्रिंक लेंगे?",
-                            "Sorry, we don't take orders for alcohol on the phone. Would you like a mocktail or a soft drink?")
-        else:
-            self.order._say(f"माफ़ कीजिए, {asked} फ़ोन ऑर्डर में नहीं मिलता। और कुछ लेंगे?",
-                            f"Sorry, {asked} isn't available on phone orders. Anything else?")
-        return self._reply(f"NOT SOLD on a phone order: {asked}. Never add or offer it, and never offer another "
-                           "alcoholic drink.")
+        self.order._say(f"माफ़ कीजिए, {asked} फ़ोन ऑर्डर में नहीं मिलता। और कुछ लेंगे?",
+                        f"Sorry, {asked} isn't available on phone orders. Anything else?")
+        return self._reply(f"NOT SOLD on a phone order: {asked}. Never add or offer it; offer only dishes a tool "
+                           "result lists.")
 
     def search_menu(self, query: str, language: str | None = None) -> dict:
         self._turn(language)
@@ -947,8 +943,7 @@ class SamvaadSession:
                 kept.append(line)
         if not missing:
             return result
-        # Alcohol and billing lines are on the POS menu but never sold on a call: the guest hears why, not "not on
-        # our menu" (QA TC-06-07, TC-06-08).
+        # A dish the owner switched off for calls: the guest hears that, not "not on our menu".
         not_sold = getattr(self.menu, "not_sold", None)
         refused = {name: not_sold(name) for name in missing} if not_sold else {}
         refused = {name: why for name, why in refused.items() if why}
@@ -975,16 +970,10 @@ class SamvaadSession:
         hi, en = [f"{', '.join(added)} जोड़ दिया।"] if added else [], [f"I've added {', '.join(added)}."] if added else []
         notes = []
         if refused:
-            drinks = ", ".join(name for name, why in refused.items() if why == "alcohol")
-            other = ", ".join(name for name, why in refused.items() if why != "alcohol")
-            if drinks:
-                hi.append("माफ़ कीजिए, फ़ोन पर शराब या बियर का ऑर्डर नहीं लेते।")
-                en.append("Sorry, we don't take orders for alcohol on the phone.")
-            if other:
-                hi.append(f"माफ़ कीजिए, {other} फ़ोन ऑर्डर में नहीं मिलता।")
-                en.append(f"Sorry, {other} isn't available on phone orders.")
-            notes.append(f"NOT ADDED, never sold on a phone order: {', '.join(refused)}. Never tell the guest these were "
-                         "added, and never offer another alcoholic drink; a mocktail or soft drink is fine.")
+            names = ", ".join(refused)
+            hi.append(f"माफ़ कीजिए, {names} फ़ोन ऑर्डर में नहीं मिलता।")
+            en.append(f"Sorry, {names} isn't available on phone orders.")
+            notes.append(f"NOT ADDED, not sold on a phone order: {names}. Never tell the guest these were added.")
         if missing:
             names = ", ".join(missing)
             hi.append(f"माफ़ कीजिए, {names} हमारे मेन्यू में नहीं है।")

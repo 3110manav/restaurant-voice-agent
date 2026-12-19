@@ -151,3 +151,32 @@ def test_notes_find_the_dish_the_same_way():
     cart, tools = _borivali()
     result = tools["add_note"].invoke({"name": "small aloo mushroom biryani", "note": "less spicy"})
     assert "Noted for the kitchen" in result and cart[0]["note"] == "less spicy"
+
+
+class _BestStore:
+    categories = ["Starters", "Pasta"]
+    menu = [
+        {"id": "1", "name": "Veg Alfredo Pasta", "category": "Pasta", "price": 510.0, "veg": True, "description": "Creamy.",
+         "featured": ["bestseller"], "is_available": True},
+        {"id": "2", "name": "Chicken Paprika", "category": "Starters", "price": 660.0, "veg": False, "description": "Smoky.",
+         "featured": ["bestseller"], "is_available": True},
+        {"id": "3", "name": "Greek Salad", "category": "Starters", "price": 440.0, "veg": True, "description": "Fresh.",
+         "featured": [], "is_available": True},
+    ]
+
+    def search(self, query, k=4):
+        return [self.menu[2], self.menu[0]]
+
+
+def test_a_recommendation_question_hears_the_bestsellers_first_then_other_dishes_if_they_want():
+    from app.agent.tools import build_tools
+    tools = {t.name: t for t in build_tools([], _BestStore())}
+    result = tools["search_menu"].invoke({"query": "kya recommend karoge, veg"})
+    assert result.startswith("- Veg Alfredo Pasta") and "Chicken Paprika" not in result
+    assert "If the guest wants something else" in result and "Starters, Pasta" in result
+
+
+def test_an_ordinary_search_lists_matching_bestsellers_first():
+    from app.agent.tools import build_tools
+    tools = {t.name: t for t in build_tools([], _BestStore())}
+    assert tools["search_menu"].invoke({"query": "creamy"}).startswith("- Veg Alfredo Pasta")

@@ -322,3 +322,16 @@ def test_menu_push_does_not_undo_a_stock_off(api, fake):
              json={"restID": "f871uxkp", "type": "item", "inStock": True, "itemID": ["102"]})
     api.post("/pos/petpooja/pushmenu", json=MENU, headers=AUTH)
     assert _dish(fake, "102")["is_available"] is True and _dish(fake, "102")["back_in_stock_at"] is None
+
+
+def test_a_new_bar_item_starts_off_for_calls_and_the_owners_switch_survives_a_push(fake):
+    menu = copy.deepcopy(MENU)
+    menu["categories"].append({"categoryid": "c9", "active": "1", "categoryrank": "9", "categoryname": "Beer"})
+    menu["items"].append({"itemid": "901", "itemname": "Kingfisher Ultra", "item_categoryid": "c9", "itemrank": "1",
+                          "price": "180", "active": "1", "in_stock": "2", "item_attributeid": "1"})
+    sync.import_menu(_integration(fake), parse_menu(menu))
+    assert _dish(fake, "901")["sold_on_calls"] is False and _dish(fake, "102")["sold_on_calls"] is True
+
+    _dish(fake, "901")["sold_on_calls"] = True  # this restaurant delivers beer: the owner switches it on
+    sync.import_menu(_integration(fake), parse_menu(menu))
+    assert _dish(fake, "901")["sold_on_calls"] is True

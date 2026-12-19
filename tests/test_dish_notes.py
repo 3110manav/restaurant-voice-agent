@@ -76,3 +76,47 @@ def test_the_owners_whatsapp_alert_and_the_replies_show_the_note():
     added = {"type": "added", "lines": [{"name": "Masala Dosa", "variant": None, "quantity": 1, "note": "Jain"}]}
     assert replies.compose([added], "en") == "Done, Masala Dosa. Noted for the kitchen: Jain. Anything else?"
     assert "Jain" in replies.compose([added], "hi")
+
+
+# --- Jain: a request the dish can't meet is refused, never noted for the kitchen (Fusion Kitchen test call) ---------
+
+from app.agent.tools import jain_refusal
+
+CHICKEN = {"id": "c1", "name": "Chicken Tikka Nachos", "veg": False, "tags": ["mexican"], "is_available": True}
+NACHOS = {"id": "v1", "name": "Over Laden Nachos", "veg": True, "tags": ["jain-available"], "is_available": True}
+PASTA = {"id": "v2", "name": "Veg Arrabbiata Pasta", "veg": True, "tags": ["italian"], "is_available": True}
+
+
+def test_a_non_veg_dish_is_never_made_jain_even_on_a_menu_with_no_jain_tags():
+    refusal = jain_refusal(CHICKEN, "Jain", [CHICKEN, PASTA])
+    assert refusal.startswith("NOT DONE: Chicken Tikka Nachos can't be made Jain (it is non-veg)")
+
+
+def test_on_a_menu_that_tags_jain_dishes_only_those_take_a_jain_note_and_they_are_offered():
+    menu = [CHICKEN, NACHOS, PASTA]
+    assert jain_refusal(NACHOS, "make it jain", menu) is None
+    refusal = jain_refusal(PASTA, "jain please", menu)
+    assert "doesn't make it Jain" in refusal and "Over Laden Nachos" in refusal
+
+
+def test_a_veg_dish_on_a_menu_without_jain_tags_is_left_to_the_restaurant():
+    assert jain_refusal(PASTA, "Jain", [PASTA]) is None
+    assert jain_refusal(CHICKEN, "no onion", [CHICKEN]) is None
+
+
+class JainStore:
+    menu = [CHICKEN, NACHOS]
+
+    def get(self, i):
+        return next((d for d in self.menu if d["id"] == i), None)
+
+    def find_by_name(self, name):
+        return next((d for d in self.menu if d["name"].lower() == name.strip().lower()), None)
+
+
+def test_adding_jain_to_a_chicken_dish_already_in_the_cart_is_refused(monkeypatch):
+    from app.agent.tools import build_tools
+    cart = [{"id": "c1", "name": "Chicken Tikka Nachos", "price": 610.0, "quantity": 1}]
+    tools = {t.name: t for t in build_tools(cart, JainStore())}
+    result = tools["add_note"].invoke({"name": "Chicken Tikka Nachos", "note": "Jain"})
+    assert result.startswith("NOT DONE") and "note" not in cart[0]

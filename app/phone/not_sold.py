@@ -1,15 +1,10 @@
-"""What a phone order never takes, even though it is on the restaurant's POS menu (QA TC-06-07, TC-06-08).
+"""What a phone order sells: exactly what the menu says. A dish is sold on a call when it is in stock and its owner's
+"sold on calls" switch (dishes.sold_on_calls) is on. Nothing is hidden by its name or category at call time: a
+restaurant that delivers beer sells it by leaving the switch on.
 
-Petpooja menus carry the whole bar (beer, whisky, cocktails, wine) and billing lines that are not food (Corkage,
-Staff Food Packing, Ice Bucket). On a dine-in bill they belong; over the phone they must not be sold: alcohol is not
-delivered, and a billing line is not a dish. Such items are hidden from phone calls only (search, add, suggestions);
-the owner's menu, table ordering and the POS are unchanged.
-
-An item is hidden when its category is a bar category (Beer, Gin, Single Malts, Cocktails, Bar...), its name has a
-drink's serving (a 30/60/90 ml peg, beer mugs), or its name has a spirit or beer brand and isn't a dish cooked with it
-("Wine Glazed Chicken Steak" and "Beer Battered Fish" are food). Non-alcoholic look-alikes stay: Mocktails, "Virgin
-Mojito", "Fruit Beer", "Ginger Ale", "Rose Martini" listed under Mocktails. Food sections whose name sounds like a bar
-("Bar Bites", "Salad Bar", "BOGO Pizzas", "Happy Hours" snacks) stay too. Not food: "corkage", "staff food"...
+The only guess left is a default for dishes a POS import creates (`off_by_default`): Petpooja menus carry the whole
+bar (beer, whisky, cocktails, wine) and billing lines (Corkage, Staff Food Packing, Ice Bucket), so a new dish that
+looks like one starts with the switch off. The owner can turn it on, and a later menu push never touches the switch.
 """
 import re
 
@@ -17,6 +12,7 @@ from app.menu.snapshot import _norm
 
 ALCOHOL = "alcohol"
 NOT_FOOD = "not_food"
+OFF = "off"  # the owner switched it off for calls
 
 # Category names of a bar menu. A dish in one is hidden whatever its name ("Summer Of 69" is a cocktail). "Bar" counts
 # only as the whole category ("Bar", "Bar Menu"): "Bar Bites", "Bar Snacks" and "Salad Bar" are food. Offer sections
@@ -49,12 +45,9 @@ _NOT_FOOD_NAME = re.compile(
     r"\b(corkage|staff food|staff meal|packing charges?|packaging charges?|service charges?|delivery charges?|"
     r"carry bag|ice bucket|lemon extra)\b"
 )
-# Words a guest uses when asking for a drink of that kind, even without a dish name.
-_ALCOHOL_ASK = re.compile(r"\b(daru|daaru|sharab|sharaab|alcohol|liquor|peg|beer|whisk(e)?y|vodka|rum|wine)\b")
-
-
 def reason(dish: dict) -> str | None:
-    """ALCOHOL or NOT_FOOD when a phone order must not sell this dish, else None."""
+    """ALCOHOL or NOT_FOOD when a new POS dish looks like a bar item or a billing line, else None. Only the default
+    of its "sold on calls" switch at import (app/pos/petpooja/sync.py); never used during a call."""
     name = _norm(dish.get("name", ""))
     category = _norm(dish.get("category", ""))
     if _NOT_FOOD_NAME.search(name):
@@ -68,9 +61,14 @@ def reason(dish: dict) -> str | None:
     return None
 
 
+def off_by_default(name: str, category: str) -> bool:
+    """Whether a dish a POS import creates starts with "sold on calls" off."""
+    return reason({"name": name, "category": category}) is not None
+
+
 class PhoneMenu:
-    """A restaurant's menu as a phone call sees it: the same as LiveMenu, without what a phone order never sells.
-    Every other attribute (restaurant, version...) is the wrapped menu's."""
+    """A restaurant's menu as a phone call sees it: the same as LiveMenu, without the dishes the owner switched off
+    for calls. Every other attribute (restaurant, version...) is the wrapped menu's."""
 
     def __init__(self, menu):
         self._menu = menu
@@ -80,7 +78,7 @@ class PhoneMenu:
 
     @staticmethod
     def _sold(dish: dict | None) -> bool:
-        return dish is not None and reason(dish) is None
+        return dish is not None and dish.get("sold_on_calls") is not False
 
     @property
     def menu(self) -> list[dict]:
@@ -108,13 +106,13 @@ class PhoneMenu:
         return [d for d in self._menu.search(query, k=k + 6) if self._sold(d)][:k]
 
     def not_sold(self, name: str) -> str | None:
-        """Why what the guest asked for isn't taken on a call (ALCOHOL / NOT_FOOD), or None if it simply isn't on the
-        menu. Looks at the full menu, so "Kingfisher" is refused as alcohol, not as "not on our menu". A guest asking for
-        food ("beer battered fish", "chicken wings") is never told "no alcohol" because a bar item sounds alike."""
-        asked = _norm(name)
-        if _FOOD_NAME.search(asked) and not _SERVING.search(asked):
-            return None
-        for dish in [self._menu.find_by_name(name), *self._menu.candidates(name, limit=3)]:
-            if dish is not None and reason(dish):
-                return reason(dish)
-        return ALCOHOL if _ALCOHOL_ASK.search(asked) else None
+        """OFF when what the guest asked for is a dish on the menu that is switched off for calls, else None (not on
+        the menu at all, or sold). Only the menu decides: a word like "beer" is refused only if this restaurant's
+        beer is switched off."""
+        dish = self._menu.find_by_name(name)
+        if dish is not None:
+            return None if self._sold(dish) else OFF
+        close = self._menu.candidates(name, limit=3)
+        if close and not any(self._sold(d) for d in close):
+            return OFF
+        return None

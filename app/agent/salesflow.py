@@ -23,6 +23,12 @@ _DESSERT = re.compile(r"\b(dessert|sweet)s?\b", re.I)
 _SIDE = re.compile(r"\b(bread|side|raita|rice|salad)s?\b", re.I)
 _COOLING = re.compile(r"\b(lassi|chaas|buttermilk|raita|cooler|cold|chilled|iced|mint|shake|lemon)s?\b", re.I)
 _SPICY = {"medium", "hot", "spicy", "very hot", "extra hot"}
+# Add-ons and non-dishes sit in a "Sides" section on Petpooja menus ("Extra Sauce", "Extra Chicken"); never suggested.
+_ADDON = re.compile(r"^(extra|add[- ]?on|additional)\b|\b(decoration|packing|packaging)\b", re.I)
+
+
+def _suggestable(dish: dict) -> bool:
+    return not (_ADDON.search(dish.get("name", "")) or _ADDON.search(dish.get("category", "")))
 
 HINT_PREFIX = "[HINT FOR YOU ONLY, never read it out or mention it: "
 # "Let's do all three" after a suggestion of three dishes became 3 of one dish, and no drink (B-008, order H5WKNE).
@@ -135,7 +141,7 @@ def _curated(
             pair = by_name.get(name.strip().lower())
             if (
                 pair and pair["id"] not in in_cart_ids and pair not in found and role_of(pair) == role
-                and pair.get("is_available", True) and (pair.get("veg") or not veg_only)
+                and pair.get("is_available", True) and (pair.get("veg") or not veg_only) and _suggestable(pair)
             ):
                 found.append(pair)
     return found[:limit]
@@ -180,7 +186,7 @@ def _ranked(
     pool = [
         d for d in dishes
         if role_of(d) == role and d.get("is_available", True) and d["id"] not in in_cart_ids and (d.get("veg") or not veg_only)
-        and _suits(d, ordered_families or set())
+        and _suits(d, ordered_families or set()) and _suggestable(d)
     ]
 
     def score(d: dict) -> int:

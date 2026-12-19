@@ -71,7 +71,7 @@ def test_a_menu_that_cannot_be_read_never_blocks_the_order(api, fake):
 import pytest  # noqa: E402
 
 from app.phone.catalog import StoreCatalog  # noqa: E402
-from app.phone.not_sold import ALCOHOL, NOT_FOOD, PhoneMenu, reason  # noqa: E402
+from app.phone.not_sold import ALCOHOL, NOT_FOOD, OFF, PhoneMenu, off_by_default, reason  # noqa: E402
 from tests.test_samvaad import MENU  # noqa: E402
 
 BAR = [
@@ -82,6 +82,8 @@ BAR = [
     {"id": "fbeer", "name": "Fruit Beer", "category": "Mocktails", "price": 150, "veg": True},
     {"id": "mojito", "name": "Virgin Mojito", "category": "Mocktails", "price": 150, "veg": True},
 ]
+# As a Petpooja import leaves them: bar items and billing lines start switched off for calls, the rest on.
+BAR = [{**d, "sold_on_calls": not off_by_default(d["name"], d["category"])} for d in BAR]
 
 
 @pytest.fixture
@@ -124,23 +126,26 @@ def test_what_a_phone_order_never_sells(name, category, expected):
     assert reason({"name": name, "category": category}) == expected
 
 
-def test_beer_is_refused_on_a_call_and_never_reaches_the_cart(api, bar_menu):
+def test_beer_switched_off_for_calls_is_refused_and_never_reaches_the_cart(api, bar_menu):
     body = tool(api, "add_to_cart", items=[{"name": "Kingfisher Ultra", "quantity": 2}, {"name": "Butter Naan", "quantity": 1}])
-    assert "NOT ADDED, never sold on a phone order: Kingfisher Ultra" in body["result"]
-    assert body["say"] == "1 Butter Naan जोड़ दिया। माफ़ कीजिए, फ़ोन पर शराब या बियर का ऑर्डर नहीं लेते। और कुछ लेंगे?"
+    assert "NOT ADDED, not sold on a phone order: Kingfisher Ultra" in body["result"]
+    assert body["say"] == "1 Butter Naan जोड़ दिया। माफ़ कीजिए, Kingfisher Ultra फ़ोन ऑर्डर में नहीं मिलता। और कुछ लेंगे?"
     assert [line["id"] for line in samvaad_session.sessions.get("call-1").cart] == ["naan"]
 
 
-def test_asking_for_daru_or_beer_gets_the_same_refusal(api, bar_menu):
-    body = tool(api, "search_menu", query="daru")
-    assert body["result"].startswith("NOT SOLD on a phone order") and "मॉकटेल" in body["say"]
+def test_asking_about_a_dish_switched_off_for_calls_gets_the_menus_answer(api, bar_menu):
     details = tool(api, "get_item_details", item_name="Kingfisher Ultra")
-    assert details["result"].startswith("NOT SOLD on a phone order")
+    assert details["result"].startswith("NOT SOLD on a phone order") and "मॉकटेल" not in details["say"]
+
+
+def test_a_drink_word_not_on_the_menu_is_not_refused_as_alcohol(api, bar_menu):
+    body = tool(api, "search_menu", query="daru")
+    assert not body["result"].startswith("NOT SOLD")  # nothing in code decides what is alcohol at call time
 
 
 def test_corkage_and_staff_food_are_not_sold(api, bar_menu):
     body = tool(api, "add_to_cart", items=[{"name": "Corkage", "quantity": 1}])
-    assert "never sold on a phone order: Corkage" in body["result"]
+    assert "not sold on a phone order: Corkage" in body["result"]
     assert "फ़ोन ऑर्डर में नहीं मिलता" in body["say"]
     assert not samvaad_session.sessions.get("call-1").cart
 
@@ -151,19 +156,27 @@ def test_mocktails_that_sound_like_drinks_still_sell(api, bar_menu):
     assert {line["id"] for line in samvaad_session.sessions.get("call-1").cart} == {"fbeer", "mojito"}
 
 
-def test_asking_for_a_dish_cooked_with_beer_is_not_refused_as_alcohol():
+def test_a_restaurant_that_delivers_beer_sells_it_on_a_call(api, fake, monkeypatch):
+    on = [{**d, "sold_on_calls": True} for d in BAR]
+    monkeypatch.setattr(samvaad_session, "_menu_and_restaurant", lambda store: (PhoneMenu(StoreCatalog(MENU + on)), "rest-1"))
+    body = tool(api, "add_to_cart", items=[{"name": "Kingfisher Ultra", "quantity": 1}])
+    assert "NOT ADDED" not in body["result"]
+    assert [line["id"] for line in samvaad_session.sessions.get("call-1").cart] == ["kf"]
+
+
+def test_only_the_switch_decides_what_a_call_refuses():
     menu = PhoneMenu(StoreCatalog(MENU + BAR))
-    assert menu.not_sold("beer battered fish") is None  # "isn't on our menu", not "we don't sell alcohol"
-    assert menu.not_sold("kingfisher") == ALCOHOL and menu.not_sold("ek beer") == ALCOHOL
+    assert menu.not_sold("beer battered fish") is None
+    assert menu.not_sold("kingfisher") == OFF and menu.not_sold("ek beer") is None
 
 
-def test_the_bar_is_hidden_from_search_and_suggestions():
+def test_dishes_switched_off_are_hidden_from_search_and_suggestions():
     menu = PhoneMenu(StoreCatalog(MENU + BAR))
     names = {d["name"] for d in menu.menu}
     assert "Kingfisher Ultra" not in names and "Corkage*" not in names and "Fruit Beer" in names
     assert menu.get("kf") is None and menu.get("naan")["name"] == "Butter Naan"
     assert menu.find_by_name("Kingfisher Ultra") is None
-    assert all(reason(d) is None for d in menu.search("beer", k=8))
+    assert all(d.get("sold_on_calls") is not False for d in menu.search("beer", k=8))
 
 
 # ------------------------------------------- TC-07-04: Petpooja add-ons (choices and paid extras) --

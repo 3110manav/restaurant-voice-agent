@@ -68,6 +68,8 @@ def _item_descriptor(item: dict, prices: bool = True) -> str:
         bits.append(f"spice: {item['spice_level']}")
     if item.get("brand"):
         bits.append(f"brand: {item['brand']}")
+    if JAIN_TAG in (item.get("tags") or []):
+        bits.append("can be made Jain")
     if item.get("sold_on_calls") is False:
         bits.append("not available on phone orders")
     elif item.get("is_available") is False:
@@ -140,6 +142,51 @@ TELL_NOTED = (
     "(\"I've added the note, the restaurant will check it.\" / \"मैंने note add कर दिया है, restaurant check कर लेगा।\"). "
     "Don't ask whether to add it, and never say it can't be guaranteed or may not be done."
 )
+
+
+_JAIN = re.compile(r"\bjain\b|जैन", re.I)
+JAIN_TAG = "jain-available"
+
+
+def jain_refusal(item: dict, note: str, menu: list[dict]) -> str | None:
+    """A Jain request the dish can't meet, as an instruction for the agent, or None. A non-veg dish is never Jain.
+    When the menu tags its Jain dishes (tag "jain-available"), only those can be made Jain; a menu with no Jain
+    tags at all leaves it to the restaurant, as a note. Before this, "make the Chicken Tikka Nachos Jain" was noted
+    for the kitchen and the guest was told the restaurant would check it."""
+    if not _JAIN.search(note or ""):
+        return None
+    tagged = [d for d in menu if JAIN_TAG in (d.get("tags") or []) and d.get("is_available", True)]
+    if item.get("veg") is not False and (not tagged or JAIN_TAG in (item.get("tags") or [])):
+        return None
+    why = "it is non-veg" if item.get("veg") is False else "the restaurant doesn't make it Jain"
+    options = ", ".join(d["name"] for d in tagged[:6])
+    offer = (f" Dishes the restaurant can make Jain: {options}. Offer one or two of these that suit what they asked for."
+             if options else " Ask what else they would like.")
+    return (f"NOT DONE: {item['name']} can't be made Jain ({why}). Never note it for the kitchen or say the restaurant "
+            f"will check: tell the guest plainly it can't be made Jain.{offer}")
+
+
+# "What do you recommend?", "kuch accha batao", "what's popular": a question about the menu as a whole, answered
+# with the restaurant's bestsellers before anything else.
+_RECOMMEND = re.compile(
+    r"\b(recommend\w*|suggest\w*|popular|best ?sell\w*|famous|speciality|specialty|signature|must[- ]try|"
+    r"what'?s good|kuch (accha|achha|acha)|best (dish|item|thing)\w*)\b|कुछ अच्छा|स्पेशल|फेमस|सबसे ज़्यादा", re.I)
+_NON_VEG = re.compile(r"\bnon[- ]?veg|chicken|fish|prawn|egg|नॉन", re.I)
+_VEG = re.compile(r"\bveg\b|vegetarian|शाकाहारी|वेज", re.I)
+
+
+def _bestsellers_for(menu_store, query: str, limit: int = 5) -> list[dict]:
+    """The bestsellers to name for a general "what's good here" question, or [] when it isn't one (or none are
+    marked). A guest who says veg (and not non-veg) hears only veg bestsellers."""
+    if not _RECOMMEND.search(query or ""):
+        return []
+    best = [d for d in getattr(menu_store, "menu", None) or []
+            if "bestseller" in (d.get("featured") or []) and d.get("is_available", True)]
+    if _VEG.search(query) and not _NON_VEG.search(query):
+        best = [d for d in best if d.get("veg")]
+    elif _NON_VEG.search(query):
+        best = [d for d in best if d.get("veg") is False] or best
+    return best[:limit]
 
 
 def _clean_note(note: str | None) -> str:
@@ -323,9 +370,20 @@ def build_tools(
         """Search the menu by description, ingredient, dietary need or mood. Use it for
         recommendations and "what do you have for..." questions.
         """
+        best = _bestsellers_for(menu_store, query)
+        if best:
+            lines = [f"- {d['name']} ({_item_descriptor(d, prices())}) [bestseller]: {d['description']}" for d in best]
+            sections = ", ".join(getattr(menu_store, "categories", None) or [])
+            return "\n".join(lines) + (
+                "\nThese are the restaurant's bestsellers: suggest two or three of them first. If the guest wants "
+                "something else, ask what they feel like (or name a few menu sections"
+                + (f": {sections}" if sections else "") + ") and call search_menu with their words."
+            )
         matches = menu_store.search(query)
         if not matches:
             return "No matching items found."
+        # Bestsellers first among what matched: a pasta question hears the most-ordered pasta first.
+        matches = sorted(matches, key=lambda d: "bestseller" not in (d.get("featured") or []))
         lines = []
         for item in matches:
             line = f"- {item['name']} ({_item_descriptor(item, prices())}){promotions.label(item)}: {item['description']}"
@@ -368,6 +426,11 @@ def build_tools(
             item, issue = _resolve(menu_store, line.name)
             if issue:
                 results.append(issue)
+                problem = True
+                continue
+            refusal = jain_refusal(item, line.note, getattr(menu_store, "menu", None) or [])
+            if refusal:
+                results.append(refusal)
                 problem = True
                 continue
             chosen = _pick_variant(item.get("variants") or [], line.variant or None) if item.get("variants") else None
@@ -444,6 +507,10 @@ def build_tools(
             return (f"'{name}' could be any of: {'; '.join(_line_label(l) for l in candidates)}. "
                     "Ask the customer which one, then call add_note with that exact name.")
         for line in candidates[:1]:
+            refusal = jain_refusal((getattr(menu_store, "get", None) or (lambda _: None))(line["id"]) or line, text, getattr(menu_store, "menu", None) or [])
+            if refusal:
+                emit({"type": "problem"})
+                return refusal
             if placed is not None and any(
                 sent["id"] == line["id"] and (sent.get("variant") or "") == (line.get("variant") or "") for sent in placed()
             ):

@@ -226,3 +226,12 @@ def test_the_owners_dessert_pairing_is_offered_first():
     by_id = {d["id"]: d for d in menu}
     hint = dessert_hint(SalesState(), menu, by_id.get, [{"id": "m1", "price": 460, "quantity": 1}])
     assert "Phirni" in hint and "Gulab Jamun" not in hint
+
+
+def test_add_ons_in_a_sides_section_are_never_suggested():
+    from app.agent.salesflow import _ranked
+    menu = [
+        {"id": "x1", "name": "Extra Sauce", "category": "Sides", "veg": True, "is_available": True, "sort_order": 0},
+        {"id": "x2", "name": "Regular French Fries", "category": "Sides", "veg": True, "is_available": True, "sort_order": 1},
+    ]
+    assert [d["name"] for d in _ranked(menu, "side", set(), False, False, 2)] == ["Regular French Fries"]
