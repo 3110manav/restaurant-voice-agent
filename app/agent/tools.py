@@ -461,12 +461,13 @@ def build_tools(
         if item.get("ingredients"):
             lines.append(f"Ingredients: {', '.join(item['ingredients'])}")
         if item.get("allergens"):
-            lines.append(f"Contains: {', '.join(item['allergens'])}")
+            lines.append(f"Contains: {', '.join(item['allergens'])}. If the guest has an allergy to any of these, tell "
+                         "them plainly the dish contains it.")
         suits = diets.labels(item)
         if "veg" in item:  # food only: medicines and groceries have no diets
             lines.append(f"Suitable for: {', '.join(suits)}." if suits else
-                         "Not marked Jain, vegan, eggless, gluten-free, dairy-free or nut-free: never say it is; for those, "
-                         "the guest can ask for it as a note on the dish.")
+                         "Not marked Jain, vegan, eggless, gluten-free, dairy-free or nut-free: it is none of these. If "
+                         "the guest asks, say plainly it isn't; never offer a note for it.")
         others = [t for t in item.get("tags") or [] if t not in diets.FEATURE_TAGS]
         if others:
             lines.append(f"Tags: {', '.join(others)}")
