@@ -359,16 +359,16 @@ export function CallsBoardView({
       {error && <p className="text-sm text-destructive">{error}</p>}
       {data && <Summary funnel={data.funnel} />}
       <div className="rounded-lg border bg-background">
-        <Table>
+        <Table className="min-w-[1080px] table-fixed [&_td]:whitespace-normal [&_td]:break-words">
           <TableHeader>
             <TableRow>
-              <TableHead>Time</TableHead>
-              <TableHead>Customer</TableHead>
+              <TableHead className="w-24">Time</TableHead>
+              <TableHead className="w-40">Customer</TableHead>
               <TableHead>Order</TableHead>
-              <TableHead>Special requests</TableHead>
-              <TableHead>Delivery</TableHead>
-              <TableHead className="text-right">Total</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead className="w-40">Special requests</TableHead>
+              <TableHead className="w-52">Delivery</TableHead>
+              <TableHead className="w-24 text-right">Total</TableHead>
+              <TableHead className="w-60">Status</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -394,7 +394,7 @@ export function CallsBoardView({
                   <TableCell>
                     <Requests order={o} />
                   </TableCell>
-                  <TableCell className="max-w-56 text-sm">
+                  <TableCell className="text-sm">
                     <Badge variant="outline" className="capitalize">
                       {o.fulfilment === "dine_in" ? "Dine in" : (o.fulfilment ?? "—")}
                     </Badge>
@@ -481,15 +481,15 @@ export function DroppedCartsView({ data, error }: { data: CallsBoard | null; err
         {data && ` ${waiting.length} still within the window to win back, worth ${formatPrice(waiting.reduce((t, c) => t + c.total, 0))}.`}
       </p>
       <div className="rounded-lg border bg-background">
-        <Table>
+        <Table className="min-w-[900px] table-fixed [&_td]:whitespace-normal [&_td]:break-words">
           <TableHeader>
             <TableRow>
-              <TableHead>Last active</TableHead>
-              <TableHead>Customer</TableHead>
+              <TableHead className="w-28">Last active</TableHead>
+              <TableHead className="w-40">Customer</TableHead>
               <TableHead>Left in the cart</TableHead>
-              <TableHead>Delivery</TableHead>
-              <TableHead className="text-right">Value</TableHead>
-              <TableHead>Status</TableHead>
+              <TableHead className="w-52">Delivery</TableHead>
+              <TableHead className="w-24 text-right">Value</TableHead>
+              <TableHead className="w-48">Status</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -512,7 +512,7 @@ export function DroppedCartsView({ data, error }: { data: CallsBoard | null; err
                       <span className="mt-1 block text-xs font-medium text-amber-700 dark:text-amber-400">{c.special_requests}</span>
                     )}
                   </TableCell>
-                  <TableCell className="max-w-56 text-sm">
+                  <TableCell className="text-sm">
                     {c.fulfilment ? (
                       <Badge variant="outline" className="capitalize">
                         {c.fulfilment}
