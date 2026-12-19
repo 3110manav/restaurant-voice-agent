@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 
 from app import erp
 from app.customers.session import CustomerSession
-from app.agent import promotions
+from app.agent import diets, promotions
 from app.agent.salesflow import SalesState, dessert_offer, first_order_offer
 from app.currency import format_price
 from app.table.service import unplaced
@@ -68,8 +68,7 @@ def _item_descriptor(item: dict, prices: bool = True) -> str:
         bits.append(f"spice: {item['spice_level']}")
     if item.get("brand"):
         bits.append(f"brand: {item['brand']}")
-    if JAIN_TAG in (item.get("tags") or []):
-        bits.append("can be made Jain")
+    bits += diets.labels(item)
     if item.get("sold_on_calls") is False:
         bits.append("not available on phone orders")
     elif item.get("is_available") is False:
@@ -144,26 +143,12 @@ TELL_NOTED = (
 )
 
 
-_JAIN = re.compile(r"\bjain\b|जैन", re.I)
-JAIN_TAG = "jain-available"
+def diet_refusal(item: dict, note: str, menu: list[dict]) -> str | None:
+    """A Jain / vegan / eggless / gluten-free... request this dish can't meet, from its own data (app/agent/diets.py)."""
+    return diets.refusal(item, note, menu)
 
 
-def jain_refusal(item: dict, note: str, menu: list[dict]) -> str | None:
-    """A Jain request the dish can't meet, as an instruction for the agent, or None. A non-veg dish is never Jain.
-    When the menu tags its Jain dishes (tag "jain-available"), only those can be made Jain; a menu with no Jain
-    tags at all leaves it to the restaurant, as a note. Before this, "make the Chicken Tikka Nachos Jain" was noted
-    for the kitchen and the guest was told the restaurant would check it."""
-    if not _JAIN.search(note or ""):
-        return None
-    tagged = [d for d in menu if JAIN_TAG in (d.get("tags") or []) and d.get("is_available", True)]
-    if item.get("veg") is not False and (not tagged or JAIN_TAG in (item.get("tags") or [])):
-        return None
-    why = "it is non-veg" if item.get("veg") is False else "the restaurant doesn't make it Jain"
-    options = ", ".join(d["name"] for d in tagged[:6])
-    offer = (f" Dishes the restaurant can make Jain: {options}. Offer one or two of these that suit what they asked for."
-             if options else " Ask what else they would like.")
-    return (f"NOT DONE: {item['name']} can't be made Jain ({why}). Never note it for the kitchen or say the restaurant "
-            f"will check: tell the guest plainly it can't be made Jain.{offer}")
+jain_refusal = diet_refusal  # the first diet this covered
 
 
 # "What do you recommend?", "kuch accha batao", "what's popular": a question about the menu as a whole, answered
@@ -405,6 +390,14 @@ def build_tools(
             lines.append(f"Ingredients: {', '.join(item['ingredients'])}")
         if item.get("allergens"):
             lines.append(f"Contains: {', '.join(item['allergens'])}")
+        suits = diets.labels(item)
+        if "veg" in item:  # food only: medicines and groceries have no diets
+            lines.append(f"Suitable for: {', '.join(suits)}." if suits else
+                         "Not marked Jain, vegan, eggless, gluten-free, dairy-free or nut-free: never say it is; for those, "
+                         "the guest can ask for it as a note on the dish.")
+        others = [t for t in item.get("tags") or [] if t not in diets.FEATURE_TAGS]
+        if others:
+            lines.append(f"Tags: {', '.join(others)}")
         if item.get("brand"):
             lines.append(f"Brand: {item['brand']}")
         if _medicine_note(item):
@@ -428,7 +421,7 @@ def build_tools(
                 results.append(issue)
                 problem = True
                 continue
-            refusal = jain_refusal(item, line.note, getattr(menu_store, "menu", None) or [])
+            refusal = diet_refusal(item, line.note, getattr(menu_store, "menu", None) or [])
             if refusal:
                 results.append(refusal)
                 problem = True
@@ -507,7 +500,7 @@ def build_tools(
             return (f"'{name}' could be any of: {'; '.join(_line_label(l) for l in candidates)}. "
                     "Ask the customer which one, then call add_note with that exact name.")
         for line in candidates[:1]:
-            refusal = jain_refusal((getattr(menu_store, "get", None) or (lambda _: None))(line["id"]) or line, text, getattr(menu_store, "menu", None) or [])
+            refusal = diet_refusal((getattr(menu_store, "get", None) or (lambda _: None))(line["id"]) or line, text, getattr(menu_store, "menu", None) or [])
             if refusal:
                 emit({"type": "problem"})
                 return refusal

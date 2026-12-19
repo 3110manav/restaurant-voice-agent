@@ -120,3 +120,48 @@ def test_adding_jain_to_a_chicken_dish_already_in_the_cart_is_refused(monkeypatc
     tools = {t.name: t for t in build_tools(cart, JainStore())}
     result = tools["add_note"].invoke({"name": "Chicken Tikka Nachos", "note": "Jain"})
     assert result.startswith("NOT DONE") and "note" not in cart[0]
+
+
+# --- Every diet is answered from the dish's own data: tags, allergens, ingredients, veg ------------------------------
+
+from app.agent import diets  # noqa: E402
+
+TIRAMISU = {"id": "t1", "name": "Tiramisu", "price": 400.0, "description": "", "veg": True, "tags": ["eggless", "italian"], "allergens": ["dairy", "gluten"],
+            "ingredients": ["coffee", "cream cheese"], "is_available": True}
+NOIR = {"id": "t2", "name": "Chocolate Noir", "price": 400.0, "description": "", "veg": True, "tags": ["sweet"], "allergens": ["dairy"],
+        "ingredients": ["dark chocolate"], "is_available": True}
+OMELETTE = {"id": "t3", "name": "Cheese Omelette", "price": 400.0, "description": "", "veg": True, "tags": [], "allergens": ["egg"], "ingredients": ["eggs"],
+            "is_available": True}
+DESSERTS = [TIRAMISU, NOIR, OMELETTE]
+
+
+def test_an_allergen_on_the_dish_rules_a_diet_out_whatever_its_tags():
+    refusal = diets.refusal(TIRAMISU, "gluten free please", DESSERTS)
+    assert refusal.startswith("NOT DONE: Tiramisu can't be made gluten-free (it contains gluten)")
+    assert "dairy" in diets.refusal(TIRAMISU, "vegan", DESSERTS)
+
+
+def test_only_dishes_tagged_for_a_diet_take_it_once_the_restaurant_tags_any():
+    assert diets.refusal(TIRAMISU, "eggless", DESSERTS) is None
+    refusal = diets.refusal(NOIR, "eggless hai na? eggless chahiye", DESSERTS)
+    assert "doesn't make it eggless" in refusal and "Tiramisu" in refusal
+    assert "contains egg" in diets.refusal(OMELETTE, "without egg", DESSERTS)
+
+
+def test_a_diet_nobody_tagged_is_left_to_the_restaurant_unless_the_dish_rules_it_out():
+    assert diets.refusal(NOIR, "nut free", DESSERTS) is None  # no allergen, no nut-free tags anywhere: a note
+    assert diets.refusal(NOIR, "less sugar", DESSERTS) is None  # not a diet
+
+
+def test_item_details_reads_out_what_the_dish_is_suitable_for_and_its_tags():
+    from app.agent.tools import build_tools
+
+    class Store:
+        menu = DESSERTS
+        def get(self, i): return next((d for d in DESSERTS if d["id"] == i), None)
+        def find_by_name(self, n): return next((d for d in DESSERTS if d["name"].lower() == n.lower()), None)
+
+    tools = {t.name: t for t in build_tools([], Store())}
+    tiramisu = tools["get_item_details"].invoke({"name": "Tiramisu"})
+    assert "Contains: dairy, gluten" in tiramisu and "Suitable for: eggless." in tiramisu and "Tags: italian" in tiramisu
+    assert "never say it is" in tools["get_item_details"].invoke({"name": "Chocolate Noir"})
