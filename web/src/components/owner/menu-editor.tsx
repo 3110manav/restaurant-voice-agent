@@ -43,6 +43,7 @@ export function MenuEditor({
   posName?: string | null;
 }) {
   const { restaurant, categories, dishes } = menu;
+  const serving = menu.serving ?? {};
   const [editing, setEditing] = useState<MenuItem | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetKey, setSheetKey] = useState(0);
@@ -193,8 +194,9 @@ export function MenuEditor({
       {grouped.map(({ category, items }) => (
         <section key={category} className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-muted-foreground">
+            <h3 className="flex flex-wrap items-center gap-2 text-sm font-semibold text-muted-foreground">
               {category} ({items.length})
+              {serving[category] && <ServingBadge {...serving[category]} />}
             </h3>
             {!readOnly && items.some((d) => d.pos_item_id) && (
               <div className="flex items-center gap-1 text-xs">
@@ -236,6 +238,7 @@ export function MenuEditor({
                   <p className="truncate text-sm font-medium">{dish.name}</p>
                   <p className="truncate text-xs text-muted-foreground">{priceLabel(dish)}</p>
                 </div>
+                {serving[dish.category]?.now === false && <ServingBadge {...serving[dish.category]} />}
                 <Badge variant="outline" className="text-[10px]">
                   {STORY_BADGE[dish.knowledge_status ?? "missing"]}
                 </Badge>
@@ -346,5 +349,21 @@ export function MenuEditor({
         }}
       />
     </div>
+  );
+}
+
+/** A timed category (breakfast 7-11:30): green while it is served, amber outside its times, when calls can't sell it. */
+function ServingBadge({ times, now }: { times: string; now: boolean }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
+        now ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-300" : "bg-amber-500/15 text-amber-800 dark:text-amber-300"
+      )}
+      title={now ? `Served ${times}` : `Callers can't order this now: served ${times}`}
+    >
+      <span className={cn("size-1.5 rounded-full", now ? "bg-emerald-500" : "bg-amber-500")} />
+      {now ? `Serving now · ${times}` : `Not served now · ${times}`}
+    </span>
   );
 }

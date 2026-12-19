@@ -71,6 +71,8 @@ def _item_descriptor(item: dict, prices: bool = True) -> str:
     bits += diets.labels(item)
     if item.get("sold_on_calls") is False:
         bits.append("not available on phone orders")
+    elif item.get("not_served_now"):
+        bits.append(f"served only {item['not_served_now']}, not right now")
     elif item.get("is_available") is False:
         bits.append("currently unavailable")
     return ", ".join(bits)
@@ -279,6 +281,9 @@ def add_item_to_cart(
         return f"{quantity} of one item is more than I can take by voice. Ask the customer to confirm the number, up to {MAX_LINE_QUANTITY}."
     if item.get("sold_on_calls") is False:  # the owner's switch: a dish the restaurant doesn't deliver
         return f"{item['name']} isn't available on phone orders."
+    if item.get("not_served_now"):  # breakfast after breakfast hours: the category's serving times
+        return (f"{item['name']} is served only {item['not_served_now']}, not right now. Tell the guest when it is "
+                "served and offer something they can have now.")
     if item.get("is_available") is False:
         return f"{item['name']} isn't available right now."
 

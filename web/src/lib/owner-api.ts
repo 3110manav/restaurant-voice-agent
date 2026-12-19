@@ -39,6 +39,8 @@ export interface OwnerMenu {
   restaurant: OwnerRestaurant;
   categories: string[];
   dishes: MenuItem[];
+  /** Categories with serving times: how the agent says them, and whether they are served at this moment. */
+  serving?: Record<string, { times: string; now: boolean }>;
 }
 
 export interface DishInput {
@@ -439,15 +441,47 @@ export interface Tonight {
   sessions: number;
 }
 
+/** One guest of the restaurant, by phone number: every order they placed (call, WhatsApp, web) and table visits. */
 export interface Customer {
-  id: string;
-  phone: string;
+  /** Opaque id for this guest's page; never their number. */
+  key: string;
+  customer_id: string | null;
   name: string | null;
+  phone: string;
+  orders: number;
+  /** Total of their orders, cancelled ones left out. */
+  spent: number;
+  table_visits: number;
+  channels: string[];
+  first_seen_at: string | null;
+  last_seen_at: string | null;
+  last_address: string | null;
   offers_opt_in: boolean;
-  visits: number;
-  first_seen_at: string;
-  last_visit_at: string;
 }
+
+export interface CustomerOrder {
+  id: string;
+  created_at: string;
+  ref: string | null;
+  channel: string;
+  fulfilment: string | null;
+  status: string | null;
+  payment_status: string | null;
+  total: number;
+  address: string | null;
+  special_requests: string | null;
+  items: { name: string; quantity: number; variant: string | null; note: string | null }[];
+  call_id: string | null;
+}
+
+export interface CustomerHistory {
+  customer: Customer;
+  addresses: { line: string; area: string | null; landmark: string | null; is_default: boolean }[];
+  orders: CustomerOrder[];
+}
+
+export const fetchCustomerHistory = (restaurantId: string, key: string) =>
+  ownerFetch<CustomerHistory>(`restaurants/${restaurantId}/customers/by-key/${encodeURIComponent(key)}`);
 
 export interface MonthlyReport {
   month: string;
@@ -748,3 +782,26 @@ export async function fetchRxMedia(restaurantId: string, orderId: string, index:
   }
   return URL.createObjectURL(await res.blob());
 }
+
+// When each menu category is served (breakfast 7-11:30), for restaurants without a POS (app/menu/timings.py).
+export interface ServeWindow {
+  from: string;
+  to: string;
+  /** 0 = Monday … 6 = Sunday; missing = every day. */
+  days?: number[];
+}
+
+export interface CategoryTimes {
+  id: string;
+  name: string;
+  serve_times: ServeWindow[];
+}
+
+export const fetchMenuTimings = (restaurantId: string) =>
+  ownerFetch<{ categories: CategoryTimes[] }>(`restaurants/${restaurantId}/menu/timings`).then((r) => r.categories);
+
+export const saveCategoryTimes = (restaurantId: string, categoryId: string, serveTimes: ServeWindow[]) =>
+  ownerFetch<{ category: CategoryTimes }>(`restaurants/${restaurantId}/menu/categories/${categoryId}/timings`, {
+    method: "PUT",
+    body: { serve_times: serveTimes },
+  });

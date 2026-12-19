@@ -23,9 +23,10 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app import agent_config, call_log, db, hq, owner_board, support, team, transcripts
-from app.menu import repository, service
+from app.menu import repository, service, timings
 from app.menu.snapshot import menu_cache
 from app.phone import kitchen, tickets
+from app.customers import directory as customer_directory
 from app.table import repository as table_repository, service as table_service
 
 logger = logging.getLogger("sarthi.owner_api")
@@ -349,6 +350,36 @@ def get_menu(restaurant_id: str, user_id: str = Depends(current_user_id)) -> dic
     return {"restaurant": restaurant, **service.menu_for_owner(restaurant_id)}
 
 
+class ServeTimesIn(BaseModel):
+    serve_times: list[dict] = Field(default_factory=list)
+
+
+@router.get("/restaurants/{restaurant_id}/menu/timings")
+def menu_timings(restaurant_id: str, user_id: str = Depends(current_user_id)) -> dict:
+    """Each menu category with the times it is served (breakfast 7-11:30); none = all day."""
+    _restaurant_for(user_id, restaurant_id)
+    rows = (db.get_client().table("menu_categories").select("id,name,sort_order,serve_times")
+            .eq("restaurant_id", restaurant_id).order("sort_order").execute().data)
+    return {"categories": [{**r, "serve_times": r.get("serve_times") or []} for r in rows]}
+
+
+@router.put("/restaurants/{restaurant_id}/menu/categories/{category_id}/timings")
+def set_menu_timings(restaurant_id: str, category_id: str, body: ServeTimesIn,
+                     user_id: str = Depends(current_user_id)) -> dict:
+    """Sets when one category is served; an empty list makes it all day. Calls follow it within seconds."""
+    _restaurant_for(user_id, restaurant_id, editor=True)
+    try:
+        windows = timings.clean(body.serve_times)
+    except timings.BadTimes as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    rows = (db.get_client().table("menu_categories").update({"serve_times": windows or None})
+            .eq("id", category_id).eq("restaurant_id", restaurant_id).execute().data)
+    if not rows:
+        raise HTTPException(status_code=404, detail="Category not found")
+    repository.bump_menu_version(restaurant_id)
+    return {"category": {**rows[0], "serve_times": windows}}
+
+
 @router.post("/restaurants/{restaurant_id}/dishes")
 def create_dish(restaurant_id: str, body: DishIn, user_id: str = Depends(current_user_id)) -> dict:
     restaurant = _restaurant_for(user_id, restaurant_id, editor=True)
@@ -649,9 +680,20 @@ def table_close(restaurant_id: str, row_id: str, user_id: str = Depends(current_
 
 @router.get("/restaurants/{restaurant_id}/customers")
 def customers(restaurant_id: str, user_id: str = Depends(current_user_id)) -> dict:
-    """The restaurant's own customer list (owners and managers only: it holds phone numbers)."""
+    """The restaurant's own customers: everyone who ordered (call, WhatsApp, web) or left a number at a table, with
+    their orders and spend. Owners and managers only: it holds full phone numbers."""
     _restaurant_for(user_id, restaurant_id, editor=True)
-    return {"customers": table_repository.list_customers(restaurant_id)}
+    return {"customers": customer_directory.list_customers(restaurant_id)}
+
+
+@router.get("/restaurants/{restaurant_id}/customers/by-key/{key}")
+def customer_history(restaurant_id: str, key: str, user_id: str = Depends(current_user_id)) -> dict:
+    """One customer: their saved addresses and every past order."""
+    _restaurant_for(user_id, restaurant_id, editor=True)
+    found = customer_directory.history(restaurant_id, key)
+    if found is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    return found
 
 
 @router.get("/restaurants/{restaurant_id}/customers/{customer_id}/visits")

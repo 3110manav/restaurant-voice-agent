@@ -39,7 +39,9 @@ import { OverviewTab } from "@/components/owner/overview-tab";
 import { PharmacyReviewTab } from "@/components/owner/pharmacy-review";
 import { SarthiLogo, SarthiMark } from "@/components/brand/sarthi-mark";
 import { RestaurantTile, SarthiTopBar } from "@/components/owner/owner-chrome";
-import { CustomersTab, ReportTab, TonightTab } from "@/components/owner/pilot-tabs";
+import { CustomersTab } from "@/components/owner/customers-tab";
+import { ServingTimes } from "@/components/owner/serving-times";
+import { ReportTab, TonightTab } from "@/components/owner/pilot-tabs";
 import { SettingsTab } from "@/components/owner/settings-tab";
 import { SupportTab } from "@/components/owner/support-tab";
 import { useOwnerSession } from "@/components/owner/use-owner-session";
@@ -71,7 +73,7 @@ const ALL_SECTIONS: Section[] = [
   { key: "tonight", label: "Tonight", icon: CalendarClock, group: "Today", table: true },
   { key: "calls", label: "Call log", icon: PhoneCall, group: "Insights", managers: true },
   { key: "conversations", label: "Conversations", icon: MessagesSquare, group: "Insights", table: true, managers: true },
-  { key: "customers", label: "Customers", icon: UsersRound, group: "Insights", table: true, managers: true },
+  { key: "customers", label: "Customers", icon: UsersRound, group: "Insights", managers: true },
   { key: "report", label: "Monthly report", icon: BarChart3, group: "Insights", table: true },
   { key: "orders", label: "Orders", icon: ClipboardList, group: "Insights", table: true },
   { key: "requests", label: "Table requests", icon: Table2, group: "Insights", table: true },
@@ -429,7 +431,13 @@ function Console({ id, email }: { id: string; email: string }) {
             <>
               {current.key === "pharmacy" && <PharmacyReviewTab restaurantId={restaurant.id} />}
               {current.key === "overview" && <OverviewTab restaurantId={restaurant.id} restaurantName={restaurant.name} />}
-              {current.key === "menu" && <MenuEditor menu={menu} onChanged={reload} posName={posName} />}
+              {current.key === "menu" && (
+                <div className="flex flex-col gap-4">
+                  {/* A POS restaurant's menu follows the POS's own item timings. */}
+                  {!posName && <ServingTimes restaurantId={restaurant.id} serving={menu.serving} onChanged={reload} />}
+                  <MenuEditor menu={menu} onChanged={reload} posName={posName} />
+                </div>
+              )}
               {current.key === "board" && <CallsBoardTab restaurantId={restaurant.id} />}
               {current.key === "callbacks" && <SupportTab restaurantId={restaurant.id} />}
               {current.key === "calls" && <CallLogTab restaurantId={restaurant.id} />}

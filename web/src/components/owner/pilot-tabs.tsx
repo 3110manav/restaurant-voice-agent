@@ -1,21 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
   closeTable,
   fetchMonthlyReport,
   fetchTonight,
-  listCustomers,
   markTablePaid,
   markTableServed,
-  fetchCustomerVisits,
-  type Customer,
-  type CustomerVisit,
   type MonthlyReport,
   type OwnerRestaurant,
   type StageAverages,
@@ -23,7 +18,7 @@ import {
   type Tonight,
   type TonightTable,
 } from "@/lib/owner-api";
-import { cn, formatPrice, formatTime } from "@/lib/utils";
+import { cn, formatPrice } from "@/lib/utils";
 
 const POLL_MS = 8000;
 const MIGRATION_HINT = "If this keeps happening, check that supabase/migrations/003_table_pilot.sql has been run.";
@@ -203,155 +198,6 @@ function StageBreakdown({ averages, baseline, title }: { averages: StageAverages
             </div>
           ))}
         </div>
-      </CardContent>
-    </Card>
-  );
-}
-
-// ----------------------------------------------------------------- customers --
-
-function toCsv(rows: Customer[]): string {
-  const cell = (value: string | number | boolean | null) => `"${String(value ?? "").replace(/"/g, '""')}"`;
-  const header = ["Name", "Phone", "Visits", "First visit", "Last visit", "Offers on"];
-  const lines = rows.map((c) =>
-    [c.name, c.phone, c.visits, c.first_seen_at, c.last_visit_at, c.offers_opt_in ? "yes" : "no"].map(cell).join(",")
-  );
-  return [header.map(cell).join(","), ...lines].join("\n");
-}
-
-export function CustomersTab({ restaurant }: { restaurant: OwnerRestaurant }) {
-  const load = useCallback(() => listCustomers(restaurant.id), [restaurant.id]);
-  const { data, error } = usePolled<Customer[]>(load, 0);
-  const [query, setQuery] = useState("");
-  const [open, setOpen] = useState<Customer | null>(null);
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return (data ?? []).filter((c) => !q || c.phone.includes(q) || (c.name ?? "").toLowerCase().includes(q));
-  }, [data, query]);
-
-  function exportCsv() {
-    const blob = new Blob(["﻿" + toCsv(data ?? [])], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${restaurant.slug}-customers.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  const optedIn = (data ?? []).filter((c) => c.offers_opt_in).length;
-
-  return (
-    <div className="flex flex-col gap-3">
-      <LoadError error={error} />
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold">Your customers</h2>
-          <p className="text-sm text-muted-foreground">
-            Guests who shared their number at the bill. This list belongs to your restaurant
-            {data ? `: ${data.length} customers, ${optedIn} with offers on.` : "."}
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Input
-            aria-label="Search customers"
-            placeholder="Search name or number"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="h-9 w-52"
-          />
-          <Button variant="outline" className="h-9" disabled={!data?.length} onClick={exportCsv}>
-            Export CSV
-          </Button>
-        </div>
-      </div>
-      <div className="overflow-x-auto rounded-lg border">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Customer</TableHead>
-              <TableHead className="text-right">Visits</TableHead>
-              <TableHead>Last visit</TableHead>
-              <TableHead>Offers</TableHead>
-              <TableHead>
-                <span className="sr-only">Past visits</span>
-              </TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {shown.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={5} className="text-center text-muted-foreground">
-                  {data ? "No customers yet." : "Loading…"}
-                </TableCell>
-              </TableRow>
-            ) : (
-              shown.map((c) => (
-                <TableRow key={c.id}>
-                  <TableCell>
-                    <div className="font-medium">{c.name ?? "Name not given"}</div>
-                    <div className="font-mono text-xs text-muted-foreground">{c.phone}</div>
-                  </TableCell>
-                  <TableCell className="text-right tabular-nums">{c.visits}</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{formatTime(c.last_visit_at)}</TableCell>
-                  <TableCell className={c.offers_opt_in ? "text-green-700 dark:text-green-400" : "text-muted-foreground"}>
-                    {c.offers_opt_in ? "On" : "Off"}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button size="sm" variant="outline" className="h-9" onClick={() => setOpen(c)}>
-                      Past visits
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))
-            )}
-          </TableBody>
-        </Table>
-      </div>
-      {open && <CustomerVisits key={open.id} restaurantId={restaurant.id} customer={open} onClose={() => setOpen(null)} />}
-    </div>
-  );
-}
-
-function CustomerVisits({ restaurantId, customer, onClose }: { restaurantId: string; customer: Customer; onClose: () => void }) {
-  const load = useCallback(() => fetchCustomerVisits(restaurantId, customer.id), [customer.id, restaurantId]);
-  const { data, error } = usePolled<CustomerVisit[]>(load, 0);
-  return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-3">
-        <div>
-          <CardTitle>{customer.name ?? customer.phone}: past visits</CardTitle>
-          <CardDescription>
-            {customer.visits} {customer.visits === 1 ? "visit" : "visits"}, first on {formatTime(customer.first_seen_at)}
-          </CardDescription>
-        </div>
-        <Button size="sm" variant="ghost" className="h-9" onClick={onClose}>
-          Close
-        </Button>
-      </CardHeader>
-      <CardContent className="flex flex-col">
-        {error && <p className="text-sm text-destructive">{error}</p>}
-        {!data ? (
-          <p className="text-sm text-muted-foreground">Loading…</p>
-        ) : data.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No table visits recorded with this number.</p>
-        ) : (
-          data.map((v) => (
-            <div key={v.seated_at} className="flex flex-wrap justify-between gap-2 border-t py-2.5 text-sm">
-              <span>
-                <span className="text-muted-foreground">
-                  {formatTime(v.seated_at)}
-                  {v.table_no ? ` · Table ${v.table_no}` : ""} ·{" "}
-                </span>
-                {v.ordered.map((l) => `${l.quantity} × ${l.name}${l.variant ? ` (${l.variant})` : ""}${l.note ? ` [${l.note}]` : ""}`).join(", ") || "Nothing ordered"}
-              </span>
-              <span className="font-medium">
-                {v.bill_total ? formatPrice(v.bill_total) : "—"}
-                {v.rating ? ` · ${v.rating}★` : ""}
-              </span>
-            </div>
-          ))
-        )}
       </CardContent>
     </Card>
   );

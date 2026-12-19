@@ -28,7 +28,7 @@ import time
 from rapidfuzz import fuzz, process
 
 from app.agent import promotions
-from app.menu import embedding, repository
+from app.menu import embedding, repository, timings
 from app.menu.translit import has_devanagari, to_roman
 
 logger = logging.getLogger("sarthi.menu")
@@ -59,7 +59,7 @@ def _sound(text: str) -> str:
     return " ".join(words)
 
 
-def dish_from_row(row: dict, category_names: dict[str, str]) -> dict:
+def dish_from_row(row: dict, category_names: dict[str, str], category_times: dict[str, list] | None = None) -> dict:
     variants = sorted(row.get("dish_variants") or [], key=lambda v: v.get("sort_order", 0))
     dish = {
         "id": row["id"],
@@ -89,6 +89,8 @@ def dish_from_row(row: dict, category_names: dict[str, str]) -> dict:
         # Set when the dish comes from the restaurant's POS: its name, price, sizes and stock are the POS's to change.
         "pos_item_id": row.get("pos_item_id"),
         "sort_order": row.get("sort_order", 0),
+        # When its category is served (breakfast 7-11:30); checked against the clock by LiveMenu, not here.
+        "serve_times": (category_times or {}).get(row.get("category_id")) or [],
     }
     if row["is_veg"] is None:
         del dish["veg"]  # groceries and medicines are not veg or non-veg
@@ -264,8 +266,9 @@ class MenuCache:
                 return None
             categories, rows = repository.load_menu_rows(restaurant["id"])
             names = {c["id"]: c["name"] for c in categories}
+            times = {c["id"]: c.get("serve_times") or [] for c in categories}
             menu = RestaurantMenu(
-                restaurant, categories, [dish_from_row(r, names) for r in rows], restaurant["menu_version"]
+                restaurant, categories, [dish_from_row(r, names, times) for r in rows], restaurant["menu_version"]
             )
             self._entries[slug] = (menu, time.monotonic())
             return menu
@@ -274,8 +277,17 @@ class MenuCache:
 menu_cache = MenuCache()
 
 
+def at_this_hour(dish: dict | None, now=None) -> dict | None:
+    """`dish` as it is right now: outside its category's serving times (breakfast after 11:30) a copy that isn't
+    available, with `not_served_now` saying when it is served. The cached snapshot itself never changes."""
+    if dish is None or not dish.get("serve_times") or timings.served_now(dish["serve_times"], now):
+        return dish
+    return {**dish, "is_available": False, "not_served_now": timings.describe(dish["serve_times"])}
+
+
 class LiveMenu:
-    """The menu handle an agent session holds (see module docstring)."""
+    """The menu handle an agent session holds (see module docstring). Every dish it returns is as it is at this
+    hour (at_this_hour)."""
 
     def __init__(self, slug: str, cache: MenuCache = menu_cache):
         self.slug = slug
@@ -293,20 +305,20 @@ class LiveMenu:
 
     @property
     def menu(self) -> list[dict]:
-        return self._current().menu
+        return [at_this_hour(d) for d in self._current().menu]
 
     @property
     def categories(self) -> list[str]:
         return self._current().categories
 
     def get(self, item_id: str) -> dict | None:
-        return self._current().get(item_id)
+        return at_this_hour(self._current().get(item_id))
 
     def find_by_name(self, name: str) -> dict | None:
-        return self._current().find_by_name(name)
+        return at_this_hour(self._current().find_by_name(name))
 
     def candidates(self, name: str, limit: int = 4) -> list[dict]:
-        return self._current().candidates(name, limit)
+        return [at_this_hour(d) for d in self._current().candidates(name, limit)]
 
     def search(self, query: str, k: int = 4) -> list[dict]:
-        return self._current().search(query, k)
+        return [at_this_hour(d) for d in self._current().search(query, k)]
