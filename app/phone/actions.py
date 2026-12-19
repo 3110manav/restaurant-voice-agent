@@ -2,7 +2,7 @@
 is conditional on the order's current state, so a double tap or a late tap can't undo anything."""
 import logging
 
-from app.phone import messages, numbers, outbox, repository
+from app.phone import kitchen, messages, numbers, outbox, repository
 
 logger = logging.getLogger("sarthi.phone.actions")
 
@@ -35,7 +35,18 @@ def handle_button(sender: str, button_id: str) -> str:
         return "not_owner"
 
     ref = order["payment_ref"]
-    if action == "accept":
+    if action == "accept" and kitchen.managed_here(order):
+        # The same step as the dashboard's Accept: the guest gets "accepted, ready in 30 minutes" once, and the
+        # board, "where is my order?" and the later steps all follow from it (app/phone/kitchen.py).
+        try:
+            kitchen.move(order, "accepted", prep_minutes=kitchen.DEFAULT_PREP_MINUTES, by="owner_whatsapp")
+            _tell_owner(order, store, f"Order {ref} accepted, ready in {kitchen.DEFAULT_PREP_MINUTES} minutes. The "
+                                      "customer has been told. Change the time or mark the next steps on the dashboard.")
+            result = "accepted"
+        except kitchen.StepRefused:
+            _tell_owner(order, store, f"Order {ref} is already {(order.get('pos_status') or order['status']).replace('_', ' ')}.")
+            result = "unchanged"
+    elif action == "accept":
         moved = repository.move_order(order_id, {"status": "placed"}, {"status": "accepted"})
         if moved:
             _tell_customer(moved, store, "accepted")

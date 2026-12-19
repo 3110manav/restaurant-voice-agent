@@ -65,22 +65,23 @@ def forget() -> None:
 
 
 def access(user_id: str, restaurant_id: str, method: str, path: str) -> bool:
-    """True if a non-member may open this restaurant (a platform admin, reading). Raises 403 for an admin's write."""
+    """True if a non-member may open this restaurant: a platform admin, with the owner's full access (reading and
+    changing the menu, settings, the AI agent, orders...). Every change HQ makes is logged in hq_access_log, so a
+    client can always be shown who changed what; reads are logged at most once a minute per page."""
     if not is_platform_admin(user_id):
         return False
-    if method.upper() not in {"GET", "HEAD", "OPTIONS"}:
-        raise HTTPException(status_code=403, detail="Sarthi HQ access is read-only")
-    _log(user_id, restaurant_id, method, path)
+    _log(user_id, restaurant_id, method, path, write=method.upper() not in {"GET", "HEAD", "OPTIONS"})
     return True
 
 
-def _log(user_id: str, restaurant_id: str, method: str, path: str) -> None:
+def _log(user_id: str, restaurant_id: str, method: str, path: str, write: bool = False) -> None:
     key = (user_id, restaurant_id, path)
     now = time.monotonic()
     with _lock:
-        if _logged.get(key, 0) > now:
+        if not write and _logged.get(key, 0) > now:
             return
-        _logged[key] = now + 60
+        if not write:
+            _logged[key] = now + 60
         if len(_logged) > 5000:
             _logged.clear()
     try:

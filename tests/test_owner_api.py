@@ -153,7 +153,7 @@ def hq_admin(monkeypatch, client):
 
     logged = []
     monkeypatch.setattr(hq, "is_platform_admin", lambda uid: uid == "u-stranger")
-    monkeypatch.setattr(hq, "_log", lambda *args: logged.append(args))
+    monkeypatch.setattr(hq, "_log", lambda *args, **kw: logged.append(args + (kw.get("write", False),)))
     client.hq_log = logged
     return client
 
@@ -164,11 +164,12 @@ def test_hq_admin_reads_any_restaurant_and_is_logged(hq_admin):
     assert hq_admin.hq_log and hq_admin.hq_log[0][:3] == ("u-stranger", "r1", "GET")
 
 
-def test_hq_admin_is_read_only(hq_admin):
-    r = hq_admin.post("/owner/restaurants/r1/dishes", json={"name": "X", "price": 1}, headers=bearer("good-stranger"))
-    assert r.status_code == 403 and "read-only" in r.json()["detail"]
-    r = hq_admin.post("/owner/restaurants/r1/requests/q1/resolve", headers=bearer("good-stranger"))
-    assert r.status_code == 403
+def test_hq_admin_can_change_anything_an_owner_can_and_every_change_is_logged(hq_admin, monkeypatch):
+    saved = []
+    monkeypatch.setattr(service, "save_dish", lambda rest, did, payload: saved.append(payload) or {"ok": 1})
+    r = hq_admin.patch("/owner/restaurants/r1/dishes/d1", json={"is_bestseller": True}, headers=bearer("good-stranger"))
+    assert r.status_code == 200 and saved == [{"is_bestseller": True}]
+    assert ("u-stranger", "r1", "PATCH", "/owner/restaurants/r1/dishes/d1", True) in hq_admin.hq_log
 
 
 def test_non_admin_stranger_still_gets_404(hq_admin):

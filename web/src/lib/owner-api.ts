@@ -180,6 +180,19 @@ export const retryPosOrder = (restaurantId: string, orderId: string) =>
     method: "POST",
   });
 
+export type KitchenStep = "accepted" | "food_ready" | "dispatched" | "delivered" | "cancelled";
+
+/** Move an order of a restaurant without a POS along; the guest gets the WhatsApp for that step. */
+export const moveOrder = (
+  restaurantId: string,
+  orderId: string,
+  input: { step: KitchenStep; prep_minutes?: number; rider_name?: string; rider_phone?: string; reason?: string }
+) =>
+  ownerFetch<{ order: BoardOrder & { next_steps: KitchenStep[] } }>(`restaurants/${restaurantId}/orders/${orderId}/step`, {
+    method: "POST",
+    body: input,
+  });
+
 export const fetchOwnerMenu = (id: string) => ownerFetch<OwnerMenu>(`restaurants/${id}/menu`);
 
 export const fetchOwnerNdas = (restaurantId: string) =>
@@ -261,7 +274,16 @@ export interface BoardOrder {
   pos_status?: string | null;
   pos_order_id?: string | null;
   pos_error?: string | null;
-  pos_meta?: { minimum_prep_time?: number; rider_name?: string; cancel_reason?: string; test_label?: string } | null;
+  pos_meta?: {
+    minimum_prep_time?: number;
+    rider_name?: string;
+    rider_phone_number?: string;
+    cancel_reason?: string;
+    test_label?: string;
+    history?: { status: string; at: string; by?: string }[];
+  } | null;
+  /** What the kitchen can mark next, for a restaurant without a POS (empty when the POS moves the order). */
+  next_steps?: KitchenStep[];
 }
 
 export interface DroppedCart {

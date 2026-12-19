@@ -267,7 +267,7 @@ function Console({ id, email }: { id: string; email: string }) {
   const { restaurant } = menu;
   const hq = restaurant.role === "hq";
   const isManager = restaurant.role === "owner" || restaurant.role === "manager";
-  const canView = isManager || hq; // HQ sees everything an owner sees, read-only
+  const canView = isManager || hq; // HQ sees and changes everything an owner can; its changes are logged
   const accent = isHexColor(restaurant.accent_color) ? restaurant.accent_color : "#1c1c1e";
   const isPharmacy = restaurant.business_type === "pharmacy";
   // A pharmacy opens on its WhatsApp orders (the pharmacist's review queue); other stores never see that tab.
@@ -365,7 +365,7 @@ function Console({ id, email }: { id: string; email: string }) {
           <div className="flex items-center gap-2 bg-charcoal px-6 py-2 text-xs text-ivory lg:border-l lg:border-white/10">
             <ShieldCheck className="size-3.5 text-saffron" aria-hidden />
             <span>
-              <span className="font-medium">Sarthi HQ view</span> · read-only. Your visit is logged for {restaurant.name}.
+              <span className="font-medium">Sarthi HQ</span> · full access. Every change you make is logged for {restaurant.name}.
             </span>
           </div>
         )}
@@ -427,9 +427,9 @@ function Console({ id, email }: { id: string; email: string }) {
             <p className="text-sm text-muted-foreground">Only owners and managers can see {current.label.toLowerCase()}.</p>
           ) : (
             <>
-              {current.key === "pharmacy" && <PharmacyReviewTab restaurantId={restaurant.id} readOnly={hq} />}
+              {current.key === "pharmacy" && <PharmacyReviewTab restaurantId={restaurant.id} />}
               {current.key === "overview" && <OverviewTab restaurantId={restaurant.id} restaurantName={restaurant.name} />}
-              {current.key === "menu" && <MenuEditor menu={menu} onChanged={reload} readOnly={hq} posName={posName} />}
+              {current.key === "menu" && <MenuEditor menu={menu} onChanged={reload} posName={posName} />}
               {current.key === "board" && <CallsBoardTab restaurantId={restaurant.id} />}
               {current.key === "callbacks" && <SupportTab restaurantId={restaurant.id} />}
               {current.key === "calls" && <CallLogTab restaurantId={restaurant.id} />}
@@ -445,7 +445,6 @@ function Console({ id, email }: { id: string; email: string }) {
                 <SettingsTab
                   restaurant={restaurant}
                   onChanged={reload}
-                  readOnly={hq}
                   liveBlocked={nda && !nda.signed ? "You can go live once the agreement with Sarthi is signed (see Agreement)." : null}
                 />
               )}

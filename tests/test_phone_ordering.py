@@ -287,7 +287,9 @@ def test_accept_updates_the_order_and_tells_the_customer(fake, store):
     order = placed_order(store, fake)
     assert tap(order, "accept") == "accepted"
     assert fake.tables["orders"][0]["status"] == "accepted"
-    assert "is accepted" in customer_messages(fake)[0]  # in English, whatever language the call was in
+    # in English, whatever language the call was in; the same words as a POS restaurant's guest, with the time
+    assert "has accepted your order" in customer_messages(fake)[0] and "30 minutes" in customer_messages(fake)[0]
+    assert fake.tables["orders"][0]["pos_status"] == "accepted"  # the board's next steps follow from here
 
 
 def test_a_double_tap_changes_nothing_and_doesnt_message_the_customer_twice(fake, store):
