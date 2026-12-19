@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from app import erp
 from app.customers.session import CustomerSession
 from app.agent import diets, promotions
-from app.agent.salesflow import SalesState, dessert_offer, first_order_offer
+from app.agent.salesflow import _suggestable, SalesState, dessert_offer, first_order_offer
 from app.currency import format_price
 from app.table.service import unplaced
 
@@ -163,13 +163,19 @@ _VEG = re.compile(r"\bveg\b|vegetarian|शाकाहारी|वेज", re.I
 SEARCH_SHOWN = 5
 SEARCH_POOL = 12
 # Words that ask for more, not for a kind of dish: "aur paneer options" searches paneer.
-_MORE_WORDS = {"more", "other", "others", "another", "options", "option", "else", "some", "something", "any", "please",
+_MORE_WORDS = {"strictly", "pure", "more", "other", "others", "another", "options", "option", "else", "some", "something", "any", "please",
                "aur", "dusra", "dusre", "doosra", "kuch", "koi", "bhi", "batao", "dikhao", "aur", "different", "the", "a",
                "in", "with", "for", "me", "dish", "dishes", "items", "item", "have", "you", "do", "what"}
 
 
-def _search_words(query: str) -> list[str]:
-    return [w for w in re.findall(r"\w+", (query or "").lower()) if w not in _MORE_WORDS and len(w) > 2]
+_DIET_WORDS = {"veg", "vegetarian", "non", "nonveg"}
+
+
+def _search_words(query: str, names: bool = False) -> list[str]:
+    """The words that say what the guest wants. For matching dish names, "veg" / "vegetarian" are left out: they
+    filter the result instead (a vegetarian pasta is "Veg Pesto Pasta", not a dish called vegetarian)."""
+    skip = _MORE_WORDS | (_DIET_WORDS if names else set())
+    return [w for w in re.findall(r"\w+", (query or "").lower()) if w not in skip and len(w) > 2]
 
 
 def _search_key(query: str) -> str:
@@ -178,25 +184,39 @@ def _search_key(query: str) -> str:
 
 
 def _search_pool(menu_store, query: str) -> list[dict]:
-    """Every dish a search could offer, best first: dishes whose NAME has the guest's words, then the closest by
-    meaning. A paneer search once offered three dishes by meaning and left out "Sriracha Paneer"."""
-    words = _search_words(query)
+    """Every dish a search could offer, best first, in tiers: dishes whose NAME has all the guest's words, then
+    names with some of them, then the closest by meaning. Bestsellers lead only within a tier, so a bestseller
+    "Chicken Paprika" never pushes "Veg Paprika Pasta" off a "paprika pasta" search. "Veg" / "vegetarian" (and not
+    non-veg) keeps only veg dishes; "non-veg" / chicken... keeps only non-veg ones."""
+    words = _search_words(query, names=True)
     menu = [d for d in getattr(menu_store, "menu", None) or [] if d.get("is_available", True)]
-    named = [d for d in menu if words and all(w in d["name"].lower() for w in words)]
-    named += [d for d in menu if words and d not in named and any(w in d["name"].lower() for w in words)]
     try:
-        close = menu_store.search(query, k=SEARCH_POOL)
+        close = list(menu_store.search(query, k=SEARCH_POOL) or [])
     except TypeError:
-        close = menu_store.search(query)
+        close = list(menu_store.search(query) or [])
+    every_word = [d for d in menu if words and all(w in d["name"].lower() for w in words)]
+    some_word = [d for d in menu if words and d not in every_word and any(w in d["name"].lower() for w in words)]
+    best_first = lambda ds: sorted(ds, key=lambda d: "bestseller" not in (d.get("featured") or []))  # stable
     pool = []
-    for d in named + list(close or []):
-        if d.get("is_available", True) and d["name"] not in {p["name"] for p in pool}:
+    # When dish names match, those are the answer; matches by meaning only fill in for a mood ("something light").
+    # A meaning match stays when the dish's own text has the guest's words (Naranja Pesto Cubes is paneer), so a
+    # "pasta" search is never padded with "Extra Sauce".
+    def mentions(d: dict) -> bool:
+        text = " ".join([d.get("description") or "", d.get("long_description") or "", " ".join(d.get("ingredients") or []),
+                         " ".join(d.get("tags") or [])]).lower()
+        return any(w in text for w in words)
+    if every_word or some_word:
+        ranked = best_first(every_word) + best_first(some_word) + best_first([d for d in close if mentions(d)])
+    else:
+        ranked = best_first(close)
+    for d in ranked:
+        if d.get("is_available", True) and d["name"] not in {p["name"] for p in pool} and _suggestable(d):
             pool.append(d)
-    # Bestsellers first among equals: a pasta question hears the most-ordered pasta first.
-    head = [d for d in pool if d in named]
-    tail = [d for d in pool if d not in named]
-    best_first = lambda ds: sorted(ds, key=lambda d: "bestseller" not in (d.get("featured") or []))
-    return best_first(head) + best_first(tail)
+    if _VEG.search(query or "") and not _NON_VEG.search(query or ""):
+        pool = [d for d in pool if d.get("veg") is not False]
+    elif re.search(r"\bnon[- ]?veg|नॉन", query or "", re.I):
+        pool = [d for d in pool if d.get("veg") is not True]
+    return pool
 
 
 def _bestsellers_for(menu_store, query: str, limit: int = 5) -> list[dict]:

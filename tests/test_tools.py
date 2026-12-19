@@ -188,7 +188,7 @@ class _PaneerStore:
     categories = ["Starters", "Mains"]
     menu = [
         {"id": str(i), "name": n, "category": "Starters", "price": 500.0, "veg": True, "description": "", "featured": [],
-         "is_available": True}
+         "is_available": True, "ingredients": ["paneer"] if n == "Naranja Pesto Cubes" else []}
         for i, n in enumerate(["Shaslik Paneer Steak", "Spicy Thai Paneer With Beetroot Rice", "Naranja Pesto Cubes",
                                "Sriracha Paneer", "Greek Salad", "Veg Pink Pasta", "Lotus Stem Chilli"])
     ]
@@ -209,10 +209,49 @@ def test_a_dish_named_after_what_the_guest_asked_is_never_left_out():
 
 def test_more_options_brings_new_dishes_then_says_plainly_there_are_no_more():
     from app.agent.tools import build_tools
-    tools = {t.name: t for t in build_tools([], _PaneerStore())}
-    first = tools["search_menu"].invoke({"query": "paneer"})
-    assert "There are more matches" in first
-    more = tools["search_menu"].invoke({"query": "aur paneer options"})
-    assert more.startswith("- ") and "Sriracha Paneer" not in more and "Lotus Stem Chilli" in more
-    last = tools["search_menu"].invoke({"query": "some other paneer options please"})
-    assert last.startswith("NO MORE") and "Shaslik Paneer Steak" in last  # still listed, for a price question
+    store = _PaneerStore()
+    tools = {t.name: t for t in build_tools([], store)}
+    import app.agent.tools as t
+    shown, t.SEARCH_SHOWN = t.SEARCH_SHOWN, 2  # two at a time, so "more" has something left to give
+    try:
+        first = tools["search_menu"].invoke({"query": "paneer"})
+        assert "There are more matches" in first
+        more = tools["search_menu"].invoke({"query": "aur paneer options"})
+        assert more.startswith("- ") and "Shaslik" not in more and "Sriracha Paneer" in more
+        last = tools["search_menu"].invoke({"query": "some other paneer options please"})
+        assert last.startswith("NO MORE") and "Lotus Stem Chilli" not in last  # never padded with unrelated dishes
+    finally:
+        t.SEARCH_SHOWN = shown
+
+
+class _PastaStore:
+    """The Fusion Kitchen's pastas, two of them bestsellers, plus a bestseller "Chicken Paprika" that isn't pasta."""
+    categories = ["Pasta", "Mains", "Sides"]
+    menu = [
+        {"id": n, "name": n, "category": "Pasta", "price": 500.0, "veg": veg, "description": "", "is_available": True,
+         "featured": ["bestseller"] if best else []}
+        for n, veg, best in [("Alfredo Pasta Non Veg", False, True), ("Veg Pink Pasta", True, True),
+                             ("Chicken Paprika", False, True), ("Pink Pasta Non Veg", False, False),
+                             ("Paprika Pasta Non Veg", False, False), ("Veg Paprika Pasta", True, False),
+                             ("Veg Pesto Pasta", True, False), ("Veg Alfredo Pasta", True, False),
+                             ("Extra Sauce", True, False)]
+    ]
+
+    def search(self, query, k=4):
+        return [d for d in self.menu if d["name"] in ("Extra Sauce", "Chicken Paprika")]
+
+
+def test_a_named_pasta_is_found_even_when_bestsellers_match_one_word():
+    from app.agent.tools import build_tools
+    tools = {t.name: t for t in build_tools([], _PastaStore())}
+    result = tools["search_menu"].invoke({"query": "paprika pasta"})
+    names = [line[2:].split(" (")[0] for line in result.splitlines() if line.startswith("- ")]
+    assert names[:2] == ["Paprika Pasta Non Veg", "Veg Paprika Pasta"] and "Extra Sauce" not in names
+
+
+def test_a_vegetarian_search_lists_only_veg_dishes_and_all_of_them():
+    from app.agent.tools import build_tools
+    tools = {t.name: t for t in build_tools([], _PastaStore())}
+    result = tools["search_menu"].invoke({"query": "I am strictly vegetarian, pasta"})
+    names = [line[2:].split(" (")[0] for line in result.splitlines() if line.startswith("- ")]
+    assert set(names) == {"Veg Pink Pasta", "Veg Paprika Pasta", "Veg Pesto Pasta", "Veg Alfredo Pasta"}
