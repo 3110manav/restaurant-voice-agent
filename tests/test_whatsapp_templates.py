@@ -37,13 +37,15 @@ def test_the_number_of_values_the_code_sends_matches_the_template(monkeypatch):
     notify.prescription_arrived(channels.Channel("c", "r1", "P", None, "T", (), ("+919822222222",)), store, {"short_code": "K7M2P"}, "M", "Ravi")
     notify.tell_customer_update(channels.Channel("c", "r1", "P", None, "T", (), ()), store, {"caller_phone": "+919876543210", "short_code": "K7M2P"}, "ok")
     for key, name in notify.TEMPLATES.items():
-        if key in JOURNEY:
+        if key in JOURNEY | JOURNEY_V3:
             continue  # sent by app/phone/journey.py: checked below
         assert sent[name] == len(set(template_defs.variables(template_defs.DEFINITIONS[key]["body"]))), key
 
 
 JOURNEY = {"order_receipt", "order_receipt_prepaid", "order_accepted", "order_ready", "order_dispatched",
            "order_delivered", "order_delivered_review", "order_cancelled", "restaurant_contact", "customer_request"}
+JOURNEY_V3 = {"order_bill_delivery", "order_bill_pickup", "order_bill_delivery_prepaid", "order_bill_pickup_prepaid",
+              "order_accepted_pickup", "order_accepted_delivery"}
 
 
 def test_journey_messages_fill_every_variable(monkeypatch):
@@ -74,8 +76,15 @@ def test_submit_creates_only_the_missing_templates(monkeypatch):
     created = []
 
     def handler(request):
+        if request.method == "GET" and request.url.path.endswith("/app"):
+            return httpx.Response(200, json={"id": "APP1"})
         if request.method == "GET":
             return httpx.Response(200, json={"data": [{"name": "sarthi_order_alert", "language": "en", "status": "APPROVED"}]})
+        if request.url.path.endswith("/APP1/uploads"):
+            return httpx.Response(200, json={"id": "upload:SESSION1"})
+        if "upload:SESSION1" in request.url.path:
+            assert request.headers["file_offset"] == "0" and request.content.startswith(b"\x89PNG")
+            return httpx.Response(200, json={"h": "HANDLE1"})
         body = __import__("json").loads(request.content)
         created.append(body)
         return httpx.Response(200, json={"id": "1", "status": "PENDING"})
@@ -85,6 +94,8 @@ def test_submit_creates_only_the_missing_templates(monkeypatch):
     assert len(created) == len(notify.TEMPLATES) - 1 and all(r == "created" for n, r in results.items() if n != "sarthi_order_alert")
     sample = created[0]
     assert sample["category"] == "UTILITY" and sample["language"] == "en"
+    images = [c for c in created if c["components"][0]["type"] == "HEADER"]
+    assert len(images) == 4 and all(c["components"][0]["example"]["header_handle"] == ["HANDLE1"] for c in images)
     assert sample["components"][0]["example"]["body_text"] == [template_defs.DEFINITIONS[next(k for k, v in notify.TEMPLATES.items() if v == sample["name"])]["samples"]]
 
 
@@ -92,8 +103,14 @@ def test_a_rejected_submission_reports_metas_reason(monkeypatch):
     monkeypatch.setenv("WHATSAPP_ACCESS_TOKEN", "t")
 
     def handler(request):
+        if request.method == "GET" and request.url.path.endswith("/app"):
+            return httpx.Response(200, json={"id": "APP1"})
         if request.method == "GET":
             return httpx.Response(200, json={"data": []})
+        if request.url.path.endswith("/APP1/uploads"):
+            return httpx.Response(200, json={"id": "upload:S"})
+        if "upload:S" in request.url.path:
+            return httpx.Response(200, json={"h": "H"})
         return httpx.Response(400, json={"error": {"code": 100, "message": "Invalid parameter", "error_user_msg": "Body ends with a variable"}})
 
     results = whatsapp_templates.submit("WABA1", httpx.Client(transport=httpx.MockTransport(handler)))

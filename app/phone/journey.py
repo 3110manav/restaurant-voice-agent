@@ -89,7 +89,12 @@ def status_message(order: dict, status: str, meta: dict, restaurant: str) -> tup
     pickup = (order.get("order_type") or order.get("fulfilment")) == "pickup"
     if status == "accepted":
         minutes = str(meta.get("minimum_prep_time") or 30)
-        return "customer_accepted", _message("order_accepted", [name, restaurant, ref, minutes])
+        params = [name, restaurant, ref, minutes]
+        v2 = _message("order_accepted", params)
+        if not bill_v3_enabled():
+            return "customer_accepted", v2
+        key = "order_accepted_pickup" if pickup else "order_accepted_delivery"
+        return "customer_accepted", {**_message(key, params), "fallback": v2}
     if status == "food_ready":
         if not pickup:
             return None
@@ -138,11 +143,77 @@ def on_pos_status(order: dict, status: str, meta: dict) -> str | None:
     return kind
 
 
+def bill_v3_enabled() -> bool:
+    """The picture bill and the pickup/delivery wording (template_defs "order_bill_*", "order_accepted_*"): on once
+    Meta has approved them. Needs the journey templates on too."""
+    return templates_enabled() and os.environ.get("WHATSAPP_BILL_V3", "").strip().lower() in {"1", "true", "yes"}
+
+
+def _money(amount: float) -> str:
+    from app.phone.bill_image import money
+
+    return money(amount)
+
+
+def _v3_total(order: dict) -> str:
+    bill = order.get("bill") or {}
+    text = _money(order["total"])
+    extras = []
+    if bill.get("discount"):
+        extras.append(f"you saved {_money(bill['discount'])}")
+    if bill.get("tax"):
+        extras.append(f"incl. {_money(bill['tax'])} GST")
+    return f"{text} ({', '.join(extras)})" if extras else text
+
+
+def _v3_receipt(order: dict, store_name: str, fallback: dict, payment: str, upi: str | None) -> dict:
+    """The v3 bill: the picture on top (drawn when the outbox sends it) and the short text below. `fallback` is the
+    v2 body, sent instead if the picture or the v3 template fails."""
+    from app.phone import bill_image
+
+    pickup = order.get("order_type") == "pickup"
+    name, ref, total = _first_name(order), order["payment_ref"], _v3_total(order)
+    place = english(order.get("address")) or "your address"
+    if upi:
+        amount = _money(order["total"])
+        pay_to = f"{upi} with {ref} in the note"
+        key = "order_bill_pickup_prepaid" if pickup else "order_bill_delivery_prepaid"
+        params = ([name, store_name, ref, total, amount, pay_to] if pickup
+                  else [name, store_name, ref, place, total, amount, pay_to])
+        pay_line = f"Pay {amount} by UPI to confirm the order"
+    else:
+        # The v2 words say "Pay on delivery" for both; a pickup is paid at the counter.
+        how = (payment or "").strip()
+        if how.startswith("Pay on delivery or at pickup"):
+            how = "Pay at pickup." if pickup else "Pay on delivery."
+        elif pickup and how.startswith("Pay on delivery"):
+            how = "Pay at pickup" + how[len("Pay on delivery"):]
+        key = "order_bill_pickup" if pickup else "order_bill_delivery"
+        params = [name, store_name, ref, total, how] if pickup else [name, store_name, ref, place, total, how]
+        base = how.split(" by UPI")[0].rstrip(",. ")
+        base = base[: -len(", or")] if base.endswith(", or") else base[: -len(" or")] if base.endswith(" or") else base
+        pay_line = base + (", or by UPI" if " by UPI" in how else "")
+    data = bill_image.bill_data(order, store_name)
+    data["pay"] = pay_line
+    return {"type": "template", "key": key, "params": params, "text": render(key, params),
+            "bill_image": data, "fallback": fallback}
+
+
 def receipt_body(order: dict, store_name: str, text_body: dict, payment: str, upi: str | None = None) -> dict:
     """The bill right after the call: Team Sarthi introducing itself for the restaurant, with the order.
     With `upi` ("id (payee)") it is the pay-first bill: pay, reply DONE, then the restaurant accepts."""
     if not templates_enabled():
         return text_body
+    v2 = _v2_receipt(order, store_name, text_body, payment, upi)
+    if bill_v3_enabled():
+        try:
+            return _v3_receipt(order, store_name, v2, payment, upi)
+        except Exception:
+            logger.exception("couldn't build the picture bill for order %s; sending the v2 receipt", order.get("id"))
+    return v2
+
+
+def _v2_receipt(order: dict, store_name: str, text_body: dict, payment: str, upi: str | None = None) -> dict:
     bill = order.get("bill") or {}
     total = float(order["total"])
     total_text = f"Total Rs {total:,.2f}".replace(".00", "")

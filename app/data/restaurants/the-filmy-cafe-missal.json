@@ -1,0 +1,468 @@
+{
+ "restaurant": {
+  "slug": "the-filmy-cafe-missal",
+  "name": "The Filmy Cafe Missal",
+  "cuisine": "Maharashtrian street food: misal pav, vadapav and bhaji",
+  "tagline": "Misal with a little masala drama.",
+  "agent_name": "Arjun",
+  "accent_color": "#b91c1c",
+  "agent_rules": "- Misal Pav and Special Misal come with pav: if the guest wants extra pav or less spicy, put it in that dish's note.\n- Everything on the menu is vegetarian.\n- Vada Sample is priced at Rs 70."
+ },
+ "categories": [
+  "Misal",
+  "Snacks",
+  "Bhaji",
+  "Beverages"
+ ],
+ "dishes": [
+  {
+   "category": "Misal",
+   "name": "Misal Pav",
+   "price": 100,
+   "is_veg": true,
+   "order_role": "food",
+   "short_description": "Spicy sprouted-moth curry topped with crunchy farsan, served with soft pav.",
+   "long_description": "Misal Pav is the cafe's signature: sprouted moth beans cooked in a fiery, flavourful Maharashtrian curry, topped with crunchy farsan, chopped onion and a squeeze of lemon, and served with soft buttered pav. Scoop it up with the pav, and ask for extra pav or a milder spice level if you like. It makes a filling meal on its own, and the lemon and onion keep every bite fresh. A Pune favourite for breakfast, lunch or an evening bite.",
+   "ingredients": [
+    "sprouted moth beans",
+    "farsan",
+    "onion",
+    "lemon",
+    "spices",
+    "pav"
+   ],
+   "allergens": [
+    "gluten"
+   ],
+   "tags": [
+    "signature",
+    "filling"
+   ],
+   "spice_level": "hot",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": true,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Taak",
+    "Lassi",
+    "Chaha"
+   ],
+   "sort_order": 1
+  },
+  {
+   "category": "Misal",
+   "name": "Special Misal",
+   "price": 140,
+   "is_veg": true,
+   "order_role": "food",
+   "short_description": "The loaded misal: more topping, more crunch, served with pav.",
+   "long_description": "Special Misal is the full-feature version of the classic misal: the same spicy sprouted-moth curry, loaded with extra farsan, onion and toppings for more crunch and a bigger plate, served with pav and lemon. Choose it when you are hungry or want to share a heavier meal. It is spicy, so cool it down with taak or lassi on the side. The cafe's most generous plate and a good pick for first-timers who want the full experience.",
+   "ingredients": [
+    "sprouted moth beans",
+    "farsan",
+    "onion",
+    "lemon",
+    "spices",
+    "pav"
+   ],
+   "allergens": [
+    "gluten"
+   ],
+   "tags": [
+    "signature",
+    "filling"
+   ],
+   "spice_level": "hot",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Taak",
+    "Lassi"
+   ],
+   "sort_order": 2
+  },
+  {
+   "category": "Snacks",
+   "name": "Vada Sample",
+   "price": 70,
+   "is_veg": true,
+   "order_role": "food",
+   "short_description": "A small plate of crisp vada, a quick taste of the cafe's spicy flavours.",
+   "long_description": "Vada Sample is a smaller plate of crisp, golden vada, made for a quick taste of the cafe's spicy flavours without ordering a full meal. It is a light, crunchy snack that goes well with a hot cup of tea, and a good starter before misal. Order it when you want something small, or add it to the table to share. Served hot and fresh from the kadhai.",
+   "ingredients": [
+    "potato",
+    "gram flour",
+    "spices",
+    "oil"
+   ],
+   "allergens": [
+    "gluten"
+   ],
+   "tags": [
+    "snack",
+    "shareable"
+   ],
+   "spice_level": "medium",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Chaha",
+    "Misal Pav"
+   ],
+   "sort_order": 3
+  },
+  {
+   "category": "Snacks",
+   "name": "Matki Bhel",
+   "price": 70,
+   "is_veg": true,
+   "order_role": "food",
+   "short_description": "Tangy, crunchy bhel made with sprouted moth beans, onion and farsan.",
+   "long_description": "Matki Bhel is a cold, tangy snack made from sprouted moth beans tossed with chopped onion, tomato, farsan and a squeeze of lemon. It is crunchy, fresh and lightly spicy, with a protein-rich bite from the sprouts. Choose it when you want something lighter than misal, to enjoy as a snack or alongside a drink. Mixed fresh when you order so it stays crisp.",
+   "ingredients": [
+    "sprouted moth beans",
+    "onion",
+    "tomato",
+    "farsan",
+    "lemon",
+    "spices"
+   ],
+   "allergens": [],
+   "tags": [
+    "light",
+    "snack",
+    "high-protein"
+   ],
+   "spice_level": "medium",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "sort_order": 4
+  },
+  {
+   "category": "Snacks",
+   "name": "Vadapav",
+   "price": 20,
+   "is_veg": true,
+   "order_role": "food",
+   "short_description": "Mumbai's favourite: a spiced potato fritter in a soft pav with chutney.",
+   "long_description": "Vadapav is the classic Maharashtrian street snack: a spiced potato fritter coated in gram flour batter and fried until golden, tucked into a soft pav with dry garlic chutney and a green chilli on the side. It is hot, simple and filling, and the most affordable item on the menu. Order a couple with a cup of chai for a quick, satisfying bite at any time of day.",
+   "ingredients": [
+    "potato",
+    "gram flour",
+    "pav",
+    "garlic chutney",
+    "green chilli",
+    "spices"
+   ],
+   "allergens": [
+    "gluten"
+   ],
+   "tags": [
+    "snack",
+    "budget-friendly"
+   ],
+   "spice_level": "medium",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Chaha"
+   ],
+   "sort_order": 5
+  },
+  {
+   "category": "Snacks",
+   "name": "Cheese Vadapav",
+   "price": 40,
+   "is_veg": true,
+   "order_role": "food",
+   "short_description": "Vadapav with a layer of melted cheese for a richer bite.",
+   "long_description": "Cheese Vadapav takes the classic vadapav, a spiced potato fritter in a soft pav with chutney, and adds a layer of melted cheese for a richer, creamier bite. The cheese softens the spice, so it is a good choice for kids and anyone who likes things mild. Served hot. Order it as a snack with tea, or as a small meal with a second one.",
+   "ingredients": [
+    "potato",
+    "gram flour",
+    "pav",
+    "cheese",
+    "garlic chutney",
+    "spices"
+   ],
+   "allergens": [
+    "gluten",
+    "dairy"
+   ],
+   "tags": [
+    "snack",
+    "kids-favourite"
+   ],
+   "spice_level": "mild",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Chaha"
+   ],
+   "sort_order": 6
+  },
+  {
+   "category": "Bhaji",
+   "name": "Kanda Bhaji",
+   "price": 50,
+   "is_veg": true,
+   "order_role": "food",
+   "short_description": "Crisp, golden onion fritters, served hot.",
+   "long_description": "Kanda Bhaji are thin onion slices mixed with spiced gram flour batter and fried until crisp and golden. They are crunchy outside, soft and sweet inside, and best eaten hot with a cup of chai, especially on a rainy evening. A shareable snack for the table, and a great side to misal. Made fresh in small batches so they arrive crisp.",
+   "ingredients": [
+    "onion",
+    "gram flour",
+    "green chilli",
+    "spices",
+    "oil"
+   ],
+   "allergens": [
+    "gluten"
+   ],
+   "tags": [
+    "snack",
+    "shareable",
+    "monsoon-favourite"
+   ],
+   "spice_level": "medium",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Chaha",
+    "Misal Pav"
+   ],
+   "sort_order": 7
+  },
+  {
+   "category": "Bhaji",
+   "name": "Batata Bhaji",
+   "price": 40,
+   "is_veg": true,
+   "order_role": "food",
+   "short_description": "Crisp potato fritters, spiced and fried golden.",
+   "long_description": "Batata Bhaji is made of potato slices dipped in a spiced gram flour batter and fried until crisp outside and soft inside. It is mildly spicy, comforting and filling, and goes well with chai or as a side to misal. A simple, shareable snack for any time of day. Served hot.",
+   "ingredients": [
+    "potato",
+    "gram flour",
+    "spices",
+    "oil"
+   ],
+   "allergens": [
+    "gluten"
+   ],
+   "tags": [
+    "snack",
+    "shareable"
+   ],
+   "spice_level": "mild",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Chaha"
+   ],
+   "sort_order": 8
+  },
+  {
+   "category": "Bhaji",
+   "name": "Gol Bhaji",
+   "price": 40,
+   "is_veg": true,
+   "order_role": "food",
+   "short_description": "Round, crunchy fritters, a bite-sized tea-time snack.",
+   "long_description": "Gol Bhaji are round, bite-sized fritters made from spiced gram flour batter and fried until crisp and golden. They are light, crunchy and easy to share, a good pick for tea-time or for adding a crunchy extra to misal. Served hot.",
+   "ingredients": [
+    "gram flour",
+    "onion",
+    "spices",
+    "oil"
+   ],
+   "allergens": [
+    "gluten"
+   ],
+   "tags": [
+    "snack",
+    "shareable"
+   ],
+   "spice_level": "medium",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Chaha"
+   ],
+   "sort_order": 9
+  },
+  {
+   "category": "Beverages",
+   "name": "Coffee",
+   "price": 25,
+   "is_veg": true,
+   "order_role": "drink",
+   "short_description": "Hot, milky coffee.",
+   "long_description": "Coffee is a hot, milky cup made fresh for a quick pick-me-up. It is gently sweet and comforting, a good pair for vadapav or bhaji when you want something other than chai. Served hot.",
+   "ingredients": [
+    "coffee",
+    "milk",
+    "sugar"
+   ],
+   "allergens": [
+    "dairy"
+   ],
+   "tags": [
+    "hot-drink"
+   ],
+   "spice_level": "none",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Vadapav"
+   ],
+   "sort_order": 10
+  },
+  {
+   "category": "Beverages",
+   "name": "Chaha",
+   "price": 15,
+   "is_veg": true,
+   "order_role": "drink",
+   "short_description": "Hot masala tea, the classic Maharashtrian chai.",
+   "long_description": "Chaha is the classic Maharashtrian tea: strong, milky and sweet, brewed hot with ginger and spices. It is the best partner for vadapav, kanda bhaji and every other fritter on the menu, and the most affordable drink here. Order one or several for the table.",
+   "ingredients": [
+    "tea",
+    "milk",
+    "sugar",
+    "ginger"
+   ],
+   "allergens": [
+    "dairy"
+   ],
+   "tags": [
+    "hot-drink",
+    "budget-friendly"
+   ],
+   "spice_level": "none",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Vadapav",
+    "Kanda Bhaji"
+   ],
+   "sort_order": 11
+  },
+  {
+   "category": "Beverages",
+   "name": "Taak",
+   "price": 20,
+   "is_veg": true,
+   "order_role": "drink",
+   "short_description": "Cool, salted spiced buttermilk, the best answer to a spicy misal.",
+   "long_description": "Taak is chilled spiced buttermilk, lightly salted and flavoured with roasted cumin and coriander. It is cooling and refreshing, and the ideal drink to balance a spicy misal. Light on the stomach, it is easy to order alongside any meal.",
+   "ingredients": [
+    "buttermilk",
+    "cumin",
+    "coriander",
+    "salt"
+   ],
+   "allergens": [
+    "dairy"
+   ],
+   "tags": [
+    "cold-drink",
+    "cooling"
+   ],
+   "spice_level": "none",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Misal Pav",
+    "Special Misal"
+   ],
+   "sort_order": 12
+  },
+  {
+   "category": "Beverages",
+   "name": "Lassi",
+   "price": 40,
+   "is_veg": true,
+   "order_role": "drink",
+   "short_description": "Thick, chilled, sweet lassi made with curd.",
+   "long_description": "Lassi is a thick, chilled drink made from curd, lightly sweetened and smooth. It cools down the heat of a spicy misal and works as a small treat on its own. Served cold.",
+   "ingredients": [
+    "curd",
+    "sugar"
+   ],
+   "allergens": [
+    "dairy"
+   ],
+   "tags": [
+    "cold-drink",
+    "cooling"
+   ],
+   "spice_level": "none",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Misal Pav",
+    "Special Misal"
+   ],
+   "sort_order": 13
+  },
+  {
+   "category": "Beverages",
+   "name": "Solkadhi",
+   "price": 10,
+   "is_veg": true,
+   "order_role": "drink",
+   "short_description": "Pink, tangy kokum and coconut milk drink, a cooling Konkan classic.",
+   "long_description": "Solkadhi is a Konkan coast favourite made from kokum and coconut milk, lightly spiced with garlic, green chilli and coriander. It is pink, tangy and cooling, and helps settle the stomach after a spicy plate of misal. Served chilled. At just Rs 10, it is the easiest way to cool down any meal here.",
+   "ingredients": [
+    "kokum",
+    "coconut milk",
+    "garlic",
+    "green chilli",
+    "coriander",
+    "salt"
+   ],
+   "allergens": [],
+   "tags": [
+    "cold-drink",
+    "cooling",
+    "budget-friendly"
+   ],
+   "spice_level": "mild",
+   "knowledge_status": "ai_draft",
+   "is_bestseller": false,
+   "is_new": false,
+   "promo_note": "",
+   "pairs_with": [
+    "Misal Pav",
+    "Special Misal"
+   ],
+   "sort_order": 14
+  }
+ ]
+}

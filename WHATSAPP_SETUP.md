@@ -63,6 +63,8 @@ Code: `app/phone/journey.py` (journey messages), `app/whatsapp/concierge.py` (me
 | `WHATSAPP_GRAPH_VERSION` | Meta API version (default `v23.0`) | Keep as is |
 | `WHATSAPP_DISPLAY_NUMBER` | Shown to owners as "Bills are sent from" | The number, e.g. `+91 98…` |
 | `WHATSAPP_JOURNEY_TEMPLATES` | `1` = send the journey as approved templates | Set after approval |
+| `WHATSAPP_BILL_V3` | `1` = the bill as a picture (one line per item, discount, charges) and pickup/delivery wording for "accepted" (`sarthi_order_bill_*`, `sarthi_order_accepted_pickup/_delivery`). If the picture or a v3 template fails, the v2 message goes instead | Set after `python -m app.whatsapp_templates --submit` and Meta's approval |
+| `WHATSAPP_APP_ID` | Meta app ID, for uploading the sample bill when submitting image templates. Optional: asked from Meta when unset | Only for `--submit` |
 
 All of them go on the **API service on Render**. Locally, only what you're testing is needed (`WHATSAPP_ACCESS_TOKEN` + `WHATSAPP_WABA_ID` to submit templates).
 
@@ -94,7 +96,7 @@ Check their status:
 | `sarthi_customer_request` | To the restaurant team's number (or the owner's): why that guest called, and their number |
 | `sarthi_order_alert`, `sarthi_rx_order`, `sarthi_order_confirmation`, `sarthi_rx_request`, `sarthi_order_update`, `sarthi_rx_received` | Older ones, for stores chatting from their own number |
 
-The journey templates end with the footer **"Powered by Sarthi AI"**, and carry no disclaimers. The v1 versions (without `_v2`) were replaced before approval and can be deleted in WhatsApp Manager. A template's wording can't be edited after approval. To change it, edit `template_defs.py`, give it a new name in `app/whatsapp/notify.py` (or with the `WHATSAPP_TPL_*` variable), and submit again.
+The journey templates end with the footer **"Powered by Sarthi AI"**, and carry no disclaimers. The v1 versions (without `_v2`) were deleted from Meta on 21 Dec 2026. A template's wording can't be edited after approval. To change it, edit `template_defs.py`, give it a new name in `app/whatsapp/notify.py` (or with the `WHATSAPP_TPL_*` variable), and submit again.
 
 ## 5. What each restaurant sets (owner dashboard)
 

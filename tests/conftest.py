@@ -6,3 +6,4 @@ import pytest
 def _no_journey_templates(monkeypatch):
     """WhatsApp journey messages go as plain text unless a test switches templates on itself."""
     monkeypatch.delenv("WHATSAPP_JOURNEY_TEMPLATES", raising=False)
+    monkeypatch.delenv("WHATSAPP_BILL_V3", raising=False)

@@ -381,3 +381,36 @@ def test_a_prescription_alert_is_plain_text_inside_the_pharmacists_window(announ
     notify.order_placed(STORE, order(rx_path="whatsapp", phone_verified=False))
     (to, kind, body), = [m for m in announce if m[0] == "+919822222222"]
     assert kind == "text" and "needs a prescription check" in body and "[Rx]" in body
+
+
+# ------------------------------------------------- no WhatsApp number of its own: Sarthi's number tells the owner --
+
+RESTAURANT = {"id": "r2", "slug": "the-fusion-kitchen", "name": "The Fusion Kitchen", "status": "live"}
+
+
+@pytest.fixture
+def no_channel(monkeypatch):
+    from app.phone import repository as phone_repository
+
+    queued, stores = [], {}
+    monkeypatch.setattr(channels, "channel_for_store", lambda rid: None)
+    monkeypatch.setattr(phone_repository, "store_for_restaurant", lambda slug: stores.get(slug))
+    monkeypatch.setattr(phone_repository, "queue_message", lambda to, kind, body, *a, **k: queued.append((to, kind, body)))
+    notify._alerts.clear()
+    return queued, stores
+
+
+def test_a_web_order_reaches_the_owner_from_sarthis_number_when_updates_are_on(no_channel):
+    queued, stores = no_channel
+    stores["the-fusion-kitchen"] = {"owner_whatsapp": "917506242828", "owner_order_updates": True}
+    notify.order_placed(RESTAURANT, order(lines=[LINES[0]], total=64.0, channel="web"))
+    ((to, kind, body),) = queued
+    assert to == "917506242828" and kind == "owner_note"
+    assert "website order K7M2P" in body["text"] and "2 x Dolo 650" in body["text"] and "Rs 64" in body["text"]
+
+
+def test_a_web_order_stays_on_the_dashboard_when_updates_are_off(no_channel):
+    queued, stores = no_channel
+    stores["the-fusion-kitchen"] = {"owner_whatsapp": "917506242828", "owner_order_updates": False}
+    notify.order_placed(RESTAURANT, order(lines=[LINES[0]], channel="web"))
+    assert queued == []

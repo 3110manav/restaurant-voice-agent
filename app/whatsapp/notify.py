@@ -31,7 +31,7 @@ TEMPLATES = {
     "rx_request": os.environ.get("WHATSAPP_TPL_RX_REQUEST", "sarthi_rx_request"),
     "order_update": os.environ.get("WHATSAPP_TPL_ORDER_UPDATE", "sarthi_order_update"),
     "rx_received": os.environ.get("WHATSAPP_TPL_RX_RECEIVED", "sarthi_rx_received"),
-    # the phone-order journey (app/phone/journey.py). _v2 (3 Dec): reworded; the unused v1 ones can be deleted in Meta.
+    # the phone-order journey (app/phone/journey.py). _v2 (3 Dec): reworded; the v1 ones were deleted from Meta on 21 Dec.
     "order_receipt": os.environ.get("WHATSAPP_TPL_ORDER_RECEIPT", "sarthi_order_receipt_v2"),
     "order_receipt_prepaid": os.environ.get("WHATSAPP_TPL_ORDER_RECEIPT_PREPAID", "sarthi_order_receipt_prepaid_v2"),
     "order_accepted": os.environ.get("WHATSAPP_TPL_ORDER_ACCEPTED", "sarthi_order_accepted_v2"),
@@ -40,6 +40,13 @@ TEMPLATES = {
     "order_delivered": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED", "sarthi_order_delivered_v2"),
     "order_delivered_review": os.environ.get("WHATSAPP_TPL_ORDER_DELIVERED_REVIEW", "sarthi_order_delivered_review_v2"),
     "order_cancelled": os.environ.get("WHATSAPP_TPL_ORDER_CANCELLED", "sarthi_order_cancelled_v2"),
+    # v3 (21 Dec): the bill as a picture, pickup and delivery worded apart. Used with WHATSAPP_BILL_V3=1.
+    "order_bill_delivery": os.environ.get("WHATSAPP_TPL_ORDER_BILL_DELIVERY", "sarthi_order_bill_delivery"),
+    "order_bill_pickup": os.environ.get("WHATSAPP_TPL_ORDER_BILL_PICKUP", "sarthi_order_bill_pickup"),
+    "order_bill_delivery_prepaid": os.environ.get("WHATSAPP_TPL_ORDER_BILL_DELIVERY_PREPAID", "sarthi_order_bill_delivery_prepaid"),
+    "order_bill_pickup_prepaid": os.environ.get("WHATSAPP_TPL_ORDER_BILL_PICKUP_PREPAID", "sarthi_order_bill_pickup_prepaid"),
+    "order_accepted_pickup": os.environ.get("WHATSAPP_TPL_ORDER_ACCEPTED_PICKUP", "sarthi_order_accepted_pickup"),
+    "order_accepted_delivery": os.environ.get("WHATSAPP_TPL_ORDER_ACCEPTED_DELIVERY", "sarthi_order_accepted_delivery"),
     # a guest who asked for the restaurant team on a call (app/phone/ordering.py contact_restaurant, Samvaad's request_callback with type "contact")
     "restaurant_contact": os.environ.get("WHATSAPP_TPL_RESTAURANT_CONTACT", "sarthi_restaurant_contact"),
     "customer_request": os.environ.get("WHATSAPP_TPL_CUSTOMER_REQUEST", "sarthi_customer_request"),
@@ -96,7 +103,8 @@ def order_placed(store: dict, order: dict) -> None:
     try:
         channel = channels.channel_for_store(store["id"])
         if channel is None:
-            logger.info("store %s has no WhatsApp channel; order %s is in the dashboard only", store.get("slug"), order["code"])
+            if not _alert_owner_from_sarthi(store, order):
+                logger.info("store %s has no WhatsApp channel; order %s is in the dashboard only", store.get("slug"), order["code"])
             return
         if not _within_limit(store["id"]):
             logger.warning("alert limit reached for %s; order %s not announced", store.get("slug"), order["code"])
@@ -105,6 +113,30 @@ def order_placed(store: dict, order: dict) -> None:
         _tell_customer(channel, store, order)
     except Exception:
         logger.warning("couldn't announce order %s", order.get("code"), exc_info=True)
+
+
+def _alert_owner_from_sarthi(store: dict, order: dict) -> bool:
+    """A restaurant with no WhatsApp number of its own: the owner hears about a web or chat order from Sarthi's
+    shared number, the same way phone orders reach them, if they switched order updates on (AI agent tab). Goes
+    through the outbox so it is retried. True if it was queued."""
+    from app.phone import repository as phone_repository
+
+    if order.get("rx_path") or not store.get("slug"):
+        return False
+    phone_store = phone_repository.store_for_restaurant(store["slug"])
+    if not (phone_store and phone_store.get("owner_whatsapp") and phone_repository.owner_gets_order_updates(phone_store)):
+        return False
+    if not _within_limit(store["id"]):
+        logger.warning("alert limit reached for %s; order %s not announced", store.get("slug"), order["code"])
+        return True
+    via = {"web": "website", "whatsapp": "WhatsApp"}.get(order.get("channel") or "", order.get("channel") or "online")
+    text = (
+        f"New {via} order {order['code']} at {store.get('name') or 'your restaurant'} from {_who(order)}\n\n"
+        f"{items_summary(order['lines'])}\n\nTotal {_money(order['total'])}\n{_destination(order)}\n\n"
+        "It's on your dashboard under Orders."
+    )
+    phone_repository.queue_message(phone_store["owner_whatsapp"], "owner_note", {"type": "text", "text": text})
+    return True
 
 
 def _alert_staff(channel: Channel, order: dict, store_id: str) -> None:
