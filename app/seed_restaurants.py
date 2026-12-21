@@ -27,7 +27,7 @@ DATA = Path(__file__).resolve().parent / "data"
 RESTAURANTS_DIR = DATA / "restaurants"
 STORES_DIR = DATA / "stores"
 
-RESTAURANT_FILES = ("borivali-biryani-centre", "the-fusion-kitchen")  # the restaurants seeded from app/data/restaurants/{slug}.json
+RESTAURANT_FILES = ("borivali-biryani-centre", "the-fusion-kitchen", "the-filmy-cafe-missal")  # the restaurants seeded from app/data/restaurants/{slug}.json
 
 KIRANA = {
     "slug": "gupta-general-store",
