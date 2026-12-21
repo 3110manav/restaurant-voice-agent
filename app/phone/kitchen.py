@@ -12,7 +12,7 @@ past acceptance. Each move is conditional on the step the owner saw, so a double
 undo anything.
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from app import db
 
@@ -30,6 +30,9 @@ _NEXT = {
 }
 # orders.status for the rest of the app (the WhatsApp concierge, the orders tab): "accepted" as the old button set it.
 _STATUS = {"accepted": "accepted", "delivered": "delivered", "cancelled": "cancelled"}
+
+
+SNOOZE_MINUTES = 5
 
 
 class StepRefused(ValueError):
@@ -114,3 +117,36 @@ def move(order: dict, step: str, *, prep_minutes: int | None = None, rider_name:
     journey.on_pos_status(moved, step, meta)
     logger.info("order %s -> %s by %s", order.get("payment_ref") or order["id"], step, by)
     return moved
+
+
+def ready_at(order: dict) -> str | None:
+    """When the dashboard's food-ready alarm rings for an accepted order: the time of acceptance plus the prep time
+    the owner chose, or the end of a snooze. None for any other order (not accepted, or with a POS)."""
+    if not managed_here(order) or order.get("pos_status") != "accepted":
+        return None
+    meta = order.get("pos_meta") or {}
+    if meta.get("alarm_at"):
+        return meta["alarm_at"]
+    accepted = next((h.get("at") for h in reversed(meta.get("history") or []) if h.get("status") == "accepted"), None)
+    if not accepted:
+        return None
+    minutes = int(meta.get("minimum_prep_time") or DEFAULT_PREP_MINUTES)
+    return (datetime.fromisoformat(accepted) + timedelta(minutes=minutes)).isoformat()
+
+
+def snooze(order: dict, minutes: int = SNOOZE_MINUTES, by: str = "owner") -> dict:
+    """The food-ready alarm rang and the food isn't ready yet: ring again in `minutes`, on every device. Only an
+    accepted order has this alarm."""
+    if ready_at(order) is None:
+        raise StepRefused("Only an accepted order has a food-ready alarm.")
+    if not 1 <= minutes <= 60:
+        raise StepRefused("Snooze for 1 to 60 minutes.")
+    meta = dict(order.get("pos_meta") or {})
+    meta["alarm_at"] = (datetime.now(timezone.utc) + timedelta(minutes=minutes)).isoformat()
+    meta["snoozes"] = int(meta.get("snoozes") or 0) + 1
+    rows = (_c().table("orders").update({"pos_meta": meta}).eq("id", order["id"]).eq("pos_status", "accepted")
+            .execute().data)
+    if not rows:
+        raise StepRefused("The order changed meanwhile; refresh and try again.")
+    logger.info("order %s food-ready alarm snoozed %s min by %s", order.get("payment_ref") or order["id"], minutes, by)
+    return rows[0]

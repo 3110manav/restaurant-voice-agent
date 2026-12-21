@@ -2,6 +2,8 @@
 
 import { useCallback, useMemo, useState } from "react";
 
+import { useUrlState } from "@/hooks/use-url-state";
+
 import { usePolled } from "@/components/owner/pilot-tabs";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -36,8 +38,8 @@ function toCsv(rows: Customer[]): string {
 export function CustomersTab({ restaurant }: { restaurant: OwnerRestaurant }) {
   const load = useCallback(() => listCustomers(restaurant.id), [restaurant.id]);
   const { data, error } = usePolled<Customer[]>(load, 0);
-  const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<Sort>("recent");
+  const [query, setQuery] = useUrlState<string>("customer_search", "");
+  const [sort, setSort] = useUrlState<Sort>("customer_sort", "recent", ["recent", "orders", "spent"]);
   const [open, setOpen] = useState<Customer | null>(null);
 
   const shown = useMemo(() => {

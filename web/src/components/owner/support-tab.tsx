@@ -2,6 +2,8 @@
 
 import { useCallback, useState } from "react";
 
+import { useUrlState } from "@/hooks/use-url-state";
+
 import { usePolling } from "@/components/owner/activity-tabs";
 import { CallTranscript } from "@/components/owner/call-transcript";
 import { Badge } from "@/components/ui/badge";
@@ -74,9 +76,12 @@ function Stat({ label, value, tone }: { label: string; value: number; tone?: "al
 
 /** Support tickets: callers who need a person at the restaurant. Filters and paging run in the backend. */
 export function SupportTab({ restaurantId }: { restaurantId: string }) {
-  const [status, setStatus] = useState<TicketStatusFilter>("waiting");
-  const [category, setCategory] = useState<TicketCategory | null>(null);
-  const [page, setPage] = useState(1);
+  // Kept in the address, so a refresh shows the same filters and page.
+  const [status, setStatus] = useUrlState<TicketStatusFilter>("support_status", "waiting", ["waiting", "resolved", "all"]);
+  const [category, setCategory] = useUrlState<TicketCategory | null>("support_type", null, (raw) =>
+    raw in TICKET_CATEGORIES ? (raw as TicketCategory) : undefined
+  );
+  const [page, setPage] = useUrlState<number>("support_page", 1);
   const load = useCallback(() => fetchTickets(restaurantId, status, category, page), [restaurantId, status, category, page]);
   const { data, error, refresh } = usePolling<TicketsPage>(load);
   const [busy, setBusy] = useState<string | null>(null);

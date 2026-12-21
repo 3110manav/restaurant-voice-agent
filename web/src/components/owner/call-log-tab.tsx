@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { useUrlState } from "@/hooks/use-url-state";
+
 import { usePolling } from "@/components/owner/activity-tabs";
 import { CallTranscript, callLength } from "@/components/owner/call-transcript";
 import { Pager } from "@/components/owner/support-tab";
@@ -80,10 +82,11 @@ function Stat({ label, value, hint }: { label: string; value: string; hint?: str
  * and what came of it, and the chosen call in full, with its order, its ticket and what was said.
  */
 export function CallLogTab({ restaurantId }: { restaurantId: string }) {
-  const [day, setDay] = useState<string | null>(null); // null: today, as the server counts it
-  const [outcome, setOutcome] = useState<CallOutcome | "all">("all");
-  const [picked, setPicked] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
+  // Kept in the address, so a refresh shows the same day, filter, page and call.
+  const [day, setDay] = useUrlState<string | null>("log_day", null, (raw) => (/^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : undefined)); // null: today
+  const [outcome, setOutcome] = useUrlState<CallOutcome | "all">("log_outcome", "all", ["all", "ordered", "callback", "abandoned", "in_progress"]);
+  const [picked, setPicked] = useUrlState<string | null>("log_call", null, (raw) => raw);
+  const [page, setPage] = useUrlState<number>("log_page", 1);
 
   // Day, outcome and page are all filters the backend applies; the page shows what it sends.
   const load = useCallback(

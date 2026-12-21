@@ -22,7 +22,7 @@ import contextvars
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app import agent_config, call_log, db, hq, owner_board, support, team, transcripts
+from app import agent_config, call_log, db, hq, owner_board, owner_push, support, team, transcripts
 from app.menu import repository, service, timings
 from app.menu.snapshot import menu_cache
 from app.phone import kitchen, tickets
@@ -491,7 +491,68 @@ def order_step(restaurant_id: str, order_id: str, body: OrderStepIn, user_id: st
                              by="hq" if restaurant.get("role") == "hq" else (restaurant.get("role") or "owner"))
     except kitchen.StepRefused as e:
         raise HTTPException(status_code=409, detail=str(e)) from e
-    return {"order": {**owner_board.owner_order(moved), "next_steps": kitchen.allowed(moved)}}
+    return {"order": {**owner_board.owner_order(moved), "next_steps": kitchen.allowed(moved),
+                      "ready_at": kitchen.ready_at(moved)}}
+
+
+class PushKeysIn(BaseModel):
+    p256dh: str
+    auth: str
+
+
+class PushSubscriptionIn(BaseModel):
+    endpoint: str
+    keys: PushKeysIn | None = None
+
+
+@router.get("/push/key")
+def push_key(user_id: str = Depends(current_user_id)) -> dict:
+    """The key a browser needs to sign up for order alarms; null when Web Push isn't set up on this server."""
+    return {"public_key": owner_push.public_key() if owner_push.configured() else None}
+
+
+@router.post("/restaurants/{restaurant_id}/push/subscribe")
+def push_subscribe(restaurant_id: str, body: PushSubscriptionIn, request: Request,
+                   user_id: str = Depends(current_user_id)) -> dict:
+    """This phone or browser gets the restaurant's order alarms as notifications when the dashboard isn't open."""
+    restaurant = _restaurant_for(user_id, restaurant_id)
+    if not owner_push.configured():
+        raise HTTPException(status_code=503, detail="Phone alerts aren't set up on this server yet.")
+    if body.keys is None:
+        raise HTTPException(status_code=422, detail="The browser didn't send its push keys.")
+    try:
+        owner_push.subscribe(restaurant["id"], user_id, body.endpoint, body.keys.p256dh, body.keys.auth,
+                             request.headers.get("user-agent", ""))
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e)) from e
+    return {"subscribed": True}
+
+
+@router.post("/restaurants/{restaurant_id}/push/unsubscribe")
+def push_unsubscribe(restaurant_id: str, body: PushSubscriptionIn, user_id: str = Depends(current_user_id)) -> dict:
+    restaurant = _restaurant_for(user_id, restaurant_id)
+    owner_push.unsubscribe(restaurant["id"], body.endpoint)
+    return {"subscribed": False}
+
+
+class SnoozeIn(BaseModel):
+    minutes: int = kitchen.SNOOZE_MINUTES
+
+
+@router.post("/restaurants/{restaurant_id}/orders/{order_id}/snooze")
+def snooze_order_alarm(restaurant_id: str, order_id: str, body: SnoozeIn, user_id: str = Depends(current_user_id)) -> dict:
+    """The food-ready alarm rang but the food isn't ready: ring again in a few minutes, on every device."""
+    restaurant = _restaurant_for(user_id, restaurant_id)
+    rows = (db.get_client().table("orders").select("*").eq("id", order_id).eq("restaurant_id", restaurant["id"])
+            .limit(1).execute().data)
+    if not rows:
+        raise HTTPException(status_code=404, detail="Order not found")
+    try:
+        moved = kitchen.snooze(rows[0], body.minutes, by=restaurant.get("role") or "owner")
+    except kitchen.StepRefused as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return {"order": {**owner_board.owner_order(moved), "next_steps": kitchen.allowed(moved),
+                      "ready_at": kitchen.ready_at(moved)}}
 
 
 @router.post("/restaurants/{restaurant_id}/orders/{order_id}/pos-retry")

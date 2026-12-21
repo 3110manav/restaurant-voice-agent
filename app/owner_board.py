@@ -109,6 +109,7 @@ def build(restaurant: dict) -> dict:
                           o.get("phone_verified"), seen.get(key, 0) if key else 0),
             requests=by_order.get(o["id"], []),
             next_steps=kitchen.allowed(o),  # the kitchen's buttons, for a restaurant without a POS
+            ready_at=kitchen.ready_at(o),  # when the dashboard's food-ready alarm rings (accepted, no POS)
             call=({"id": call["id"], "outcome": call.get("outcome"), "started_at": call.get("started_at"),
                    "ended_at": call.get("ended_at")}
                   if call else None),

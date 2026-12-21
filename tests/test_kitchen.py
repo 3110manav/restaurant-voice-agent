@@ -73,3 +73,21 @@ def test_where_is_my_order_follows_the_kitchens_steps(fake, store):
     order_row(fake).setdefault("created_at", "2026-12-19T10:00:00+00:00")
     said = order_status.describe(order_row(fake))
     assert "Ravi" in str(said)
+
+
+def test_the_food_ready_alarm_rings_after_the_prep_time_and_a_snooze_moves_it_on(fake, store):
+    from datetime import datetime, timedelta, timezone
+
+    placed_order(store, fake)
+    assert kitchen.ready_at(order_row(fake)) is None  # nothing to time before it is accepted
+    with pytest.raises(kitchen.StepRefused):
+        kitchen.snooze(order_row(fake))
+    step(fake, "accepted", prep_minutes=20)
+    accepted = datetime.fromisoformat(order_row(fake)["pos_meta"]["history"][-1]["at"])
+    assert datetime.fromisoformat(kitchen.ready_at(order_row(fake))) == accepted + timedelta(minutes=20)
+    kitchen.snooze(order_row(fake))
+    later = datetime.fromisoformat(kitchen.ready_at(order_row(fake)))
+    assert abs(later - (datetime.now(timezone.utc) + timedelta(minutes=5))) < timedelta(seconds=5)
+    assert order_row(fake)["pos_meta"]["snoozes"] == 1
+    step(fake, "food_ready")
+    assert kitchen.ready_at(order_row(fake)) is None  # ready: the alarm is over
