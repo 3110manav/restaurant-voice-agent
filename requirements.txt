@@ -18,3 +18,4 @@ rapidfuzz
 Pillow
 qrcode[pil]
 cryptography>=42
+pywebpush==2.0.3  # order alarms on owners' phones (app/owner_push.py)

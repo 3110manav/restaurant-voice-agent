@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   LifeBuoy,
   LogOut,
+  MoreHorizontal,
   type LucideIcon,
   MessagesSquare,
   PhoneCall,
@@ -25,7 +26,9 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+
+import { useUrlState } from "@/hooks/use-url-state";
 
 import { OrdersTab, RequestsTab } from "@/components/owner/activity-tabs";
 import { AgreementTab } from "@/components/owner/agreement-tab";
@@ -35,7 +38,9 @@ import { CallsBoardTab, DroppedCartsTab } from "@/components/owner/calls-board";
 import { ConversationsTab } from "@/components/owner/conversations-tab";
 import { LoginForm } from "@/components/owner/login-form";
 import { MenuEditor } from "@/components/owner/menu-editor";
+import { OrderAlarm } from "@/components/owner/order-alarm";
 import { OverviewTab } from "@/components/owner/overview-tab";
+import { PhoneAlerts } from "@/components/owner/phone-alerts";
 import { PharmacyReviewTab } from "@/components/owner/pharmacy-review";
 import { SarthiLogo, SarthiMark } from "@/components/brand/sarthi-mark";
 import { RestaurantTile, SarthiTopBar } from "@/components/owner/owner-chrome";
@@ -45,6 +50,7 @@ import { ReportTab, TonightTab } from "@/components/owner/pilot-tabs";
 import { SettingsTab } from "@/components/owner/settings-tab";
 import { SupportTab } from "@/components/owner/support-tab";
 import { useOwnerSession } from "@/components/owner/use-owner-session";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { isHexColor, readableOn } from "@/lib/brand";
 import { OWNER_FEATURES } from "@/lib/features";
@@ -179,7 +185,9 @@ function Switcher({ current, restaurants }: { current: OwnerRestaurant; restaura
 function Console({ id, email }: { id: string; email: string }) {
   const [menu, setMenu] = useState<OwnerMenu | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [section, setSection] = useState(""); // "": the first section (a pharmacy's WhatsApp orders, else the overview)
+  // In the address (?tab=board), so a refresh stays on the same tab. "": the first section (a pharmacy's WhatsApp
+  // orders, else the overview).
+  const [section, setSection] = useUrlState<string>("tab", "");
   const [pos, setPos] = useState<PosInfo | null>(null);
   const [restaurants, setRestaurants] = useState<OwnerRestaurant[]>([]);
   const [nda, setNda] = useState<{ signed: number | null; pending: number | null } | null>(null);
@@ -380,27 +388,17 @@ function Console({ id, email }: { id: string; email: string }) {
                 <h1 className="truncate text-lg font-extrabold tracking-[-0.02em]">{current.label}</h1>
               </div>
             </div>
-            {pos && <PosPill pos={pos} />}
-          </div>
-          {/* Section chips (mobile and tablet) */}
-          <div className="flex gap-1 overflow-x-auto px-4 pb-2 lg:hidden">
-            {sections.map((s) => (
-              <button
-                key={s.key}
-                type="button"
-                onClick={() => setSection(s.key)}
-                className={cn(
-                  "shrink-0 cursor-pointer rounded-full border px-3 py-1.5 text-xs font-medium",
-                  s.key === current.key ? "border-charcoal bg-charcoal text-white" : "bg-background text-muted-foreground"
-                )}
-              >
-                {s.label}
-              </button>
-            ))}
+            <div className="flex flex-wrap items-center gap-2">
+              {!isPharmacy && <PhoneAlerts restaurantId={restaurant.id} />}
+              {pos && <PosPill pos={pos} />}
+            </div>
           </div>
         </header>
 
-        <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-5 p-4 sm:p-6">
+        {/* pb: room for the bottom navigation on phones and tablets */}
+        <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-5 p-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:pb-6">
+          {/* New orders and food-ready timers ring on every tab, for orders no POS handles. */}
+          {!isPharmacy && <OrderAlarm restaurantId={restaurant.id} onOpenBoard={() => setSection("board")} />}
           {nda?.pending && current.key !== "agreement" && (
             <div className="flex flex-col gap-3 rounded-[14px] bg-charcoal px-5 py-4 text-white sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-3">
@@ -469,6 +467,183 @@ function Console({ id, email }: { id: string; email: string }) {
           )}
         </main>
       </div>
+      <BottomNav
+        sections={sections}
+        current={current.key}
+        onPick={setSection}
+        primary={isPharmacy ? ["pharmacy", "callbacks", "overview", "menu"] : ["board", "callbacks", "overview", "menu"]}
+        footer={
+          <div className="flex flex-col gap-1 border-t pt-3 text-sm">
+            {restaurants.length > 1 && (
+              <Link href="/owner" className="flex items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-muted">
+                <LayoutDashboard className="size-4 text-muted-foreground" aria-hidden /> Switch restaurant
+              </Link>
+            )}
+            {OWNER_FEATURES.guestPageLink && (
+              <Link
+                href={guestPageUrl(restaurant.slug, { rootDomain: process.env.NEXT_PUBLIC_MERCHANT_DOMAIN })}
+                target="_blank"
+                className="flex items-center gap-3 rounded-lg px-2 py-2.5 hover:bg-muted"
+              >
+                <ExternalLink className="size-4 text-muted-foreground" aria-hidden /> Guest page
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={() => getSupabase().auth.signOut()}
+              className="flex cursor-pointer items-center gap-3 rounded-lg px-2 py-2.5 text-left hover:bg-muted"
+            >
+              <LogOut className="size-4 text-muted-foreground" aria-hidden /> Log out
+              <span className="ml-auto truncate text-xs text-muted-foreground">{email}</span>
+            </button>
+          </div>
+        }
+      />
     </div>
+  );
+}
+
+/** Short names for the bottom bar, where five tabs share a phone's width. */
+const SHORT_LABEL: Record<string, string> = { board: "Orders", callbacks: "Support", pharmacy: "Orders", menu: "Menu", overview: "Overview" };
+
+/**
+ * Phones and tablets: the four most used tabs in a bar at the bottom, in thumb reach, with Overview raised in the
+ * middle, and every other tab under More. Desktop keeps the sidebar.
+ */
+function BottomNav({
+  sections,
+  current,
+  onPick,
+  primary,
+  footer,
+}: {
+  sections: Section[];
+  current: string;
+  onPick: (key: string) => void;
+  primary: string[];
+  footer: ReactNode;
+}) {
+  const [moreOpen, setMoreOpen] = useState(false);
+  const byKey = new Map(sections.map((s) => [s.key, s]));
+  const [left1, left2, center, right1] = primary.map((k) => byKey.get(k)).filter((s): s is Section => Boolean(s));
+  const rest = sections.filter((s) => !primary.includes(s.key));
+  const inMore = rest.some((s) => s.key === current);
+
+  const tab = (s: Section | undefined) => {
+    if (!s) return <span />;
+    const Icon = s.icon;
+    const active = s.key === current;
+    return (
+      <button
+        type="button"
+        onClick={() => onPick(s.key)}
+        aria-current={active ? "page" : undefined}
+        className={cn(
+          "flex min-h-14 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none",
+          active ? "text-saffron" : "text-white/60 active:text-white"
+        )}
+      >
+        <Icon className="size-5" strokeWidth={active ? 2.4 : 2} aria-hidden />
+        {SHORT_LABEL[s.key] ?? s.label}
+      </button>
+    );
+  };
+
+  const CenterIcon = center?.icon;
+  const centerActive = center?.key === current;
+
+  return (
+    <>
+      <nav
+        aria-label="Console sections"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-white/10 bg-charcoal pb-[env(safe-area-inset-bottom)] lg:hidden"
+      >
+        <div className="mx-auto grid h-16 max-w-xl grid-cols-5 items-center px-2">
+          {tab(left1)}
+          {tab(left2)}
+          {center && CenterIcon ? (
+            <button
+              type="button"
+              onClick={() => onPick(center.key)}
+              aria-current={centerActive ? "page" : undefined}
+              aria-label={center.label}
+              className="flex cursor-pointer flex-col items-center gap-1 focus-visible:outline-none"
+            >
+              <span
+                className={cn(
+                  "-mt-7 flex size-14 items-center justify-center rounded-full shadow-lg ring-4 ring-charcoal transition-transform active:scale-95",
+                  centerActive ? "bg-saffron text-charcoal" : "bg-white text-charcoal"
+                )}
+              >
+                <CenterIcon className="size-6" strokeWidth={2.2} aria-hidden />
+              </span>
+              <span className={cn("text-[11px] font-medium", centerActive ? "text-saffron" : "text-white/60")}>
+                {SHORT_LABEL[center.key] ?? center.label}
+              </span>
+            </button>
+          ) : (
+            <span />
+          )}
+          {tab(right1)}
+          <button
+            type="button"
+            onClick={() => setMoreOpen(true)}
+            aria-haspopup="dialog"
+            aria-expanded={moreOpen}
+            className={cn(
+              "flex min-h-14 cursor-pointer flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-medium focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none",
+              inMore ? "text-saffron" : "text-white/60 active:text-white"
+            )}
+          >
+            <MoreHorizontal className="size-5" strokeWidth={inMore ? 2.4 : 2} aria-hidden />
+            More
+          </button>
+        </div>
+      </nav>
+
+      <Sheet open={moreOpen} onOpenChange={setMoreOpen}>
+        <SheetContent side="bottom" className="theme-sarthi max-h-[85dvh] overflow-y-auto rounded-t-[20px] pb-[calc(1rem+env(safe-area-inset-bottom))]">
+          <SheetHeader className="pb-0">
+            <SheetTitle>More</SheetTitle>
+            <SheetDescription className="sr-only">Every other section of your dashboard</SheetDescription>
+          </SheetHeader>
+          <div className="flex flex-col gap-4 px-4">
+            {GROUPS.map((group) => {
+              const items = rest.filter((s) => s.group === group);
+              if (items.length === 0) return null;
+              return (
+                <div key={group}>
+                  <p className="mb-2 text-[11px] font-bold tracking-[0.16em] text-muted-foreground uppercase">{group}</p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {items.map((s) => {
+                      const Icon = s.icon;
+                      const active = s.key === current;
+                      return (
+                        <button
+                          key={s.key}
+                          type="button"
+                          onClick={() => {
+                            onPick(s.key);
+                            setMoreOpen(false);
+                          }}
+                          className={cn(
+                            "flex min-h-20 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border p-2 text-center text-xs font-medium transition-colors",
+                            active ? "border-charcoal bg-charcoal text-white" : "bg-background hover:bg-muted"
+                          )}
+                        >
+                          <Icon className={cn("size-5", active ? "text-saffron" : "text-muted-foreground")} aria-hidden />
+                          {s.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+            {footer}
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
   );
 }

@@ -3,6 +3,8 @@
 import { Pencil, Plus, RefreshCw, Trash2, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
+import { useUrlState } from "@/hooks/use-url-state";
+
 import { DishSheet } from "@/components/owner/dish-sheet";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,7 +51,7 @@ export function MenuEditor({
   const [sheetKey, setSheetKey] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useState("");
+  const [filter, setFilter] = useUrlState<string>("menu_search", "");
   // Ticks not saved yet, per dish: one Save sends them all in one request (saveDishFlags).
   const [pending, setPending] = useState<Record<string, DishFlags>>({});
   const [saving, setSaving] = useState(false);

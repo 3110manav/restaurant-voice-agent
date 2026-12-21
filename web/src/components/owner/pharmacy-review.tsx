@@ -3,6 +3,8 @@
 import { Check, FileText, MapPin, Mic, Phone, Plus, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { useUrlState } from "@/hooks/use-url-state";
+
 import { usePolling } from "@/components/owner/activity-tabs";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,7 +53,7 @@ function since(iso: string): string {
 export function PharmacyReviewTab({ restaurantId, readOnly }: { restaurantId: string; readOnly?: boolean }) {
   const load = useCallback(() => listRxOrders(restaurantId), [restaurantId]);
   const { data, error, refresh } = usePolling(load);
-  const [filter, setFilter] = useState<Filter>("pending_review");
+  const [filter, setFilter] = useUrlState<Filter>("rx_filter", "pending_review", FILTERS.map((f) => f.key));
   const [selected, setSelected] = useState<string | null>(null);
 
   const orders = useMemo(() => data?.orders ?? [], [data]);

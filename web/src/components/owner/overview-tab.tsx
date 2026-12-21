@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
+import { useUrlState } from "@/hooks/use-url-state";
+
 import { callLength } from "@/components/owner/call-transcript";
 import { Skeleton } from "@/components/ui/skeleton";
 import { fetchOverview, type Kpi, type OwnerOverview } from "@/lib/owner-api";
@@ -153,7 +155,7 @@ function niceMax(v: number): number {
 }
 
 function TrendChart({ series }: { series: OwnerOverview["series"] }) {
-  const [metric, setMetric] = useState<Metric>("revenue");
+  const [metric, setMetric] = useUrlState<Metric>("chart", "revenue", ["revenue", "orders", "calls"]);
   const [hover, setHover] = useState<number | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const W = 1000;
@@ -395,7 +397,7 @@ function KitchenCard({ pos, fulfilment }: { pos: OwnerOverview["pos"]; fulfilmen
 // --------------------------------------------------------------------- tab --
 
 export function OverviewTab({ restaurantId, restaurantName }: { restaurantId: string; restaurantName: string }) {
-  const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
+  const [days, setDays] = useUrlState<(typeof PERIODS)[number]>("period", 30, PERIODS);
   const [data, setData] = useState<OwnerOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
 

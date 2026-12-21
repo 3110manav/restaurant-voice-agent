@@ -195,6 +195,22 @@ export const moveOrder = (
     body: input,
   });
 
+/** The key a browser needs to sign up for order alarms on this phone; null when the server has no Web Push keys. */
+export const fetchPushKey = () => ownerFetch<{ public_key: string | null }>("push/key");
+
+export const subscribePush = (restaurantId: string, subscription: PushSubscriptionJSON) =>
+  ownerFetch<{ subscribed: boolean }>(`restaurants/${restaurantId}/push/subscribe`, { method: "POST", body: subscription });
+
+export const unsubscribePush = (restaurantId: string, endpoint: string) =>
+  ownerFetch<{ subscribed: boolean }>(`restaurants/${restaurantId}/push/unsubscribe`, { method: "POST", body: { endpoint } });
+
+/** The food-ready alarm rang but the food isn't ready yet: ring again in a few minutes, on every device. */
+export const snoozeOrderAlarm = (restaurantId: string, orderId: string, minutes = 5) =>
+  ownerFetch<{ order: BoardOrder }>(`restaurants/${restaurantId}/orders/${orderId}/snooze`, {
+    method: "POST",
+    body: { minutes },
+  });
+
 export const fetchOwnerMenu = (id: string) => ownerFetch<OwnerMenu>(`restaurants/${id}/menu`);
 
 export const fetchOwnerNdas = (restaurantId: string) =>
@@ -286,6 +302,8 @@ export interface BoardOrder {
   } | null;
   /** What the kitchen can mark next, for a restaurant without a POS (empty when the POS moves the order). */
   next_steps?: KitchenStep[];
+  /** An accepted order without a POS: when the food-ready alarm rings (accepted + prep time, or the end of a snooze). */
+  ready_at?: string | null;
 }
 
 export interface DroppedCart {

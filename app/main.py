@@ -60,7 +60,7 @@ load_dotenv()
 
 from pathlib import Path  # noqa: E402
 
-from app import erp  # noqa: E402
+from app import erp, owner_push  # noqa: E402
 from app.agent import promotions  # noqa: E402
 from app.agent.graph import ENABLED_PERSONAS, AgentBusyError, RestaurantOrderingAgent, persona_for  # noqa: E402
 from app.customers.session import needs_identification, start_session  # noqa: E402
@@ -112,10 +112,12 @@ async def lifespan(_app: FastAPI):
     stop_outbox = outbox.start()  # retries phone orders' WhatsApp messages
     stop_carts = carts.start()  # turns carts of callers who left into "abandoned", then "expired"
     stop_pos = petpooja_sync.start()  # switches POS items/stores back on at their "back at" time
+    stop_push = owner_push.start()  # new orders and food-ready timers to owners' phones (Web Push)
     yield
     stop_outbox.set()
     stop_carts.set()
     stop_pos.set()
+    stop_push.set()
 
 
 app = FastAPI(title="Voice Ordering Agent", lifespan=lifespan)
