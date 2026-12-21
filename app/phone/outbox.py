@@ -59,8 +59,27 @@ def sender_for(message: dict) -> "whatsapp.Sender | None":
 
 
 def _send(message: dict) -> str:
-    to, body = message["recipient"], message["body"]
+    body = message["body"]
+    if body.get("fallback"):
+        # A v3 message (the picture bill, the pickup/delivery "accepted"): if the picture or the new template fails
+        # (not approved yet, renamed in Meta), the guest still gets the v2 message instead of nothing.
+        try:
+            return _send_body(message, body)
+        except Exception as exc:
+            logger.warning("message %s (%s): v3 failed (%s), sending the v2 one", message.get("id"), body.get("key"), exc)
+            return _send_body(message, body["fallback"])
+    return _send_body(message, body)
+
+
+def _send_body(message: dict, body: dict) -> str:
+    to = message["recipient"]
     sender = sender_for(message)
+    if body["type"] == "template" and body.get("bill_image"):
+        from app.phone import bill_image
+        from app.whatsapp.notify import TEMPLATES
+
+        image_id = whatsapp.upload_media(bill_image.render(body["bill_image"]), "bill.png", sender)
+        return whatsapp.send_template(to, TEMPLATES[body["key"]], body["params"], sender, header_image_id=image_id)
     if body["type"] == "text":
         return whatsapp.send_text(to, body["text"], sender)
     if body["type"] == "buttons":

@@ -41,18 +41,56 @@ def existing(waba_id: str, http: httpx.Client) -> dict[str, dict]:
     return {t["name"]: t for t in response.json().get("data", []) if t.get("language", "").startswith(template_defs.LANGUAGE)}
 
 
+def _app_id(http: httpx.Client) -> str:
+    """The Meta app the token belongs to: WHATSAPP_APP_ID, else asked from Meta."""
+    if os.environ.get("WHATSAPP_APP_ID", "").strip():
+        return os.environ["WHATSAPP_APP_ID"].strip()
+    response = http.get(f"{client.GRAPH}/{client.graph_version()}/app", headers=_headers())
+    _raise(response)
+    return response.json()["id"]
+
+
+def sample_image_handle(http: httpx.Client) -> str:
+    """Upload the sample bill (app/phone/bill_image.SAMPLE) with Meta's resumable upload; the handle goes in an
+    image template's example. Meta reviews the template with this picture."""
+    from app.phone import bill_image
+
+    png = bill_image.render(bill_image.SAMPLE)
+    start = http.post(
+        f"{client.GRAPH}/{client.graph_version()}/{_app_id(http)}/uploads",
+        params={"file_name": "sample-bill.png", "file_length": len(png), "file_type": "image/png"},
+        headers=_headers(),
+    )
+    _raise(start)
+    done = http.post(
+        f"{client.GRAPH}/{client.graph_version()}/{start.json()['id']}",
+        content=png,
+        headers={"Authorization": f"OAuth {os.environ.get('WHATSAPP_ACCESS_TOKEN')}", "file_offset": "0"},
+    )
+    _raise(done)
+    return done.json()["h"]
+
+
 def submit(waba_id: str, http: httpx.Client) -> dict[str, str]:
     """Create every missing template. Returns key -> "created" | "exists" | an error message."""
     have = existing(waba_id, http)
     results = {}
+    handle = None
     for key in template_defs.DEFINITIONS:
         name = notify.TEMPLATES[key]
         if name in have:
             results[name] = "exists"
             continue
+        try:
+            if template_defs.DEFINITIONS[key].get("header") == "IMAGE" and handle is None:
+                handle = sample_image_handle(http)
+            components = template_defs.components(key, handle)
+        except client.WhatsAppError as exc:
+            results[name] = f"FAILED sample image upload: {exc}"
+            continue
         response = http.post(
             f"{client.GRAPH}/{client.graph_version()}/{waba_id}/message_templates",
-            json={"name": name, "language": template_defs.LANGUAGE, "category": template_defs.CATEGORY, "components": template_defs.components(key)},
+            json={"name": name, "language": template_defs.LANGUAGE, "category": template_defs.CATEGORY, "components": components},
             headers=_headers(),
         )
         try:

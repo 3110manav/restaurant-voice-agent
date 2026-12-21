@@ -110,6 +110,79 @@ DEFINITIONS: dict[str, dict] = {
         "samples": ["Ravi", "The Fusion Kitchen", "K7M2PQ", "an item ran out"],
         "footer": "Powered by Sarthi AI",
     },
+    # ---- v3 (21 Dec): the bill as a picture (app/phone/bill_image.py) on top, one line per item with its price,
+    # discount and charges; separate pickup and delivery wording. On with WHATSAPP_BILL_V3=1 once Meta approves them;
+    # until then, and whenever the picture can't be made, the v2 receipt above goes instead.
+    "order_bill_delivery": {
+        "header": "IMAGE",
+        "body": (
+            "Hi {{1}}, thank you for ordering from *{{2}}*! 🙏\n\n"
+            "*Order {{3}}* · *Delivery* to {{4}}\n"
+            "*Total {{5}}*\n"
+            "{{6}}\n\n"
+            "We'll keep you updated here."
+        ),
+        "samples": ["Rahul", "The Filmy Cafe Missal", "K7M2PQ", "Flat 402, Shiv Nagari, Wadmukhwadi, Pune",
+                    "₹342 (you saved ₹38)", "Pay on delivery, or by UPI to filmycafe@okaxis with K7M2PQ in the note."],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_bill_pickup": {
+        "header": "IMAGE",
+        "body": (
+            "Hi {{1}}, thank you for ordering from *{{2}}*! 🙏\n\n"
+            "*Order {{3}}* · *Pickup*\n"
+            "*Total {{4}}*\n"
+            "{{5}}\n\n"
+            "We'll message you here when it's ready to collect."
+        ),
+        "samples": ["Rahul", "The Filmy Cafe Missal", "K7M2PQ", "₹342 (you saved ₹38)",
+                    "Pay at pickup, or by UPI to filmycafe@okaxis with K7M2PQ in the note."],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_bill_delivery_prepaid": {
+        "header": "IMAGE",
+        "body": (
+            "Hi {{1}}, thank you for ordering from *{{2}}*! 🙏\n\n"
+            "*Order {{3}}* · *Delivery* to {{4}}\n"
+            "*Total {{5}}*\n\n"
+            "*To confirm your order, please pay {{6}} by UPI to {{7}}* and reply *DONE* here once paid. The restaurant "
+            "will check the payment and accept your order."
+        ),
+        "samples": ["Rahul", "The Filmy Cafe Missal", "K7M2PQ", "Flat 402, Shiv Nagari, Wadmukhwadi, Pune",
+                    "₹342 (you saved ₹38)", "₹342", "filmycafe@okaxis (The Filmy Cafe Missal) with K7M2PQ in the note"],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_bill_pickup_prepaid": {
+        "header": "IMAGE",
+        "body": (
+            "Hi {{1}}, thank you for ordering from *{{2}}*! 🙏\n\n"
+            "*Order {{3}}* · *Pickup*\n"
+            "*Total {{4}}*\n\n"
+            "*To confirm your order, please pay {{5}} by UPI to {{6}}* and reply *DONE* here once paid. The restaurant "
+            "will check the payment and accept your order."
+        ),
+        "samples": ["Rahul", "The Filmy Cafe Missal", "K7M2PQ", "₹342 (you saved ₹38)", "₹342",
+                    "filmycafe@okaxis (The Filmy Cafe Missal) with K7M2PQ in the note"],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_accepted_pickup": {
+        "body": (
+            "Good news, {{1}}! 🎉\n\n"
+            "*{{2}}* has accepted your order *{{3}}*. It will be *ready for pickup in about {{4}} minutes*.\n\n"
+            "We'll message you here when it's ready to collect."
+        ),
+        "samples": ["Rahul", "The Filmy Cafe Missal", "K7M2PQ", "20"],
+        "footer": "Powered by Sarthi AI",
+    },
+    "order_accepted_delivery": {
+        "body": (
+            "Good news, {{1}}! 🎉\n\n"
+            "*{{2}}* has accepted your order *{{3}}*. It should *reach you in about {{4}} minutes*.\n\n"
+            "We'll let you know here when it's on its way."
+        ),
+        "samples": ["Rahul", "The Filmy Cafe Missal", "K7M2PQ", "40"],
+        "footer": "Powered by Sarthi AI",
+    },
     # ---- A guest who said "two" on a call: the restaurant hears why, the guest gets the number to contact.
     "restaurant_contact": {  # to the guest
         "body": (
@@ -143,10 +216,16 @@ def variables(body: str) -> list[int]:
     return [int(n) for n in VARIABLE.findall(body)]
 
 
-def components(key: str) -> list[dict]:
-    """The `components` Meta wants for creating this template."""
+def components(key: str, header_handle: str | None = None) -> list[dict]:
+    """The `components` Meta wants for creating this template. An image template needs `header_handle`: a sample
+    picture uploaded with Meta's resumable upload (app/whatsapp_templates.py does it)."""
     d = DEFINITIONS[key]
-    parts = [{"type": "BODY", "text": d["body"], "example": {"body_text": [d["samples"]]}}]
+    parts = []
+    if d.get("header") == "IMAGE":
+        if not header_handle:
+            raise ValueError(f"{key} has an image header: it needs a sample image handle")
+        parts.append({"type": "HEADER", "format": "IMAGE", "example": {"header_handle": [header_handle]}})
+    parts.append({"type": "BODY", "text": d["body"], "example": {"body_text": [d["samples"]]}})
     if d.get("footer"):  # fixed text under the message: our small branding line
         parts.append({"type": "FOOTER", "text": d["footer"]})
     return parts

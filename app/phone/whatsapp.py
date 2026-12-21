@@ -97,21 +97,37 @@ def send_buttons(to: str, text: str, buttons: list[dict], sender: Sender | None 
     )
 
 
-def send_template(to: str, name: str, params: list[str], sender: Sender | None = None, language: str = "en") -> str:
-    """An approved template: reaches the guest even when their 24-hour window is closed. Values must be one line."""
+def send_template(to: str, name: str, params: list[str], sender: Sender | None = None, language: str = "en",
+                  header_image_id: str | None = None) -> str:
+    """An approved template: reaches the guest even when their 24-hour window is closed. Values must be one line.
+    `header_image_id` (from upload_media) fills an image header."""
     clean = [" ".join(str(p).split()) or "-" for p in params]
+    components = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in clean]}]
+    if header_image_id:
+        components.insert(0, {"type": "header", "parameters": [{"type": "image", "image": {"id": header_image_id}}]})
     return _post_message(
         {
             "to": to,
             "type": "template",
-            "template": {
-                "name": name,
-                "language": {"code": language},
-                "components": [{"type": "body", "parameters": [{"type": "text", "text": p} for p in clean]}],
-            },
+            "template": {"name": name, "language": {"code": language}, "components": components},
         },
         sender,
     )
+
+
+def upload_media(png: bytes, filename: str, sender: Sender | None = None) -> str:
+    """Upload a PNG to WhatsApp (kept by Meta for 30 days) and return its media id."""
+    try:
+        upload = httpx.post(
+            f"{_base_url(sender)}/media",
+            headers=_headers(sender),
+            data={"messaging_product": "whatsapp", "type": "image/png"},
+            files={"file": (filename, png, "image/png")},
+            timeout=_TIMEOUT,
+        )
+    except httpx.HTTPError as exc:
+        raise WhatsAppError(f"network: {exc}") from exc
+    return _checked(upload)["id"]
 
 
 def send_list(to: str, text: str, button: str, rows: list[dict], sender: Sender | None = None) -> str:
@@ -131,17 +147,7 @@ def send_list(to: str, text: str, button: str, rows: list[dict], sender: Sender 
 
 
 def send_image(to: str, png: bytes, caption: str, sender: Sender | None = None) -> str:
-    try:
-        upload = httpx.post(
-            f"{_base_url(sender)}/media",
-            headers=_headers(sender),
-            data={"messaging_product": "whatsapp", "type": "image/png"},
-            files={"file": ("payment-qr.png", png, "image/png")},
-            timeout=_TIMEOUT,
-        )
-    except httpx.HTTPError as exc:
-        raise WhatsAppError(f"network: {exc}") from exc
-    media_id = _checked(upload)["id"]
+    media_id = upload_media(png, "payment-qr.png", sender)
     return _post_message({"to": to, "type": "image", "image": {"id": media_id, "caption": caption}}, sender)
 
 
