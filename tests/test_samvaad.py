@@ -1658,3 +1658,47 @@ def test_a_diet_in_its_own_field_is_checked_against_the_menu_even_with_no_note(a
     assert "NOT DONE" not in later["result"]
     noted = tool(api, "add_note", item_name="Butter Naan", note="", diet="vegan")
     assert noted["result"].startswith("NOT DONE")
+
+
+# ------------------------------------------------------------ some Jain, some regular, of one dish --
+
+MISAL = {"id": "misal", "name": "Misal Pav", "category": "Misal", "price": 100, "veg": True,
+         "tags": ["signature", "jain-available"]}
+
+
+@pytest.fixture
+def misal_menu(monkeypatch, fake):
+    monkeypatch.setattr(samvaad_session, "_menu_and_restaurant", lambda store: (StoreCatalog(MENU + [MISAL]), "rest-1"))
+
+
+def _misal(api):
+    return [(l["quantity"], l.get("note")) for l in samvaad_session.sessions.get("call-1").cart if l["id"] == "misal"]
+
+
+def test_three_jain_and_two_regular_in_one_add_keep_all_five(api, misal_menu):
+    # A real call (21 Dec): "3 Jain Misal Pav and 2 regular" left 2 Misal Pav in the cart and no Jain.
+    tool(api, "add_to_cart", items=[{"name": "Misal Pav", "quantity": 3, "note": "Jain"},
+                                    {"name": "Misal Pav", "quantity": 2}])
+    assert _misal(api) == [(5, "3 Jain")]
+
+
+def test_two_regular_then_three_jain_seconds_later_is_not_a_correction(api, misal_menu):
+    tool(api, "add_to_cart", items=[{"name": "Misal Pav", "quantity": 2}])
+    tool(api, "add_to_cart", items=[{"name": "Misal Pav", "quantity": 3, "note": "Jain"}])
+    assert _misal(api) == [(5, "3 Jain")]
+
+
+def test_three_jain_then_two_regular_seconds_later_is_not_a_correction(api, misal_menu):
+    tool(api, "add_to_cart", items=[{"name": "Misal Pav", "quantity": 3}], diet="Jain")
+    tool(api, "add_to_cart", items=[{"name": "Misal Pav", "quantity": 2}])
+    assert _misal(api) == [(5, "3 Jain")]
+
+
+def test_a_dish_the_menu_marks_jain_is_confirmed_not_sent_to_be_checked(api, misal_menu):
+    body = tool(api, "add_to_cart", items=[{"name": "Misal Pav", "quantity": 2, "note": "Jain"}])
+    assert "you've added the note" not in body["result"] and "will be made Jain" in body["result"]
+    tool(api, "add_to_cart", item_name="Butter Naan")
+    noted = tool(api, "add_note", item_name="Misal Pav", note="Jain")
+    assert "you've added the note" not in noted["result"] and "will be made Jain" in noted["result"]
+    other = tool(api, "add_note", item_name="Butter Naan", note="extra butter")
+    assert _tells_the_note_well(other["result"])  # any other wish is still a note the restaurant checks

@@ -25,7 +25,7 @@ from datetime import datetime, timedelta, timezone
 from app.agent import promotions
 from app.agent.salesflow import HINT_PREFIX, SalesState, dessert_offer
 from app import agent_config
-from app.agent.tools import TELL_NOTED, _pick_variant, add_item_to_cart, build_tools
+from app.agent.tools import _pick_variant, add_item_to_cart, build_tools, tell_noted
 from app.currency import format_price
 from app.customers import repository as customers
 from app.customers import returning
@@ -210,7 +210,7 @@ class SamvaadSession:
         self._customer_failed_at = 0.0
         self._won_back = False
         self._recent_changes: dict[tuple, float] = {}  # (add/remove, dish id, variant, quantity) -> when it was done
-        self._last_adds: dict[tuple, tuple[float, int]] = {}  # (dish id, variant) -> (when, how many that add put in)
+        self._last_adds: dict[tuple, tuple[float, int, str]] = {}  # (dish id, variant) -> (when, how many, its note)
         self._number_refused = False  # a WhatsApp number not in the call transcript was sent back once
         self._readback_refused = False  # checkout already sent back once because the guest never heard the total
         self._language_heard: str | None = None  # another language reported; the call switches after a few in a row
@@ -691,7 +691,7 @@ class SamvaadSession:
         closed = self._closed()
         if closed:
             return self._reply(closed)
-        repeats = [line for line in lines if self._repeated("add", line["name"], line["variant"], line["quantity"])]
+        repeats = [line for line in lines if self._repeated("add", line["name"], line["variant"], line["quantity"], line["note"])]
         lines = [line for line in lines if line not in repeats]
         note = self._repeat_note(repeats, "added")
         if not lines:
@@ -704,12 +704,17 @@ class SamvaadSession:
         result = self._not_on_menu(result, before)
         self._settle_carried(before)
         now = time.monotonic()
+        said = {}  # what this add asked for each dish: "3 Jain" then "2 regular" is two wishes, not a correction
+        for line in lines:
+            dish = self.menu.find_by_name(line["name"])
+            if dish:
+                said[dish["id"]] = said.get(dish["id"], "") + "|" + line["note"].lower()
         for line in self.cart:
             key = (line["id"], line.get("variant"))
             if line["quantity"] > before.get(key, 0):
-                self._last_adds[key] = (now, line["quantity"] - before.get(key, 0))
+                self._last_adds[key] = (now, line["quantity"] - before.get(key, 0), said.get(line["id"], "|"))
         for line in lines:
-            self._remember("add", line["name"], line["variant"], line["quantity"])
+            self._remember("add", line["name"], line["variant"], line["quantity"], line["note"])
         if corrected:
             result = (f"CORRECTED: {corrected} was added a moment ago in the same reply; it was replaced by this add, "
                       f"not added to it.\n{result}")
@@ -722,7 +727,8 @@ class SamvaadSession:
             result += f"\n{self._ask_quantity(unclear, also_added=True)}"
         noted = any(line.get("note") and line["quantity"] > before.get((line["id"], line.get("variant")), 0) for line in self.cart)
         if noted and any(line["note"] for line in lines) and not self.order.spoken:
-            result += f"\nConfirm the dishes added. {TELL_NOTED}"
+            tells = {tell_noted(self.menu.find_by_name(line["name"]), line["note"]) for line in lines if line["note"]}
+            result += f"\nConfirm the dishes added. {' '.join(sorted(tells))}"
         return self._reply(result + self._address_hint())
 
     def _start_second_order(self) -> str:
@@ -832,6 +838,8 @@ class SamvaadSession:
             done = self._last_adds.get(key)
             if not done or now - done[0] >= SAME_TURN_SECONDS or done[1] == line["quantity"]:
                 continue
+            if done[2] != "|" + line["note"].lower():
+                continue  # another wish for the same dish ("3 Jain" then "2 regular"): both stay
             cart_line["quantity"] -= done[1]
             if cart_line["quantity"] <= 0:
                 self.cart.remove(cart_line)
@@ -896,7 +904,7 @@ class SamvaadSession:
             f"empty. If they give a new address, pass it in full.]"
         )
 
-    def _change_key(self, kind: str, name: str, variant: str, quantity: int) -> tuple | None:
+    def _change_key(self, kind: str, name: str, variant: str, quantity: int, note: str = "") -> tuple | None:
         """What identifies one cart change, by the dish it lands on, so "paneer tikka" and "Paneer Tikka" match.
         None for a dish that isn't in the cart: nothing to protect, so a retry goes through."""
         dish = self.menu.find_by_name(name)
@@ -904,16 +912,16 @@ class SamvaadSession:
         for line in self.cart:
             same_dish = (dish and line.get("id") == dish["id"]) or _norm(line["name"]) == _norm(name)
             if same_dish and (not wanted or (line.get("variant") or "").lower() == wanted):
-                return kind, line["id"], wanted, int(quantity)
+                return kind, line["id"], wanted, int(quantity), (note or "").strip().lower()
         return None
 
-    def _repeated(self, kind: str, name: str, variant: str, quantity: int) -> bool:
-        key = self._change_key(kind, name, variant, quantity)
+    def _repeated(self, kind: str, name: str, variant: str, quantity: int, note: str = "") -> bool:
+        key = self._change_key(kind, name, variant, quantity, note)
         done_at = self._recent_changes.get(key) if key else None
         return done_at is not None and time.monotonic() - done_at < DUPLICATE_SECONDS
 
-    def _remember(self, kind: str, name: str, variant: str, quantity: int) -> None:
-        key = self._change_key(kind, name, variant, quantity)
+    def _remember(self, kind: str, name: str, variant: str, quantity: int, note: str = "") -> None:
+        key = self._change_key(kind, name, variant, quantity, note)
         if key:
             self._recent_changes[key] = time.monotonic()
 

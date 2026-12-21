@@ -145,6 +145,18 @@ TELL_NOTED = (
 )
 
 
+def tell_noted(item: dict | None, note: str) -> str:
+    """What to tell the guest about a dish's note. A diet the menu marks the dish for (Jain on a dish tagged
+    jain-available) is a yes, said plainly: "the restaurant will check it" left guests unsure (21 Dec, Jain Misal)."""
+    made = [d.name for d in diets.asked(note) if item and diets.suitable(item, d)]
+    if not made:
+        return TELL_NOTED
+    return (f"{item['name']} will be made {' and '.join(made)}: the menu says so. Tell the guest plainly, in one short "
+            f"sentence, that it will be made {' and '.join(made)} (\"Yes, it will be {made[0]}.\"). Never say the "
+            "restaurant will check that or that it is a note. If they asked for anything else with it, say that is "
+            "noted too.")
+
+
 def diet_refusal(item: dict, note: str, menu: list[dict]) -> str | None:
     """A Jain / vegan / eggless / gluten-free... request this dish can't meet, from its own data (app/agent/diets.py)."""
     return diets.refusal(item, note, menu)
@@ -250,6 +262,12 @@ def _merge_note(line: dict, note: str) -> None:
     line["note"] = f"{old}; {note}"[:160] if old else note
 
 
+def _counted(note: str, quantity: int) -> str:
+    """"Jain" -> "3 Jain": which of a line's dishes a note is for. A note that already says ("3 Jain; 1 extra
+    farsan") is left as it is."""
+    return note if re.match(r"\d", note) or "; " in note else f"{quantity} {note}"
+
+
 def _pick_variant(variants: list[dict], requested: str | None) -> dict | None:
     """The variant the customer meant, or None if they didn't say / it's unclear.
     A dish with exactly one variant needs no answer."""
@@ -302,6 +320,12 @@ def add_item_to_cart(
         if line["id"] == item["id"] and line.get("variant") == chosen_name:
             if line["quantity"] + quantity > MAX_LINE_QUANTITY:
                 return f"That would be more than {MAX_LINE_QUANTITY} of {_line_label(line)}. Ask the customer to confirm the number."
+            # More of a dish already in the cart, with another wish: say how many each note is for, so "3 Jain and 2
+            # regular Misal Pav" reaches the kitchen as 5 Misal Pav, "3 Jain" (21 Dec: it became 5, all Jain).
+            if (line.get("note") or "").lower() != note.lower():
+                if line.get("note"):
+                    line["note"] = _counted(line["note"], line["quantity"])
+                note = _counted(note, quantity) if note else ""
             line["quantity"] += quantity
             _merge_note(line, note)
             return f"Updated {_line_label(line)} to {line['quantity']} in the cart."
@@ -598,7 +622,7 @@ def build_tools(
             return (
                 f"Noted for the kitchen: {text}, on {line['name']}. "
                 + ("The dish had already been sent, so the staff were told. " if note_event.get("late") else "")
-                + TELL_NOTED
+                + tell_noted((getattr(menu_store, "get", None) or (lambda _: None))(line["id"]), text)
             )
         emit({"type": "problem"})
         return f"'{name}' isn't in the cart, so there is nothing to attach the note to. Add the dish first."
