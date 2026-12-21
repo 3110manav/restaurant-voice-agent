@@ -6,7 +6,7 @@
   "tagline": "Misal with a little masala drama.",
   "agent_name": "Arjun",
   "accent_color": "#b91c1c",
-  "agent_rules": "- Misal Pav and Special Misal come with pav: if the guest wants extra pav or less spicy, put it in that dish's note.\n- Everything on the menu is vegetarian.\n- Vada Sample is priced at Rs 70."
+  "agent_rules": "- Misal Pav and Special Misal come with pav: if the guest wants extra pav or less spicy, put it in that dish's note.\n- Everything on the menu is vegetarian.\n- Vada Sample is priced at Rs 70.\n- Misal Pav and Special Misal can be made Jain: say yes straight away and add it as Jain."
  },
  "categories": [
   "Misal",
@@ -36,7 +36,8 @@
    ],
    "tags": [
     "signature",
-    "filling"
+    "filling",
+    "jain-available"
    ],
    "spice_level": "hot",
    "knowledge_status": "ai_draft",
@@ -71,7 +72,8 @@
    ],
    "tags": [
     "signature",
-    "filling"
+    "filling",
+    "jain-available"
    ],
    "spice_level": "hot",
    "knowledge_status": "ai_draft",
