@@ -644,6 +644,9 @@ def test_a_call_with_nothing_in_the_cart_leaves_no_cart(api, fake):
 def test_an_abandoned_cart_is_won_back_when_the_caller_orders_later(api, fake):
     tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 1}], interaction_id="call-1")
     api.post("/samvaad/end", json={"interaction_id": "call-1"}, headers=AUTH)
+    # Later than the resume window: within it, the next call is asked whether to continue that cart instead.
+    fake.tables["carts"][0]["last_activity_at"] = (
+        datetime.now(timezone.utc) - timedelta(minutes=samvaad_session.RESUME_MINUTES + 5)).isoformat()
     tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}], interaction_id="call-2")
     for _ in range(2):
         tool(api, "set_order_details", order_type="pickup", interaction_id="call-2")
@@ -1271,7 +1274,7 @@ def test_dishes_named_before_answering_wait_for_the_answer_and_never_double(api,
     assert "इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?" in asked["say"] and asked["cart_summary"] == "empty"
     body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
     assert body["cart_summary"] == "2 x Paneer Butter Masala, 1 x Butter Naan" and body["cart_total"] == "₹620"
-    assert body["say"].startswith("ठीक है, पिछले ऑर्डर के साथ आगे बढ़ते हैं")
+    assert body["say"] == "ठीक है। अब आपके कार्ट में है: 2 Paneer Butter Masala, 1 Butter Naan। और कुछ?"
 
 
 def test_continue_brings_the_order_back_and_new_dishes_add_on(api, fake):
@@ -1324,6 +1327,98 @@ def test_a_dropped_cart_older_than_the_window_is_not_offered(api, fake):
         __import__("datetime").datetime.now(__import__("datetime").timezone.utc)
         - __import__("datetime").timedelta(minutes=samvaad_session.RESUME_MINUTES + 5)).isoformat()
     assert start(api, "call-2")["resumed_order"] == "none"
+
+
+# The live agent never calls /start, so its greeting is instant: the first tool call looks for the dropped cart (22 Dec).
+
+
+def dropped_without_start(api, **second):
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 2}])
+    return tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 1}], **second)
+
+
+def test_without_a_start_call_the_first_dish_offers_the_dropped_cart(api, fake):
+    asked = dropped_without_start(api)
+    assert "2 Paneer Butter Masala। क्या पुराना और नया (1 Butter Naan) दोनों कार्ट में जोड़ दूँ, या सिर्फ़ नया रखूँ?" in asked["say"]
+    assert asked["cart_summary"] == "empty"
+    body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    assert body["cart_summary"] == "2 x Paneer Butter Masala, 1 x Butter Naan"
+
+
+def test_yes_to_both_says_the_whole_cart_and_a_repeat_add_changes_nothing(api, fake):
+    dropped_without_start(api)
+    body = tool(api, "resume_order", interaction_id="call-2", choice="haan, purana aur naya dono")
+    assert body["say"] == "ठीक है। अब आपके कार्ट में है: 2 Paneer Butter Masala, 1 Butter Naan। और कुछ?"
+    again = tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 1}])
+    assert again["cart_summary"] == "2 x Paneer Butter Masala, 1 x Butter Naan"  # the agent repeated itself
+
+
+def test_only_the_old_order_leaves_the_new_dish_out(api, fake):
+    dropped_without_start(api)
+    body = tool(api, "resume_order", interaction_id="call-2", choice="old")
+    assert body["cart_summary"] == "2 x Paneer Butter Masala"
+
+
+@pytest.mark.parametrize("choice, cart", [("continue", "2 x Paneer Butter Masala, 1 x Butter Naan"), ("new", "1 x Butter Naan")])
+def test_a_dish_repeated_instead_of_an_answer_is_not_doubled(api, fake, choice, cart):
+    dropped_without_start(api)
+    asked = tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 1}])
+    assert "नया (1 Butter Naan) दोनों" in asked["say"]
+    assert tool(api, "resume_order", interaction_id="call-2", choice=choice)["cart_summary"] == cart
+
+
+def test_two_wishes_for_one_dish_before_the_answer_both_stay(api, fake):
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 1}])
+    tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 3, "note": "no butter"}])
+    tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 2}])
+    body = tool(api, "resume_order", interaction_id="call-2", choice="new")
+    assert sum(line["quantity"] for line in body["cart"]) == 5
+
+
+def test_both_only_old_and_no_are_understood():
+    choice = samvaad_session.SamvaadSession._choice
+    assert [choice(t) for t in ("both", "दोनों जोड़ दो", "purana aur naya dono", "yes")] == ["continue"] * 4
+    assert [choice(t) for t in ("old", "sirf purana", "सिर्फ़ पुराना वाला", "only the previous one")] == ["old"] * 4
+    assert [choice(t) for t in ("sirf naya", "only new", "नहीं", "dono nahi")] == ["new"] * 4
+
+
+def test_without_a_start_call_new_keeps_only_the_new_dish(api, fake):
+    dropped_without_start(api)
+    body = tool(api, "resume_order", interaction_id="call-2", choice="new")
+    assert body["cart_summary"] == "1 x Butter Naan"
+    more = tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 1}])
+    assert "नया ऑर्डर शुरू करें" not in more.get("say", "")  # asked once, never again in the call
+
+
+def test_without_a_start_call_a_guest_who_says_they_were_cut_off_continues_at_once(api, fake):
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 2}])
+    body = tool(api, "resume_order", interaction_id="call-2", choice="continue")  # the call's very first tool
+    assert body["cart_summary"] == "2 x Paneer Butter Masala"
+
+
+def test_without_a_start_call_another_number_or_none_is_not_offered_the_cart(api, fake):
+    assert dropped_without_start(api, caller="+919811122233")["cart_summary"] == "1 x Butter Naan"
+    body = tool(api, "add_to_cart", interaction_id="call-3", caller="", items=[{"name": "Butter Naan", "quantity": 1}])
+    assert body["cart_summary"] == "1 x Butter Naan"
+
+
+def test_the_dropped_cart_is_looked_for_once_per_call(api, fake, monkeypatch):
+    looked = []
+    monkeypatch.setattr(samvaad_session.carts, "last_dropped", lambda *a: looked.append(a[2]))
+    for _ in range(3):
+        tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])
+    start(api, "call-2")
+    tool(api, "view_cart", interaction_id="call-2")
+    assert looked == ["call-1", "call-2"]
+
+
+def test_a_restart_mid_call_never_offers_another_calls_cart(api, fake):
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 2}])
+    dropped_without_start(api)
+    tool(api, "resume_order", interaction_id="call-2", choice="new")
+    samvaad_session.sessions._sessions.clear()  # the API restarted
+    body = tool(api, "view_cart", interaction_id="call-2")
+    assert body["cart_summary"] == "1 x Butter Naan"
 
 
 def test_answers_in_hindi_and_hinglish_are_understood():
@@ -1645,8 +1740,55 @@ def test_a_callback_without_the_contact_type_is_the_ordinary_one(api, fake):
     for i, kind in enumerate(({}, {"type": ""}, {"type": "complaint"})):
         body = tool(api, "request_callback", interaction_id=f"plain-{i}", reason="khana thanda tha", **kind)
         assert "फ़ोन आएगा" in body["say"]
-    assert {m["kind"] for m in fake.tables["message_outbox"]} == {"callback_alert"}
-    assert not _outbox(fake, "customer_contact")  # the guest isn't sent the owner's number
+    assert {m["kind"] for m in fake.tables["message_outbox"]} == {"callback_alert", "customer_contact"}
+    assert not _outbox(fake, "team_request")
+
+
+# Every call back also sends the guest their reason and a number to reach the restaurant on (23 Dec).
+
+
+def test_a_callback_sends_the_guest_the_reason_and_the_second_number(api, fake, monkeypatch):
+    monkeypatch.setenv("WHATSAPP_JOURNEY_TEMPLATES", "1")
+    fake.tables["phone_stores"][0]["team_whatsapp"] = TEAM
+    body = tool(api, "request_callback", reason="Yesterday's food was cold")
+    (guest,) = _outbox(fake, "customer_contact")
+    assert guest["recipient"] == CUSTOMER and guest["body"]["key"] == "restaurant_contact"
+    assert guest["body"]["params"] == ["Spice Route", "Yesterday's food was cold", messages.mobile(TEAM)]
+    assert "व्हाट्सएप पर मिल जाएगा" in body["say"]
+    tool(api, "request_callback", reason="again")
+    assert len(_outbox(fake, "customer_contact")) == 1 and len(_outbox(fake, "callback_alert")) == 1
+
+
+def test_a_callback_is_sent_during_the_tool_call_not_by_the_retry_loop(api, fake, monkeypatch):
+    queued_when_sent = []
+    monkeypatch.setattr(outbox, "flush_in_background",
+                        lambda: queued_when_sent.append({m["kind"] for m in fake.tables["message_outbox"]}))
+    tool(api, "request_callback", reason="party order")
+    assert queued_when_sent == [{"callback_alert", "customer_contact"}]  # one send, with the guest's already in it
+
+
+def test_a_callback_without_a_second_number_sends_the_owners(api, fake):
+    tool(api, "request_callback", reason="party order")
+    assert messages.mobile(OWNER) in _outbox(fake, "customer_contact")[0]["body"]["text"]
+
+
+def test_a_callback_from_a_call_without_a_number_still_alerts_the_owner(api, fake):
+    body = tool(api, "request_callback", caller="", reason="party order")
+    assert len(_outbox(fake, "callback_alert")) == 1 and not _outbox(fake, "customer_contact")
+    assert "व्हाट्सएप" not in body["say"]
+
+
+def test_a_guest_message_that_fails_never_costs_the_owners_alert(api, fake, monkeypatch):
+    queue = repository.queue_message
+
+    def flaky(recipient, kind, *args, **kwargs):
+        if kind == "customer_contact":
+            raise RuntimeError("database is down")
+        return queue(recipient, kind, *args, **kwargs)
+
+    monkeypatch.setattr(repository, "queue_message", flaky)
+    body = tool(api, "request_callback", reason="party order")
+    assert len(_outbox(fake, "callback_alert")) == 1 and "फ़ोन आएगा" in body["say"] and "व्हाट्सएप" not in body["say"]
 
 
 def test_a_diet_in_its_own_field_is_checked_against_the_menu_even_with_no_note(api):
