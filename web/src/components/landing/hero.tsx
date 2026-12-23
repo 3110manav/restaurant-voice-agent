@@ -51,10 +51,10 @@ export function Hero() {
 
           <h1 className="mt-6 font-brand text-[44px] leading-[1.02] font-extrabold tracking-[-0.04em] text-balance sm:text-6xl lg:text-[76px]">
             <motion.span variants={rise} className="block">
-              Every phone order,
-            </motion.span>
+              Zero missed
+            </motion.span>{" "}
             <motion.span variants={rise} className="relative inline-block text-saffron">
-              answered.
+              orders.
               <motion.svg
                 aria-hidden="true"
                 viewBox="0 0 300 24"
@@ -72,10 +72,16 @@ export function Hero() {
                   transition={{ delay: 0.9, duration: 0.9, ease: EASE_OUT }}
                 />
               </motion.svg>
+            </motion.span>{" "}
+            <motion.span
+              variants={rise}
+              className="mt-8 block max-w-xl text-2xl leading-snug font-bold tracking-[-0.02em] sm:text-3xl"
+            >
+              Every call answered in your customer’s language.
             </motion.span>
           </h1>
 
-          <motion.p variants={rise} className="mt-7 max-w-xl font-brand text-lg leading-relaxed text-ink-soft">
+          <motion.p variants={rise} className="mt-5 max-w-xl font-brand text-lg leading-relaxed text-ink-soft">
             Sarthi AI is the phone agent for restaurants, cafés and pharmacies. It picks up every call, takes the order
             the way your best staff would, and sends it to you on WhatsApp.
           </motion.p>
