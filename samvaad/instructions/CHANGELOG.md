@@ -26,10 +26,13 @@ do" got "I can't see your previous order". `start_call` doesn't run at the start
 always "none", and the prompt then told the agent to say it couldn't see the order.
 
 **Backend (deploy first):** the dropped cart is looked for on the call's first tool call, so the greeting doesn't wait.
+Before anything is added, the guest is asked whether to add both the old and the new order, or only the new one. A dish
+repeated instead of an answer is no longer added twice.
 Every call back (`request_callback` with `type` empty) now also sends the guest their reason and the restaurant's
 number on WhatsApp (template `sarthi_restaurant_contact`): since v007 nothing used `type` "contact", so no guest got it.
 
-**Instructions:** two edits. **Tools:** the description of `request_callback`'s `reason`, which the guest now reads.
+**Instructions:** two edits. **Tools:** the descriptions of `resume_order`'s `choice` (adds "old") and of
+`request_callback`'s `reason`, which the guest now reads.
 
 ---
 

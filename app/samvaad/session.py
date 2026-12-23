@@ -59,6 +59,9 @@ _CONTINUE_WORDS = ("continue", "yes", "haan", "han", "ha", "same", "purana", "ol
                    "vahi", "theek", "thik", "ok", "okay", "chalo", "हाँ", "हां", "आगे", "जारी", "वही", "पुराना", "पिछला", "रखो",
                    "ठीक", "चलो")
 _NEW_WORDS = ("new", "naya", "nayi", "fresh", "start over", "alag", "नया", "नई", "अलग", "शुरू से")
+_BOTH_WORDS = ("both", "dono", "donon", "दोनों", "दोनो")  # the old order and the new dishes
+_ONLY_WORDS = ("only", "just", "sirf", "bas", "keval", "सिर्फ", "सिर्फ़", "केवल", "बस")  # with an "old" word: not the new dishes
+_OLD_WORDS = ("old", "purana", "previous", "earlier", "last", "pichla", "पुराना", "पिछला")
 _NO_WORDS = ("no", "nahi", "nahin", "cancel", "hata", "नहीं", "हटा")
 _PERSONA = {"restaurant": "waiter", "kirana": "quick_commerce"}
 _NOT_FOUND = re.compile(r"^Couldn't find '(.+)' on the menu\.")
@@ -459,8 +462,40 @@ class SamvaadSession:
 
     # ------------------------------------------------- a dropped call's cart --
 
+    def _held_new(self) -> str:
+        """The dishes named in this call that the earlier order doesn't have, in words ("" if none)."""
+        old = {line.get("id") for line in self._pending["items"]}
+        new = []
+        for line in self._held:
+            dish = self.menu.find_by_name(line["name"])
+            if dish and dish["id"] not in old:
+                new.append({"quantity": line["quantity"], "name": dish["name"], "variant": line.get("variant")})
+        return self._lines_text(new)
+
+    def _hold(self, lines: list[dict]) -> None:
+        """Keep the dishes named before the answer. One named again (the guest repeats themselves instead of answering)
+        replaces what was kept: it is the same wish, not more of it."""
+        def key(line: dict) -> tuple:
+            dish = self.menu.find_by_name(line["name"])
+            return (dish["id"] if dish else line["name"].lower(), (line.get("variant") or "").lower(),
+                    (line.get("note") or "").lower())
+
+        again = {key(line) for line in lines}
+        self._held = [line for line in self._held if key(line) not in again] + list(lines)
+
     def _pending_question(self) -> str:
         text = self._lines_text(self._pending["items"])
+        new = self._held_new()
+        if new:  # both orders go in the cart only on the guest's yes (23 Dec)
+            self.order.spoken = (
+                f"आपकी पिछली कॉल का ऑर्डर अभी भी है: {text}। क्या पुराना और नया ({new}) दोनों कार्ट में जोड़ दूँ, या सिर्फ़ नया रखूँ?"
+                if self.language == "hi" else
+                f"Your order from the last call is still here: {text}. Shall I add both the old order and the new one ({new}) "
+                "to the cart, or keep only the new one?"
+            )
+            return ("WAIT: this guest's last call dropped with an order in it. Ask the question below and wait for the "
+                    "answer, then call resume_order with choice \"continue\" (yes, both), \"new\" (only the new dishes) or "
+                    "\"old\" (only the earlier order). Do not add, remove or read back anything until then.")
         self.order.spoken = (
             f"आपकी पिछली कॉल का ऑर्डर अभी भी है: {text}। इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?"
             if self.language == "hi" else
@@ -475,7 +510,7 @@ class SamvaadSession:
         if self._pending is None:
             return None
         if held:
-            self._held.extend(held)
+            self._hold(held)
         return self._reply(self._pending_question())
 
     @staticmethod
@@ -483,6 +518,14 @@ class SamvaadSession:
         # Cleaned outside the f-string: a backslash inside an f-string expression is a SyntaxError before Python 3.12.
         cleaned = re.sub(r"[,.!?;:।॥\"'()\-]", " ", (choice or "").lower())
         said = f" {' '.join(cleaned.split())} "
+
+        def has(words: tuple) -> bool:
+            return any(f" {w} " in said for w in words)
+
+        if has(_BOTH_WORDS) and not has(_NO_WORDS):
+            return "continue"  # "purana aur naya dono" names the new one too
+        if (said == " old " or has(_ONLY_WORDS) and has(_OLD_WORDS)) and not has(_NEW_WORDS):
+            return "old"
         if any(f" {w} " in said or w in said and not w.isascii() for w in _NEW_WORDS):
             return "new"
         if any(f" {w} " in said or w in said and not w.isascii() for w in _CONTINUE_WORDS):
@@ -493,7 +536,7 @@ class SamvaadSession:
 
     def resume_order(self, choice: str, language: str | None = None) -> dict:
         """The guest's answer about their dropped call's order: "continue" brings it back (with its address) and adds
-        anything they named on top; "new" drops it. Either way, dishes named before answering are added now."""
+        anything they named on top; "new" drops it and keeps only what they named; "old" brings it back without that."""
         self._turn(language)
         if self._pending is None:
             return self._reply("There is no earlier order waiting. Carry on with the order.")
@@ -503,6 +546,8 @@ class SamvaadSession:
         pending, held = self._pending, self._held
         self._pending, self._held = None, []
         row = pending["row"]
+        if decided == "old":
+            decided, held = "continue", []
         if decided == "continue":
             self.cart[:] = [dict(line) for line in pending["items"]]
             self.order.order_type = row.get("fulfilment")
@@ -522,13 +567,19 @@ class SamvaadSession:
         hi_added = f" {added} भी जोड़ दिया।" if added else ""
         en_added = f" I've added {added}." if added else ""
         if decided == "continue":
-            hi = f"ठीक है, पिछले ऑर्डर के साथ आगे बढ़ते हैं।{hi_added} और कुछ?"
-            en = f"Sure, we'll continue with your earlier order.{en_added} Anything else?"
+            hi = "ठीक है, पिछले ऑर्डर के साथ आगे बढ़ते हैं। और कुछ?"
+            en = "Sure, we'll continue with your earlier order. Anything else?"
+            if held:  # the whole cart, so the guest hears what the two orders came to
+                cart = self._lines_text(self.cart)
+                hi = f"ठीक है। अब आपके कार्ट में है: {cart}। और कुछ?"
+                en = f"Sure. Your cart now has: {cart}. Anything else?"
         else:
             hi = f"ठीक है, नया ऑर्डर शुरू करते हैं।" + (f"{hi_added} और कुछ?" if added else " बताइए क्या लेंगे?")
             en = "Sure, a new order." + (f"{en_added} Anything else?" if added else " What would you like?")
         self.order.spoken = hi if self.language == "hi" else en
-        return self._reply(f"{decided.capitalize()}d. {result}".strip() + self._address_hint())
+        done = "Continued" if decided == "continue" else "New order"
+        done += ". The cart below is final: every dish the guest named is already in it, never add them again." if held else "."
+        return self._reply(f"{done} {result}".strip() + self._address_hint())
 
     def _replay(self, held: list[dict]) -> tuple[str, str]:
         """Add the dishes the guest named before answering. A dish that was also in the earlier order is what they
@@ -538,6 +589,8 @@ class SamvaadSession:
         before = {(line["id"], line.get("variant")): line["quantity"] for line in self.cart}
         result = self._not_on_menu(self._tool("add_to_cart", {"items": held}), before)
         self._settle_carried(before)
+        for line in held:  # the agent adding the same dish again right after the answer is a repeat, not a second one
+            self._remember("add", line["name"], line.get("variant") or "", line["quantity"], line.get("note") or "")
         added = self._lines_text([
             {**line, "quantity": line["quantity"] - before.get((line["id"], line.get("variant")), 0)}
             for line in self.cart if line["quantity"] > before.get((line["id"], line.get("variant")), 0)

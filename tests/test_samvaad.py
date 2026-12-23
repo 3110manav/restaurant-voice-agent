@@ -1274,7 +1274,7 @@ def test_dishes_named_before_answering_wait_for_the_answer_and_never_double(api,
     assert "इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?" in asked["say"] and asked["cart_summary"] == "empty"
     body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
     assert body["cart_summary"] == "2 x Paneer Butter Masala, 1 x Butter Naan" and body["cart_total"] == "₹620"
-    assert body["say"].startswith("ठीक है, पिछले ऑर्डर के साथ आगे बढ़ते हैं")
+    assert body["say"] == "ठीक है। अब आपके कार्ट में है: 2 Paneer Butter Masala, 1 Butter Naan। और कुछ?"
 
 
 def test_continue_brings_the_order_back_and_new_dishes_add_on(api, fake):
@@ -1339,10 +1339,47 @@ def dropped_without_start(api, **second):
 
 def test_without_a_start_call_the_first_dish_offers_the_dropped_cart(api, fake):
     asked = dropped_without_start(api)
-    assert "2 Paneer Butter Masala। इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?" in asked["say"]
+    assert "2 Paneer Butter Masala। क्या पुराना और नया (1 Butter Naan) दोनों कार्ट में जोड़ दूँ, या सिर्फ़ नया रखूँ?" in asked["say"]
     assert asked["cart_summary"] == "empty"
     body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
     assert body["cart_summary"] == "2 x Paneer Butter Masala, 1 x Butter Naan"
+
+
+def test_yes_to_both_says_the_whole_cart_and_a_repeat_add_changes_nothing(api, fake):
+    dropped_without_start(api)
+    body = tool(api, "resume_order", interaction_id="call-2", choice="haan, purana aur naya dono")
+    assert body["say"] == "ठीक है। अब आपके कार्ट में है: 2 Paneer Butter Masala, 1 Butter Naan। और कुछ?"
+    again = tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 1}])
+    assert again["cart_summary"] == "2 x Paneer Butter Masala, 1 x Butter Naan"  # the agent repeated itself
+
+
+def test_only_the_old_order_leaves_the_new_dish_out(api, fake):
+    dropped_without_start(api)
+    body = tool(api, "resume_order", interaction_id="call-2", choice="old")
+    assert body["cart_summary"] == "2 x Paneer Butter Masala"
+
+
+@pytest.mark.parametrize("choice, cart", [("continue", "2 x Paneer Butter Masala, 1 x Butter Naan"), ("new", "1 x Butter Naan")])
+def test_a_dish_repeated_instead_of_an_answer_is_not_doubled(api, fake, choice, cart):
+    dropped_without_start(api)
+    asked = tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 1}])
+    assert "नया (1 Butter Naan) दोनों" in asked["say"]
+    assert tool(api, "resume_order", interaction_id="call-2", choice=choice)["cart_summary"] == cart
+
+
+def test_two_wishes_for_one_dish_before_the_answer_both_stay(api, fake):
+    tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 1}])
+    tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 3, "note": "no butter"}])
+    tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 2}])
+    body = tool(api, "resume_order", interaction_id="call-2", choice="new")
+    assert sum(line["quantity"] for line in body["cart"]) == 5
+
+
+def test_both_only_old_and_no_are_understood():
+    choice = samvaad_session.SamvaadSession._choice
+    assert [choice(t) for t in ("both", "दोनों जोड़ दो", "purana aur naya dono", "yes")] == ["continue"] * 4
+    assert [choice(t) for t in ("old", "sirf purana", "सिर्फ़ पुराना वाला", "only the previous one")] == ["old"] * 4
+    assert [choice(t) for t in ("sirf naya", "only new", "नहीं", "dono nahi")] == ["new"] * 4
 
 
 def test_without_a_start_call_new_keeps_only_the_new_dish(api, fake):
