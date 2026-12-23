@@ -326,6 +326,7 @@ def _dispatch(tool: str, call: ToolCall, session: SamvaadSession) -> dict:
     lang = _clean(call.language)
     with session.lock:
         try:
+            session.resume_dropped()  # does nothing after the first time: an agent without a start hook gets it here
             if tool == "search_menu":
                 return session.search_menu(_clean(call.query) or _clean(call.name) or "", lang)
             if tool == "get_item_details":

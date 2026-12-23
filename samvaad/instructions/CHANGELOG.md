@@ -18,6 +18,21 @@ How we work:
 
 ---
 
+## v008 · 2026-12-23 · A dropped order is offered on the next call again (by Rutvij)
+File: [v008_2026-12-23.md](v008_2026-12-23.md) · Samvaad version: _fill in after Commit_
+
+**Why:** two calls on 23 Dec: a Tiramisu order dropped before it was placed, and two minutes later "mera last order kar
+do" got "I can't see your previous order". `start_call` doesn't run at the start of a call, so `resumed_order` was
+always "none", and the prompt then told the agent to say it couldn't see the order.
+
+**Backend (deploy first):** the dropped cart is looked for on the call's first tool call, so the greeting doesn't wait.
+Every call back (`request_callback` with `type` empty) now also sends the guest their reason and the restaurant's
+number on WhatsApp (template `sarthi_restaurant_contact`): since v007 nothing used `type` "contact", so no guest got it.
+
+**Instructions:** two edits. **Tools:** the description of `request_callback`'s `reason`, which the guest now reads.
+
+---
+
 ## v007 · 2026-12-19 · No "one / two": the agent works out why the guest called (by Manav)
 File: [v007_2026-12-19.md](v007_2026-12-19.md) · Samvaad version: _fill in after Commit_
 

@@ -854,7 +854,23 @@ class PhoneOrder:
             self._say(f"मैंने आपकी रिक्वेस्ट रेस्टोरेंट टीम को भेज दी है। उनका नंबर है {contact}।",
                       f"I've sent your request to the restaurant team. Their number is {contact}.")
 
-    def request_callback(self, reason: str, category: str | None = None) -> str:
+    def _send_contact_to_guest(self, reason: str) -> bool:
+        """The guest's own copy of a call back request: what they asked for, and the number to reach the restaurant on
+        (its second number, or the owner's if it has none). False if nothing was sent."""
+        if not self.whatsapp:
+            return False
+        contact = self.store.get("team_whatsapp") or self.store["owner_whatsapp"]
+        to_guest, _ = journey.team_request_messages(
+            self.store["name"], messages.english(reason) or reason, messages.mobile(self.whatsapp), messages.mobile(contact))
+        try:
+            repository.queue_message(self.whatsapp, "customer_contact", to_guest, call_id=self.call_id)
+        except Exception:  # the restaurant has been told: the call back still happens
+            logger.exception("couldn't queue the restaurant's number for the guest of call %s", self.call_id)
+            return False
+        return True
+
+    def request_callback(self, reason: str, category: str | None = None, tell_guest: bool = False) -> str:
+        """`tell_guest`: also send the guest the reason and the restaurant's number on WhatsApp."""
         if self.team_contacted:  # they were given the team's number, not promised a call
             self._say_team_told()
             return "The restaurant team has already been told, and the guest has their number."
@@ -867,10 +883,16 @@ class PhoneOrder:
                                        tickets.CATEGORIES[ticket["category"]], ticket["priority"] == "urgent")
         try:
             repository.queue_message(self.store["owner_whatsapp"], "callback_alert", body, call_id=self.call_id)
-            outbox.flush_in_background()
         except Exception:
             logger.exception("couldn't queue the callback alert")
             outbox.send_alert_now(self.store["owner_whatsapp"], body["text"])
+        guest_told = tell_guest and self._send_contact_to_guest(self.callback_reason)
+        outbox.flush_in_background()
+        if guest_told:
+            self._say("ठीक है, रेस्टोरेंट को बता दिया है, आपको जल्द फ़ोन आएगा। उनका नंबर भी आपको व्हाट्सएप पर मिल जाएगा।",
+                      "Okay, I've told the restaurant, and they'll call you back soon. You'll also get their number on WhatsApp.")
+            return ("The restaurant has been asked to call them back, and the guest gets its number on WhatsApp. "
+                    "Do not ask for their name or number.")
         self._say("ठीक है, दुकान को बता दिया है। आपको इसी नंबर पर जल्द फ़ोन आएगा।",
                   "Okay, I've told the store. They'll call you back on this number soon.")
         return ("The store has been asked to call them back on the number they are calling from. "

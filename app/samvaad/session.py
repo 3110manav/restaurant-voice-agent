@@ -216,6 +216,7 @@ class SamvaadSession:
         self._language_heard: str | None = None  # another language reported; the call switches after a few in a row
         self._language_count = 0
         self.resumed_from: str | None = None  # the dropped call whose cart this call picked up
+        self._dropped_checked = False  # looked for a dropped call's cart: once per call (resume_dropped)
         # Dishes that came back from a dropped call and the guest hasn't mentioned in this call. Ordering one again
         # sets its quantity instead of adding to it, so "do Paneer Biryani" is 2, not 2 + 2 (a real call: 13:29).
         self._carried: set[tuple] = set()
@@ -406,6 +407,8 @@ class SamvaadSession:
         """Pick a call's saved cart back up after the API restarted mid-call. The read-back starts again, so the
         guest hears the real order once more instead of a yes being counted against a cart they can't remember."""
         row = carts.load(self.interaction_id)
+        if row:
+            self._dropped_checked = True  # this call was already under way: any dropped cart was offered before now
         if not row or row.get("order_id") or row.get("status") not in ("open", "abandoned"):
             return
         self.cart[:] = [dict(line) for line in row.get("items") or []]
@@ -421,8 +424,14 @@ class SamvaadSession:
         logger.info("restored the cart of call %s (%d lines)", self.interaction_id, len(self.cart))
 
     def resume_dropped(self) -> None:
-        """A caller whose last call got cut off mid-order gets that cart back, so they don't order it all again. Only
-        at the start of a call, and only a cart with dishes, no order, from the last hour, at this restaurant."""
+        """A caller whose last call got cut off mid-order is offered that cart, so they don't order it all again. Only
+        a cart with dishes, no order, from the last RESUME_MINUTES, at this restaurant.
+
+        Looked for once per call: at /start if Samvaad calls it, else on the first tool call. The live agent doesn't
+        call /start (the greeting would wait for it), so dropped carts were never found there (22 Dec)."""
+        if self._dropped_checked:
+            return
+        self._dropped_checked = True
         phone, _ = self._identity()
         if self.cart or self.order.order_id or not (phone and self.restaurant_id):
             return
@@ -1270,7 +1279,7 @@ class SamvaadSession:
 
     def callback(self, reason: str, language: str | None = None, category: str | None = None) -> dict:
         self._turn(language)
-        return self._reply(self.order.request_callback(reason, category))
+        return self._reply(self.order.request_callback(reason, category, tell_guest=True))
 
     def contact_restaurant(self, reason: str, whatsapp_number: str = "", language: str | None = None, transcript=None) -> dict:
         self._turn(language)
