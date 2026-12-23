@@ -1367,6 +1367,51 @@ def test_a_dish_repeated_instead_of_an_answer_is_not_doubled(api, fake, choice, 
     assert tool(api, "resume_order", interaction_id="call-2", choice=choice)["cart_summary"] == cart
 
 
+# A real call (23 Dec): "garlic bread" is two dishes, the guest said "both", and it was dropped without a word.
+BREADS = [{"id": "cgb", "name": "Cheese Garlic Bread", "category": "Breads", "price": 200, "veg": True},
+          {"id": "rgb", "name": "Regular Garlic Bread", "category": "Breads", "price": 150, "veg": True}]
+
+
+@pytest.fixture
+def breads(monkeypatch):
+    monkeypatch.setattr(samvaad_session, "_menu_and_restaurant", lambda store: (StoreCatalog(MENU + BREADS), "rest-1"))
+
+
+def _dropped_then(api, old, new, **second):
+    tool(api, "add_to_cart", items=[old])
+    return tool(api, "add_to_cart", interaction_id="call-2", items=[new], **second)
+
+
+def test_a_dish_that_could_be_two_is_asked_about_after_both(api, fake, breads):
+    asked = _dropped_then(api, {"name": "Butter Naan", "quantity": 1}, {"name": "Garlic Bread", "quantity": 1})
+    assert "क्या पुराना और नया (1 Garlic Bread) दोनों" in asked["say"]
+    body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    assert body["say"] == ("ठीक है। अब आपके कार्ट में है: 1 Butter Naan। Garlic Bread में कौन सा चाहिए: "
+                           "Cheese Garlic Bread या Regular Garlic Bread?")
+    assert "STILL OPEN" in body["result"] and "is final" not in body["result"]
+    picked = tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Cheese Garlic Bread", "quantity": 1}])
+    assert picked["cart_summary"] == "1 x Butter Naan, 1 x Cheese Garlic Bread"
+
+
+def test_a_dish_that_could_be_two_is_asked_about_after_new(api, fake, breads):
+    _dropped_then(api, {"name": "Butter Naan", "quantity": 1}, {"name": "Garlic Bread", "quantity": 1}, language="English")
+    body = tool(api, "resume_order", interaction_id="call-2", choice="new", language="English")
+    assert body["say"] == "Sure, a new order. Which Garlic Bread would you like: Cheese Garlic Bread or Regular Garlic Bread?"
+    assert body["cart_summary"] == "empty"
+
+
+def test_the_version_in_the_old_order_is_the_one_meant(api, fake, breads):
+    _dropped_then(api, {"name": "Cheese Garlic Bread", "quantity": 1}, {"name": "Garlic Bread", "quantity": 1})
+    body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    assert body["cart_summary"] == "1 x Cheese Garlic Bread" and "कौन सा" not in body["say"]
+
+
+def test_a_size_still_to_choose_is_asked_about_without_prices(api, fake):
+    _dropped_then(api, {"name": "Butter Naan", "quantity": 1}, {"name": "Margherita Pizza", "quantity": 1})
+    body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    assert body["say"].endswith("Margherita Pizza में कौन सा चाहिए: Regular या Large?")
+
+
 def test_two_wishes_for_one_dish_before_the_answer_both_stay(api, fake):
     tool(api, "add_to_cart", items=[{"name": "paneer makhani", "quantity": 1}])
     tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Butter Naan", "quantity": 3, "note": "no butter"}])

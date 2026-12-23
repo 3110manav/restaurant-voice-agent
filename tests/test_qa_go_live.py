@@ -209,6 +209,30 @@ def _cart():
     return samvaad_session.sessions.get("call-1").cart
 
 
+def test_a_required_choice_is_asked_after_a_dropped_order_is_continued(api, addon_menu):
+    tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])
+    tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Veg Manchurian", "quantity": 1}])
+    body = tool(api, "resume_order", interaction_id="call-2", choice="both")
+    assert body["cart_summary"] == "1 x Butter Naan" and "STILL OPEN" in body["result"]
+    assert body["say"] == "ठीक है। अब आपके कार्ट में है: 1 Butter Naan। Veg Manchurian Dry, Semi Gravy या Gravy?"
+
+
+def test_a_dish_with_its_choice_made_in_the_dropped_order_is_not_asked_or_doubled(api, addon_menu):
+    tool(api, "add_to_cart", items=[{"name": "Veg Manchurian", "quantity": 1, "note": "gravy"}])
+    tool(api, "add_to_cart", interaction_id="call-2", items=[{"name": "Veg Manchurian", "quantity": 1}])
+    body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    assert [(line["quantity"], line["addons"][0]["name"]) for line in body["cart"]] == [(1, "Gravy")]
+    assert "Dry" not in body["say"]
+
+
+def test_a_choice_is_still_asked_when_another_dish_is_not_on_the_menu(api, addon_menu):
+    tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])
+    tool(api, "add_to_cart", interaction_id="call-2",
+         items=[{"name": "Veg Kolhapuri", "quantity": 1}, {"name": "Veg Manchurian", "quantity": 1}])
+    body = tool(api, "resume_order", interaction_id="call-2", choice="continue")
+    assert "Veg Kolhapuri हमारे मेन्यू में नहीं है" in body["say"] and "Veg Manchurian Dry, Semi Gravy या Gravy?" in body["say"]
+
+
 def test_a_required_choice_is_asked_before_the_dish_goes_in(api, addon_menu):
     body = tool(api, "add_to_cart", items=[{"name": "Veg Manchurian", "quantity": 1}, {"name": "Butter Naan", "quantity": 2}])
     assert "NOT ADDED yet, a choice is needed: Veg Manchurian (Type: Dry, Semi Gravy, Gravy)" in body["result"]

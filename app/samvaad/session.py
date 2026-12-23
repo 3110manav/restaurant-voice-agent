@@ -66,6 +66,9 @@ _NO_WORDS = ("no", "nahi", "nahin", "cancel", "hata", "नहीं", "हटा
 _PERSONA = {"restaurant": "waiter", "kirana": "quick_commerce"}
 _NOT_FOUND = re.compile(r"^Couldn't find '(.+)' on the menu\.")
 _COULD_MEAN = re.compile(r"^'(.+)' could mean: (.+)\. Ask the customer which one they want\.$")
+# Every way add_to_cart says it added nothing until the guest picks: a dish of several, a size, or a whole section.
+_WHICH_ONE = re.compile(r"^(?:'(?P<said>.+)' could mean: |(?P<dish>.+) comes in: |'(?P<section>.+)' is a section of the menu, "
+                        r"not one dish\. Its dishes include: )(?P<options>.+)\. Ask the customer which one they want")
 
 
 _NON_VEG = re.compile(
@@ -470,7 +473,17 @@ class SamvaadSession:
             dish = self.menu.find_by_name(line["name"])
             if dish and dish["id"] not in old:
                 new.append({"quantity": line["quantity"], "name": dish["name"], "variant": line.get("variant")})
+            elif dish is None:  # "garlic bread" when there are two: said as they said it, which one is asked after
+                versions = self._versions(line["name"])
+                if versions and not old & {d["id"] for d in versions}:
+                    new.append({"quantity": line["quantity"], "name": line["name"]})
         return self._lines_text(new)
+
+    def _versions(self, name: str) -> list[dict]:
+        """The dishes a name that isn't one dish could mean ("garlic bread" -> Cheese and Regular), [] if none."""
+        candidates = getattr(self.menu, "candidates", None)
+        found = candidates(name) if candidates else []
+        return found if found and _names_every_word(name, [d["name"] for d in found]) else []
 
     def _hold(self, lines: list[dict]) -> None:
         """Keep the dishes named before the answer. One named again (the guest repeats themselves instead of answering)
@@ -556,13 +569,22 @@ class SamvaadSession:
             self.order.special_requests = [r for r in (row.get("special_requests") or "").split("; ") if r]
             self.customer_id = self.order.customer_id = self.customer_id or row.get("customer_id")
             self._carried = {(line.get("id"), line.get("variant")) for line in self.cart}
+            for line in held:  # "garlic bread" again, with one of them in the old order: that one is meant
+                if self.menu.find_by_name(line["name"]) is None:
+                    same = [d for d in self._versions(line["name"]) if d["id"] in {i.get("id") for i in self.cart}]
+                    if len(same) == 1:
+                        line["name"] = same[0]["name"]
             carts.run_later(carts.mark_continued, row["interaction_id"], self.interaction_id)
         else:
             self.resumed_from = None
             carts.run_later(carts.mark_declined, row["interaction_id"], self.interaction_id)
-        result, added = self._replay(held)
+        before = {(line["id"], line.get("variant")): line["quantity"] for line in self.cart}
+        result, added, choices = self._replay(held)
         self._carried = set()
         if self.order.spoken:  # a dish that wasn't on the menu: its own sentence says what happened
+            self._ask_which(result)  # ...and one that still needs a choice is asked about after it
+            if choices:
+                result += f"\n{self._ask_choice(choices, before)}"
             return self._reply(result)
         hi_added = f" {added} भी जोड़ दिया।" if added else ""
         en_added = f" I've added {added}." if added else ""
@@ -578,16 +600,49 @@ class SamvaadSession:
             en = "Sure, a new order." + (f"{en_added} Anything else?" if added else " What would you like?")
         self.order.spoken = hi if self.language == "hi" else en
         done = "Continued" if decided == "continue" else "New order"
+        asking = self._ask_which(result)  # a dish that isn't in yet: asked now, or it would be lost without a word
+        if choices:
+            result += f"\n{self._ask_choice(choices, before)}"
+        if asking or choices:
+            return self._reply(f"{done}. STILL OPEN: the question below is about a dish that is NOT in the cart yet. Ask it, "
+                               f"then call add_to_cart with the guest's choice. {result}")
         done += ". The cart below is final: every dish the guest named is already in it, never add them again." if held else "."
         return self._reply(f"{done} {result}".strip() + self._address_hint())
 
-    def _replay(self, held: list[dict]) -> tuple[str, str]:
+    def _ask_which(self, result: str) -> bool:
+        """Puts "which one?" in place of "anything else?" for each dish an add couldn't settle. False if none."""
+        asks = []
+        for line in result.splitlines():
+            found = _WHICH_ONE.match(line)
+            if not found:
+                continue
+            name = found["said"] or found["dish"] or found["section"]
+            options = [re.sub(r"\s*₹[\d,.]+$", "", o).strip() for o in re.split(r",\s+", found["options"])]
+            either = f"{', '.join(options[:-1])} {'या' if self.language == 'hi' else 'or'} {options[-1]}" if len(options) > 1 else options[0]
+            asks.append(f"{name} में कौन सा चाहिए: {either}?" if self.language == "hi"
+                        else f"Which {name} would you like: {either}?")
+        if not asks:
+            return False
+        said = self.order.spoken
+        for ending in (" और कुछ?", " और कुछ लेंगे?", " Anything else?", " बताइए क्या लेंगे?", " What would you like?"):
+            said = said.removesuffix(ending)
+        self.order.spoken = f"{said} {' '.join(asks)}"
+        return True
+
+    def _replay(self, held: list[dict]) -> tuple[str, str, list[tuple]]:
         """Add the dishes the guest named before answering. A dish that was also in the earlier order is what they
-        meant, not more of it (they were re-ordering it), so it isn't added on top."""
+        meant, not more of it (they were re-ordering it), so it isn't added on top. Also returns the required
+        choices ("dry or gravy?") still to ask, as an ordinary add does."""
         if not held:
-            return "", ""
+            return "", "", []
         before = {(line["id"], line.get("variant")): line["quantity"] for line in self.cart}
-        result = self._not_on_menu(self._tool("add_to_cart", {"items": held}), before)
+        # A dish the earlier order has already comes with its choice made ("gravy"): it is never asked again.
+        ordered = {dish_id for dish_id, _ in self._carried}
+        again = [line for line in held if (self.menu.find_by_name(line["name"]) or {}).get("id") in ordered]
+        lines, with_addons, choices = self._add_with_addons([line for line in held if line not in again])
+        lines = again + lines
+        result = "\n".join(filter(None, [with_addons, self._tool("add_to_cart", {"items": lines}) if lines else ""]))
+        result = self._not_on_menu(result, before)
         self._settle_carried(before)
         for line in held:  # the agent adding the same dish again right after the answer is a repeat, not a second one
             self._remember("add", line["name"], line.get("variant") or "", line["quantity"], line.get("note") or "")
@@ -595,7 +650,7 @@ class SamvaadSession:
             {**line, "quantity": line["quantity"] - before.get((line["id"], line.get("variant")), 0)}
             for line in self.cart if line["quantity"] > before.get((line["id"], line.get("variant")), 0)
         ])
-        return result, added
+        return result, added, choices
 
     def _reply(self, result: str, **extra) -> dict:
         self._persist()
