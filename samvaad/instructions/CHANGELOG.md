@@ -31,7 +31,7 @@ repeated instead of an answer is no longer added twice.
 Every call back (`request_callback` with `type` empty) now also sends the guest their reason and the restaurant's
 number on WhatsApp (template `sarthi_restaurant_contact`): since v007 nothing used `type` "contact", so no guest got it.
 
-**Instructions:** two edits. **Tools:** the descriptions of `resume_order`'s `choice` (adds "old") and of
+**Instructions:** two edits. **Tools:** `resume_order`'s response template and the descriptions of its `choice` (adds "old") and of
 `request_callback`'s `reason`, which the guest now reads.
 
 ---
