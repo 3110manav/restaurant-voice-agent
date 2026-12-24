@@ -100,12 +100,29 @@ def _send_one(sub: dict, payload: dict) -> bool:
     return True
 
 
+def _team_only(subs: list[dict]) -> list[dict]:
+    """Only devices of people on the restaurant's team. Sarthi HQ (who can open any restaurant without being a member)
+    and people since removed from the team get nothing; their sign-ups are deleted."""
+    if not subs:
+        return subs
+    client = _c()
+    members = client.table("restaurant_members").select("restaurant_id,user_id").in_(
+        "restaurant_id", sorted({s["restaurant_id"] for s in subs})).execute().data
+    team = {(m["restaurant_id"], m["user_id"]) for m in members}
+    keep = [s for s in subs if (s["restaurant_id"], s.get("user_id")) in team]
+    gone = [s["id"] for s in subs if s not in keep]
+    if gone:
+        client.table("push_subscriptions").delete().in_("id", gone).execute()
+        logger.info("removed %d push sign-ups of people not on the restaurant's team (Sarthi HQ or removed)", len(gone))
+    return keep
+
+
 def push(restaurant_id: str, payload: dict, subs: list[dict] | None = None) -> int:
-    """Send `payload` to every device of the restaurant. Returns how many took it."""
+    """Send `payload` to every device of the restaurant's team. Returns how many took it."""
     if not configured():
         return 0
     if subs is None:
-        subs = _c().table("push_subscriptions").select("*").eq("restaurant_id", restaurant_id).execute().data
+        subs = _team_only(_c().table("push_subscriptions").select("*").eq("restaurant_id", restaurant_id).execute().data)
     return sum(_send_one(s, payload) for s in subs)
 
 
@@ -139,7 +156,7 @@ def tick() -> int:
     if not configured():
         return 0
     client = _c()
-    subs = client.table("push_subscriptions").select("*").execute().data
+    subs = _team_only(client.table("push_subscriptions").select("*").execute().data)
     by_restaurant: dict[str, list[dict]] = {}
     for s in subs:
         by_restaurant.setdefault(s["restaurant_id"], []).append(s)

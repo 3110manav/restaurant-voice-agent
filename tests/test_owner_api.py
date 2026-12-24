@@ -172,6 +172,19 @@ def test_hq_admin_can_change_anything_an_owner_can_and_every_change_is_logged(hq
     assert ("u-stranger", "r1", "PATCH", "/owner/restaurants/r1/dishes/d1", True) in hq_admin.hq_log
 
 
+def test_hq_cannot_sign_up_for_a_restaurants_order_alerts(hq_admin, monkeypatch):
+    # HQ looks in on every restaurant: its browser must never ring for their orders (24 Dec).
+    from app import owner_push
+
+    signed = []
+    monkeypatch.setattr(owner_push, "configured", lambda: True)
+    monkeypatch.setattr(owner_push, "subscribe", lambda *a, **kw: signed.append(a))
+    body = {"endpoint": "https://push.example/hq", "keys": {"p256dh": "k", "auth": "a"}}
+    r = hq_admin.post("/owner/restaurants/r1/push/subscribe", json=body, headers=bearer("good-stranger"))
+    assert r.status_code == 403 and signed == []
+    assert hq_admin.post("/owner/restaurants/r1/push/subscribe", json=body, headers=bearer("good-owner")).status_code == 200
+
+
 def test_non_admin_stranger_still_gets_404(hq_admin):
     assert hq_admin.get("/owner/restaurants/r1/menu", headers=bearer("good-staff")).status_code == 200
     assert hq_admin.get("/owner/hq/overview", headers=bearer("good-owner")).status_code == 404

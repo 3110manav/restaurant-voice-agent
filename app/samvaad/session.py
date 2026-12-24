@@ -219,6 +219,8 @@ class SamvaadSession:
         self._last_adds: dict[tuple, tuple[float, int, str]] = {}  # (dish id, variant) -> (when, how many, its note)
         self._number_refused = False  # a WhatsApp number not in the call transcript was sent back once
         self._readback_refused = False  # checkout already sent back once because the guest never heard the total
+        self._offer_told = False  # the agent was told about the restaurant's phone discount (once per call)
+        self._pickup_told = False  # the agent was told there is no delivery today (once per call)
         self._language_heard: str | None = None  # another language reported; the call switches after a few in a row
         self._language_count = 0
         self.resumed_from: str | None = None  # the dropped call whose cart this call picked up
@@ -653,6 +655,7 @@ class SamvaadSession:
         return result, added, choices
 
     def _reply(self, result: str, **extra) -> dict:
+        result = self._pickup_only(result)
         self._persist()
         body = {"result": result, **self.snapshot(), **extra}
         if self.order.spoken:
@@ -661,6 +664,25 @@ class SamvaadSession:
                 # Samvaad's response template is often just {{result}}, which would hide "say" from its LLM.
                 body["result"] = f"{result}\nSay exactly this to the guest: {self.order.spoken}"
         return body
+
+    def _pickup_only(self, result: str) -> str:
+        """On a "pickup only today" day (the owner's switch, migration 032), the first tool reply of the call has the
+        agent say so, before anything else. The greeting is Samvaad's fixed intro (start_call doesn't run before it),
+        so this is the earliest our words reach the guest: right after their first sentence."""
+        if self._pickup_told or not hours.delivery_off(self.store):
+            return result
+        self._pickup_told = True
+        rules = ("\nPICKUP ONLY TODAY: the restaurant is not delivering today. Never ask delivery or pickup and never ask "
+                 "for an address. When the guest has finished ordering, call set_order_details with order_type "
+                 "\"pickup\". If they ask for delivery, say sorry, no delivery today, and ask if they can pick it up.")
+        hindi = "बस बता दूँ, आज delivery बंद है, लेकिन pickup के लिए order ज़रूर ले रहे हैं।"
+        english = "Just so you know, we aren't delivering today, but we're happily taking pickup orders."
+        sentence = english if self.language == "en" else hindi
+        if self.order.spoken:
+            if "delivery" not in self.order.spoken:
+                self.order.spoken = f"{sentence} {self.order.spoken}"
+            return result + rules
+        return result + rules + f" Start your next reply with this sentence: \"{sentence}\" Then carry on as usual."
 
     # --------------------------------------------------------------- tools --
 
@@ -695,22 +717,29 @@ class SamvaadSession:
         return known
 
     def _greeting(self) -> str:
+        """The first words of the call. On a "pickup only today" day (the owner's switch, migration 032) the guest
+        hears it here, before they order, just ahead of the question."""
         store, agent = self.store["name"], self.store.get("agent_name") or "Arjun"
         name = self.returning.name if self.returning else None
+        en = self.language == "en"
+        pickup = ""
+        if hours.delivery_off(self.store):
+            pickup = (" Just so you know, we aren't delivering today, but we're happily taking pickup orders." if en
+                      else " बस बता दूँ, आज delivery बंद है, लेकिन pickup के लिए order ज़रूर ले रहे हैं।")
         if self._pending:
             # A dropped call's cart is the first thing offered, in the greeting itself (B-005): asked later, it came
             # after the last placed order had already been offered, and the guest heard two "previous orders".
             text = self._lines_text(self._pending["items"])
-            if self.language == "en":
+            if en:
                 hello = f"Hi {name}, {agent} here from {store}." if name else f"Hello! Welcome to {store}, I'm {agent}."
-                return f"{hello} Your order from the last call is still here: {text}. Shall we continue with it, or start a new order?"
+                return f"{hello}{pickup} Your order from the last call is still here: {text}. Shall we continue with it, or start a new order?"
             hello = f"नमस्ते {name} जी, {agent} बोल रहा हूँ {store} से।" if name else f"नमस्ते! {store} में आपका स्वागत है, मैं {agent}।"
-            return f"{hello} आपकी पिछली कॉल का ऑर्डर अभी भी है: {text}। इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?"
-        if self.language == "en":
-            return (f"Hi {name}, {agent} here from {store}. What would you like to order today?" if name
-                    else f"Hello! Welcome to {store}, I'm {agent}. What would you like to order today?")
-        return (f"नमस्ते {name} जी, {agent} बोल रहा हूँ {store} से। आज क्या order करेंगे?" if name
-                else f"नमस्ते! {store} में आपका स्वागत है, मैं {agent}। आज क्या order करेंगे?")
+            return f"{hello}{pickup} आपकी पिछली कॉल का ऑर्डर अभी भी है: {text}। इसी के साथ आगे बढ़ें, या नया ऑर्डर शुरू करें?"
+        if en:
+            hello = f"Hi {name}, {agent} here from {store}." if name else f"Hello! Welcome to {store}, I'm {agent}."
+            return f"{hello}{pickup} What would you like to order today?"
+        hello = f"नमस्ते {name} जी, {agent} बोल रहा हूँ {store} से।" if name else f"नमस्ते! {store} में आपका स्वागत है, मैं {agent}।"
+        return f"{hello}{pickup} आज क्या order करेंगे?"
 
     def start_variables(self) -> dict:
         store = self.store
@@ -731,6 +760,8 @@ class SamvaadSession:
             "house_rules": self._house_rules(),
             "resumed_order": self._resumed_text(),
             "store_open": hours.is_open(store),
+            # The owner's "pickup only today" switch (migration 032): the greeting already says it.
+            "delivery_today": not hours.delivery_off(store),
             "closed_message": "" if hours.is_open(store) else hours.closed_message(store)[0 if self.language == "hi" else 1],
         }
 
@@ -846,7 +877,30 @@ class SamvaadSession:
         if noted and any(line["note"] for line in lines) and not self.order.spoken:
             tells = {tell_noted(self.menu.find_by_name(line["name"]), line["note"]) for line in lines if line["note"]}
             result += f"\nConfirm the dishes added. {' '.join(sorted(tells))}"
-        return self._reply(result + self._address_hint())
+        return self._reply(result + self._offer_note() + self._address_hint())
+
+    def _offer_note(self) -> str:
+        """The first time dishes go in, the agent learns the restaurant's phone discount. Without it, a guest who asked
+        for a discount at Fusion Kitchen (10% off every phone order) was told "no discount available" while the 10%
+        was in the total all along (order XXDUB6, 23 Dec)."""
+        if self._offer_told:
+            return ""
+        store = self.order.store
+        mode = store.get("discount_mode") or "off"
+        try:
+            pct = float(store.get("discount_percent") or 0)
+        except (TypeError, ValueError):
+            pct = 0.0
+        if mode == "off" or pct <= 0:
+            return ""
+        self._offer_told = True
+        shown = f"{pct:g}"
+        if mode == "always":
+            return (f"\nOFFER: every phone order here gets {shown}% off the food, already in the total. If the guest "
+                    f"asks about a discount, tell them they get {shown}% off on this order. Never promise more, never "
+                    "say there is no discount, and never work out an amount.")
+        return (f"\nOFFER: this restaurant gives {shown}% off when the guest asks. If they ask about a discount or "
+                "offer, call apply_offer and say its sentence. Never say there is no discount.")
 
     def _start_second_order(self) -> str:
         """A dish asked for after the order was placed starts a second order in the same call (QA TC-10-11). Before,
@@ -1011,7 +1065,7 @@ class SamvaadSession:
         """Once, after the first dish: a returning guest's address is offered, never asked for. Sent with the tool
         reply, so it works even when the agent's saved_address variable didn't get filled at call start."""
         short = self.order.saved_short
-        if self._address_hinted or not short or self.order.order_type or not self.cart:
+        if self._address_hinted or not short or self.order.order_type or not self.cart or hours.delivery_off(self.store):
             return ""
         self._address_hinted = True
         return (

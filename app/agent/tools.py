@@ -392,6 +392,11 @@ def _resolve(menu_store, name: str) -> tuple[dict | None, str | None]:
     candidates = getattr(menu_store, "candidates", None)
     if candidates:
         options = candidates(name)
+        if len(options) == 1:
+            # The menu has no dish by that name; one dish has it in its name ("Chicken Tikka" -> Chicken Tikka Nachos).
+            return None, (f"NOT ADDED: the menu has no dish called '{name}'. The closest is {options[0]['name']}. Ask "
+                          f"the guest whether they want {options[0]['name']}; add it only after they say yes, with its "
+                          "full name. Never say it was added.")
         if options:
             names = ", ".join(d["name"] for d in options)
             return None, f"'{name}' could mean: {names}. Ask the customer which one they want."

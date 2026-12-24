@@ -204,6 +204,14 @@ export const subscribePush = (restaurantId: string, subscription: PushSubscripti
 export const unsubscribePush = (restaurantId: string, endpoint: string) =>
   ownerFetch<{ subscribed: boolean }>(`restaurants/${restaurantId}/push/unsubscribe`, { method: "POST", body: { endpoint } });
 
+export type DeliveryToday = { available: boolean; delivery_off_today: boolean };
+
+/** "Pickup only today": delivery off until tomorrow morning (4 am); the agent says so from the next call. */
+export const fetchDeliveryToday = (restaurantId: string) => ownerFetch<DeliveryToday>(`restaurants/${restaurantId}/delivery-today`);
+
+export const setDeliveryToday = (restaurantId: string, deliveryOff: boolean) =>
+  ownerFetch<DeliveryToday>(`restaurants/${restaurantId}/delivery-today`, { method: "PUT", body: { delivery_off: deliveryOff } });
+
 /** The food-ready alarm rang but the food isn't ready yet: ring again in a few minutes, on every device. */
 export const snoozeOrderAlarm = (restaurantId: string, orderId: string, minutes = 5) =>
   ownerFetch<{ order: BoardOrder }>(`restaurants/${restaurantId}/orders/${orderId}/snooze`, {

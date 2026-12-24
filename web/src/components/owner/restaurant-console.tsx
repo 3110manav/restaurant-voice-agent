@@ -40,6 +40,7 @@ import { LoginForm } from "@/components/owner/login-form";
 import { MenuEditor } from "@/components/owner/menu-editor";
 import { OrderAlarm } from "@/components/owner/order-alarm";
 import { OverviewTab } from "@/components/owner/overview-tab";
+import { DeliveryToday } from "@/components/owner/delivery-today";
 import { PhoneAlerts } from "@/components/owner/phone-alerts";
 import { PharmacyReviewTab } from "@/components/owner/pharmacy-review";
 import { SarthiLogo, SarthiMark } from "@/components/brand/sarthi-mark";
@@ -389,7 +390,9 @@ function Console({ id, email }: { id: string; email: string }) {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {!isPharmacy && <PhoneAlerts restaurantId={restaurant.id} />}
+              {!isPharmacy && <DeliveryToday restaurantId={restaurant.id} />}
+              {/* Sarthi HQ looks in on many restaurants: their orders never ring or notify HQ. */}
+              {!isPharmacy && !hq && <PhoneAlerts restaurantId={restaurant.id} />}
               {pos && <PosPill pos={pos} />}
             </div>
           </div>
@@ -397,8 +400,8 @@ function Console({ id, email }: { id: string; email: string }) {
 
         {/* pb: room for the bottom navigation on phones and tablets */}
         <main className="mx-auto flex w-full max-w-[1280px] flex-col gap-5 p-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-[calc(6.5rem+env(safe-area-inset-bottom))] lg:pb-6">
-          {/* New orders and food-ready timers ring on every tab, for orders no POS handles. */}
-          {!isPharmacy && <OrderAlarm restaurantId={restaurant.id} onOpenBoard={() => setSection("board")} />}
+          {/* New orders and food-ready timers ring on every tab, for orders no POS handles. Not for Sarthi HQ. */}
+          {!isPharmacy && !hq && <OrderAlarm restaurantId={restaurant.id} onOpenBoard={() => setSection("board")} />}
           {nda?.pending && current.key !== "agreement" && (
             <div className="flex flex-col gap-3 rounded-[14px] bg-charcoal px-5 py-4 text-white sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-start gap-3">

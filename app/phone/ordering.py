@@ -20,7 +20,7 @@ from langchain_core.tools import tool
 from app.agent.tools import TELL_NOTED
 from app.currency import format_price
 from app.customers.phone import normalize_phone
-from app.phone import journey, messages, numbers, outbox, repository, tickets, upi
+from app.phone import hours, journey, messages, numbers, outbox, repository, tickets, upi
 from app.pos import bill as pos_bill
 from app.pos.petpooja import orders as pos_orders
 
@@ -309,6 +309,12 @@ class PhoneOrder:
         kind = order_type.strip().lower()
         if kind not in ("delivery", "pickup"):
             return 'Order type must be "delivery" or "pickup". Ask the customer which they want.'
+        if kind == "delivery" and hours.delivery_off(self.store):
+            # The owner switched delivery off for today from the dashboard (migration 032).
+            self._say("माफ़ कीजिए, आज हम delivery नहीं कर पा रहे हैं, सिर्फ़ pickup ले रहे हैं। Pickup कर लेंगे?",
+                      "Sorry, we aren't delivering today, only pickup. Would you like to pick it up?")
+            return ("NOT SET: no delivery today, the restaurant is taking pickup orders only. Ask whether they will pick "
+                    "it up; if yes, call set_order_details with order_type \"pickup\". Never promise a delivery.")
         if kind == "delivery" and self._means_saved(address):
             address = ""  # "haan, wahi" / the building name: the address they used last time
         if kind == "delivery" and not address.strip() and not self.address and self.saved_address:

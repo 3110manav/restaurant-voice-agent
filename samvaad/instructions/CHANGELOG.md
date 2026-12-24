@@ -18,6 +18,20 @@ How we work:
 
 ---
 
+## v009 · 2026-12-24 · Fillers while the guest gives the address; "Pickup only today" (by Manav)
+File: [v009_2026-12-24.md](v009_2026-12-24.md) · Samvaad version: _fill in after Commit_
+
+**Why:** guests pause between parts of the address and the agent took the pause as the end. And owners need a day with
+no delivery when there is no rider.
+
+**Backend (run migration 032 first):** `phone_stores.delivery_off_on`, switched from the dashboard header ("Delivery &
+pickup" / "Pickup only today"), back on by itself at 4 am. The first tool reply of the call has the agent say there is
+no delivery today; `set_order_details` refuses a delivery; a regular isn't offered their saved address.
+
+**Instructions:** two new bullets in STEP 5. **Tools / variables / greeting:** none.
+
+---
+
 ## v008 · 2026-12-23 · A dropped order is offered on the next call again (by Rutvij)
 File: [v008_2026-12-23.md](v008_2026-12-23.md) · Samvaad version: _fill in after Commit_
 
