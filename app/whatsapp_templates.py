@@ -2,6 +2,13 @@
 
     python -m app.whatsapp_templates --waba-id 123456789012345 --status
     python -m app.whatsapp_templates --waba-id 123456789012345 --submit
+    python -m app.whatsapp_templates --waba-id 1161961646760138 --submit --only pharmacy
+
+Which account holds which templates (24 Dec 2026):
+  restaurant  "Restaurant Agent" (2893488351051548): Sarthi's shared number for every restaurant, dev +1 555-849-7312
+              and prod +91 83569 74862. All templates.
+  pharmacy    "Pharmacy Agent" (1161961646760138): a pharmacy's own number, test +1 555-302-2349. Only the six a store's
+              own number sends (order alert/confirmation/update, prescription alert/received/request).
 
 --waba-id is the "WhatsApp Business Account ID" shown on WhatsApp > API Setup (not the Phone number ID).
 --submit creates every template that doesn't exist yet (existing ones are left alone); Meta then reviews them,
@@ -71,12 +78,20 @@ def sample_image_handle(http: httpx.Client) -> str:
     return done.json()["h"]
 
 
-def submit(waba_id: str, http: httpx.Client) -> dict[str, str]:
-    """Create every missing template. Returns key -> "created" | "exists" | an error message."""
+# What a store's own WhatsApp number sends (app/whatsapp/notify.py through store_channels): a pharmacy's account
+# needs only these. Everything else goes from Sarthi's shared restaurant number.
+STORE_CHANNEL_KEYS = ("order_alert", "order_confirmation", "order_update", "rx_alert", "rx_received", "rx_request")
+GROUPS = {"all": None, "pharmacy": STORE_CHANNEL_KEYS}
+
+
+def submit(waba_id: str, http: httpx.Client, only: tuple[str, ...] | None = None) -> dict[str, str]:
+    """Create every missing template (or only the keys in `only`). Returns key -> "created" | "exists" | an error."""
     have = existing(waba_id, http)
     results = {}
     handle = None
     for key in template_defs.DEFINITIONS:
+        if only is not None and key not in only:
+            continue
         name = notify.TEMPLATES[key]
         if name in have:
             results[name] = "exists"
@@ -107,6 +122,8 @@ def main() -> int:
                    help="WhatsApp Business Account ID (default: WHATSAPP_WABA_ID from .env)")
     p.add_argument("--submit", action="store_true")
     p.add_argument("--status", action="store_true")
+    p.add_argument("--only", choices=sorted(GROUPS), default="all",
+                   help="pharmacy: only the templates a pharmacy's own number sends (default: all)")
     args = p.parse_args()
     if not args.waba_id:
         p.error("set WHATSAPP_WABA_ID in .env or pass --waba-id")
@@ -116,12 +133,12 @@ def main() -> int:
     try:
         with httpx.Client(timeout=30.0) as http:
             if args.submit:
-                for name, result in submit(args.waba_id, http).items():
+                for name, result in submit(args.waba_id, http, GROUPS[args.only]).items():
                     print(f"{name:28} {result}")
             have = existing(args.waba_id, http)
             if args.status or args.submit:
                 print()
-                for key in template_defs.DEFINITIONS:
+                for key in GROUPS[args.only] or template_defs.DEFINITIONS:
                     name = notify.TEMPLATES[key]
                     t = have.get(name)
                     reason = f" ({t['rejected_reason']})" if t and t.get("rejected_reason") not in (None, "NONE") else ""
