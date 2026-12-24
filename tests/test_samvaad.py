@@ -1253,8 +1253,19 @@ def test_a_returning_guest_is_offered_their_address_after_the_first_dish(api, fa
     known_caller(fake)
     first = tool(api, "add_to_cart", interaction_id="h1", items=[{"name": "paneer makhani", "quantity": 1}])
     assert "Santwani Tower वाले पते पर भेज दूँ, या pickup करेंगे?" in first["result"] and "Never ask for their address" in first["result"]
+    # A reminder with every later dish, until delivery or pickup is chosen: given once, the agent forgot it by
+    # "that's it" and asked a regular for their full address (order 4J648E, 24 Dec).
     second = tool(api, "add_to_cart", interaction_id="h1", items=[{"name": "Butter Naan", "quantity": 1}])
-    assert "Santwani Tower" not in second["result"]  # once is enough
+    assert 'ask only: "Santwani Tower वाले पते पर भेज दूँ, या pickup करेंगे?"' in second["result"]
+    tool(api, "set_order_details", interaction_id="h1", order_type="delivery", address="")
+    third = tool(api, "add_to_cart", interaction_id="h1", items=[{"name": "Sweet Lassi", "quantity": 1}])
+    assert "saved address" not in third["result"]  # chosen: no more reminders
+
+
+def test_an_english_call_is_offered_the_address_in_english(api, fake):
+    known_caller(fake)
+    body = tool(api, "add_to_cart", interaction_id="h3", language="en", items=[{"name": "paneer makhani", "quantity": 1}])
+    assert '"Shall I send it to Santwani Tower, or will you pick it up?"' in body["result"]
 
 
 def test_a_new_caller_gets_no_address_hint(api, fake):
