@@ -16,9 +16,9 @@ So restaurants and pharmacies live in separate accounts, and each server points 
 
 | Account (WABA ID) | Number | Phone number ID | Used for |
 |---|---|---|---|
-| **Restaurant Agent** (2893488351051548) | +1 555-849-7312 (Meta test number) | 1501245596404451 | **Every restaurant, on dev**: bills, status updates, owner alerts, the concierge |
+| **Restaurant Agent** (2893488351051548) | +1 555-849-7312 (live number) | 1501245596404451 | **Every restaurant, on dev**: bills, status updates, owner alerts, the concierge |
 | **Restaurant Agent** (2893488351051548) | +91 83569 74862 | 1567232076463285 | **Every restaurant, on prod** |
-| **Pharmacy Agent** (1161961646760138) | +1 555-302-2349 (Meta test number) | 1472650219271120 | **Care Plus Medicals' own number, on dev** (`store_channels`) |
+| **Pharmacy Agent** (1161961646760138) | +1 555-302-2349 (live number) | 1472650219271120 | **Care Plus Medicals' own number, on dev** (`store_channels`) |
 | Pharmacy Agent | a real number, later | | Pharmacies on prod |
 | Test Messaging Account (1474611477886695) | +1 555-617-6465 | 1479772211876422 | **Not used any more** (dev Render pointed here until 24 Dec) |
 
@@ -67,7 +67,11 @@ not set in any variable: a pharmacy's number is in its `store_channels` row.
       full control. The existing token keeps working; no new token needed if both are assigned.
 - [ ] Subscribe webhooks **on** for Restaurant Agent (already on) and **Pharmacy Agent** (off): developers.facebook.com
       → app → WhatsApp → API Setup → "Register your WhatsApp phone number".
-- [ ] Test numbers 7312 and 2349 only reach numbers listed under API Setup → *To*: add your test phones.
+- [ ] **Display name "Sarthi AI" approved** on 7312, 2349 and +91 83569 74862 (all *Pending review* on 24 Dec).
+      Until then these numbers can't deliver messages (error 131037). WhatsApp Manager → Phone numbers → the number →
+      Profile shows the status; if it is rejected, change the name there and it is reviewed again.
+- [ ] +91 83569 74862: its code verification shows *Expired*. Verify it again (WhatsApp Manager → Phone numbers)
+      before prod uses it.
 - [ ] Pharmacy templates (6) in Pharmacy Agent: submitted 24 Dec, wait for *Approved*.
 
 **Already done:** every restaurant template (22, v3 included) is approved in Restaurant Agent; Care Plus moved to
@@ -83,7 +87,7 @@ Pharmacy Agent account; check whether Meta filed `sarthi_order_delivered_review_
 1. **Business verification:** Settings → Business info → *Start verification*. Upload GST or PAN. Needed for a real number's display name and higher sending limits.
 2. **Payment method:** WhatsApp Manager → *Payment settings* → add a card.
 3. **Phone number (production):** WhatsApp Manager → *Phone numbers* → *Add phone number*. Use a number that isn't on the WhatsApp app. Set the display name ("Sarthi") and verify by SMS or call.
-   The **+1 555** number Meta gives you is a test number: it can only message the up-to-5 numbers you add under API Setup → "To".
+   The free number on API Setup's "Try it out" (ours: 6465) is a test number: it only messages the up-to-5 numbers under "To". A +1 555 number added under *Phone numbers* (7312, 2349) is a live number with no such list, but it delivers nothing until its display name is approved.
 4. **Templates:** WhatsApp Manager → *Message templates*. After submission, each shows Pending → Approved (or Rejected, with a reason).
 
 ## 2. Developer portal (developers.facebook.com → My Apps → your app)
@@ -130,7 +134,7 @@ next section says, straight into Render (or your local `.env`).
 
 ```bash
 # Restaurants: Sarthi's shared number, account "Restaurant Agent"
-WHATSAPP_PHONE_NUMBER_ID=1501245596404451        # +1 555-849-7312 (Meta test number)
+WHATSAPP_PHONE_NUMBER_ID=1501245596404451        # +1 555-849-7312
 WHATSAPP_WABA_ID=2893488351051548                # Restaurant Agent
 WHATSAPP_DISPLAY_NUMBER=+1 555-849-7312
 WHATSAPP_ACCESS_TOKEN=<system-user token>        # must manage Restaurant Agent AND Pharmacy Agent
@@ -188,7 +192,9 @@ After changing them on Render, redeploy (Render restarts the service with the ne
 
 - **Webhooks for both accounts:** developers.facebook.com → your app → WhatsApp → API Setup → step "Register your
   WhatsApp phone number" → **Subscribe webhooks** on for *Restaurant Agent* and for *Pharmacy Agent*.
-- **Allowed recipients (test numbers only):** API Setup → *To* → add each phone you test with, for 7312 and 2349.
+- **Display names:** all three numbers must show *Approved* before they deliver anything. 7312 and 2349 are live
+  numbers, not test numbers: they have no recipient list, and they don't appear on API Setup's "Try it out" (that
+  shows only the app's free test number, 6465).
 - **Templates:** Restaurant Agent has all of them; Pharmacy Agent has the six a pharmacy's own number sends
   (submitted 24 Dec, pending review). Check: `python -m app.whatsapp_templates --status` and
   `python -m app.whatsapp_templates --waba-id 1161961646760138 --status --only pharmacy`.
