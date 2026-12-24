@@ -9,20 +9,72 @@ Sarthi's own WhatsApp number is the go-between for every restaurant that takes p
 
 Code: `app/phone/journey.py` (journey messages), `app/whatsapp/concierge.py` (messages to Sarthi's number), `app/whatsapp/template_defs.py` (template wording), `app/whatsapp_templates.py` (submits templates to Meta).
 
+## Which number is which (decided 24 Dec 2026)
+
+Templates belong to a WhatsApp Business Account, not to one number: every number in an account can send them.
+So restaurants and pharmacies live in separate accounts, and each server points at one number.
+
+| Account (WABA ID) | Number | Phone number ID | Used for |
+|---|---|---|---|
+| **Restaurant Agent** (2893488351051548) | +1 555-849-7312 (Meta test number) | 1501245596404451 | **Every restaurant, on dev**: bills, status updates, owner alerts, the concierge |
+| **Restaurant Agent** (2893488351051548) | +91 83569 74862 | 1567232076463285 | **Every restaurant, on prod** |
+| **Pharmacy Agent** (1161961646760138) | +1 555-302-2349 (Meta test number) | 1472650219271120 | **Care Plus Medicals' own number, on dev** (`store_channels`) |
+| Pharmacy Agent | a real number, later | | Pharmacies on prod |
+| Test Messaging Account (1474611477886695) | +1 555-617-6465 | 1479772211876422 | **Not used any more** (dev Render pointed here until 24 Dec) |
+
+- Restaurant Agent holds every template (`python -m app.whatsapp_templates --status`).
+- Pharmacy Agent holds only the six a store's own number sends:
+  `python -m app.whatsapp_templates --waba-id 1161961646760138 --submit --only pharmacy`.
+- A restaurant number is never put in `store_channels`: the webhook matches `store_channels` first, so a store row on
+  the shared number takes its messages away from the concierge (this is how 7312 ended up answering as Care Plus).
+
 ---
 
-## Pending (do these before WhatsApp goes fully live)
+## To do now (24 Dec 2026)
 
-- [ ] **Add `WHATSAPP_WABA_ID`** to `.env` (and Render), then submit the templates: `python -m app.whatsapp_templates --submit`.
-- [ ] **Templates approved** in WhatsApp Manager → Message templates (check with `python -m app.whatsapp_templates --status`).
-- [ ] **Switch templates on:** set `WHATSAPP_JOURNEY_TEMPLATES=1` on Render once the journey templates are approved. Until then journey messages go as plain text, which only reaches guests who messaged in the last 24 hours.
-- [ ] **Webhook** pointed at Render (`https://<render-url>/whatsapp/webhook`) and subscribed to `messages`, so DONE replies and the concierge work.
-- [ ] **Permanent token:** a system-user token (never expires) in `WHATSAPP_ACCESS_TOKEN`, replacing the 24-hour token from API Setup.
-- [ ] **Care Plus Medicals** sends from its own number (+1 555 617 6465), using the token in `WHATSAPP_ACCESS_TOKEN` (`store_channels.token_env`). If `WHATSAPP_ACCESS_TOKEN` changes to a token from a different WhatsApp Business Account, give Care Plus its own variable first (for example `WHATSAPP_TOKEN_CAREPLUS`) and update its `token_env`. Otherwise its messages stop.
-- [ ] **Production number:** replace the +1 555 test number (it reaches only up to 5 registered recipients) with a real Indian business number, display name "Sarthi", after business verification.
-- [ ] **Payment method** added in WhatsApp Manager (template messages are charged per message).
-- [ ] **App mode Live** in the developer portal (needs a privacy policy URL).
-- [ ] **Check the review template's category.** Meta may file `sarthi_order_delivered_review_v2` under Marketing (it asks for a review). It still works but costs more; if needed, the review ask can become a separate message.
+The Sarthi business has **three** messaging accounts (WABAs). Only two are used:
+
+| Account | WABA ID | Numbers in it | Use it for |
+|---|---|---|---|
+| **Restaurant Agent** | `2893488351051548` | +1 555-849-7312 (`1501245596404451`), +91 83569 74862 (`1567232076463285`) | **All restaurants, dev and prod** |
+| **Pharmacy Agent** | `1161961646760138` | +1 555-302-2349 (`1472650219271120`) | **Pharmacies** (Care Plus on dev) |
+| Test Messaging Account | `1474611477886695` | +1 555-617-6465 (`1479772211876422`) | **Nothing. Stop using it** (dev pointed here until 24 Dec) |
+
+Restaurants never use the pharmacy account and pharmacies never use the restaurant account. The pharmacy account is
+not set in any variable: a pharmacy's number is in its `store_channels` row.
+
+**Dev Render (API service), change:**
+- [ ] `WHATSAPP_WABA_ID`: `1474611477886695` → **`2893488351051548`**
+- [ ] `WHATSAPP_PHONE_NUMBER_ID` → **`1501245596404451`** (7312)
+- [ ] `WHATSAPP_DISPLAY_NUMBER` → **`+1 555-849-7312`**
+- [ ] `WHATSAPP_BILL_V3` → **`1`**
+- [ ] `WHATSAPP_PHARMACY_TOKEN` → the same value as `WHATSAPP_ACCESS_TOKEN`
+- [ ] `GROQ_API_KEY` → a new key, and/or top up Sarvam credits (the pharmacy bot's AI)
+- [ ] `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY`, `WEB_PUSH_SUBJECT` (order alarms on phones)
+- [ ] Redeploy
+
+**Prod Render (API service), set:**
+- [ ] `WHATSAPP_WABA_ID` → **`2893488351051548`**
+- [ ] `WHATSAPP_PHONE_NUMBER_ID` → **`1567232076463285`** (+91 83569 74862)
+- [ ] `WHATSAPP_DISPLAY_NUMBER` → **`+91 83569 74862`**
+- [ ] `WHATSAPP_JOURNEY_TEMPLATES` → `1`, `WHATSAPP_BILL_V3` → `1`
+- [ ] `WEB_PUSH_*`: a new pair, not dev's
+- [ ] On prod's database, `select phone_number_id from store_channels;` must not list `1567232076463285`
+- [ ] Redeploy
+
+**Meta, once:**
+- [ ] System user (Business Settings → Users → System users): assigned **Restaurant Agent** and **Pharmacy Agent**,
+      full control. The existing token keeps working; no new token needed if both are assigned.
+- [ ] Subscribe webhooks **on** for Restaurant Agent (already on) and **Pharmacy Agent** (off): developers.facebook.com
+      → app → WhatsApp → API Setup → "Register your WhatsApp phone number".
+- [ ] Test numbers 7312 and 2349 only reach numbers listed under API Setup → *To*: add your test phones.
+- [ ] Pharmacy templates (6) in Pharmacy Agent: submitted 24 Dec, wait for *Approved*.
+
+**Already done:** every restaurant template (22, v3 included) is approved in Restaurant Agent; Care Plus moved to
+2349 on dev's database; the local `.env` uses 7312.
+
+**Later, before real customers:** payment method in WhatsApp Manager; app mode Live; a real pharmacy number in the
+Pharmacy Agent account; check whether Meta filed `sarthi_order_delivered_review_v2` as Marketing (it costs more).
 
 ---
 
@@ -60,13 +112,86 @@ Code: `app/phone/journey.py` (journey messages), `app/whatsapp/concierge.py` (me
 | `WHATSAPP_WABA_ID` | The WhatsApp Business Account; only needed to submit templates | API Setup |
 | `WHATSAPP_APP_SECRET` | Checks incoming webhooks are from Meta | App settings → Basic |
 | `WHATSAPP_VERIFY_TOKEN` | A phrase you choose, matched once when connecting the webhook | You make it up |
-| `WHATSAPP_GRAPH_VERSION` | Meta API version (default `v23.0`) | Keep as is |
+| `WHATSAPP_GRAPH_VERSION` | Meta API version (`v25.0` on dev) | Keep as is |
 | `WHATSAPP_DISPLAY_NUMBER` | Shown to owners as "Bills are sent from" | The number, e.g. `+91 98…` |
 | `WHATSAPP_JOURNEY_TEMPLATES` | `1` = send the journey as approved templates | Set after approval |
 | `WHATSAPP_BILL_V3` | `1` = the bill as a picture (one line per item, discount, charges) and pickup/delivery wording for "accepted" (`sarthi_order_bill_*`, `sarthi_order_accepted_pickup/_delivery`). If the picture or a v3 template fails, the v2 message goes instead | Set after `python -m app.whatsapp_templates --submit` and Meta's approval |
+| `WHATSAPP_PHARMACY_TOKEN` | The token a pharmacy's own number sends with (`store_channels.token_env` names it) | The same system-user token |
 | `WHATSAPP_APP_ID` | Meta app ID, for uploading the sample bill when submitting image templates. Optional: asked from Meta when unset | Only for `--submit` |
 
 All of them go on the **API service on Render**. Locally, only what you're testing is needed (`WHATSAPP_ACCESS_TOKEN` + `WHATSAPP_WABA_ID` to submit templates).
+
+### Values for dev and prod (24 Dec 2026)
+
+IDs are not secret, so they are written here. Secrets (`<…>`) are never put in this file: copy them from where the
+next section says, straight into Render (or your local `.env`).
+
+**Dev** (the develop API service on Render, and your local `.env`):
+
+```bash
+# Restaurants: Sarthi's shared number, account "Restaurant Agent"
+WHATSAPP_PHONE_NUMBER_ID=1501245596404451        # +1 555-849-7312 (Meta test number)
+WHATSAPP_WABA_ID=2893488351051548                # Restaurant Agent
+WHATSAPP_DISPLAY_NUMBER=+1 555-849-7312
+WHATSAPP_ACCESS_TOKEN=<system-user token>        # must manage Restaurant Agent AND Pharmacy Agent
+WHATSAPP_GRAPH_VERSION=v25.0
+WHATSAPP_JOURNEY_TEMPLATES=1                     # templates approved
+WHATSAPP_BILL_V3=1                               # v3 picture bill approved (24 Dec)
+
+# Pharmacy: Care Plus Medicals' own number, account "Pharmacy Agent" (store_channels.token_env)
+WHATSAPP_PHARMACY_TOKEN=<same system-user token> # the row points at 1472650219271120, +1 555-302-2349
+
+# Webhook (one app, one webhook for both accounts)
+WHATSAPP_APP_SECRET=<app secret>
+WHATSAPP_VERIFY_TOKEN=<the phrase typed in the webhook settings>
+
+# The pharmacy bot's AI (either one working is enough; Sarvam is tried first)
+SARVAM_API_KEY=<Sarvam key, with credits>
+GROQ_API_KEY=<Groq key>
+
+# Order alarms on owners' phones
+WEB_PUSH_PUBLIC_KEY=<public key>
+WEB_PUSH_PRIVATE_KEY=<private key>
+WEB_PUSH_SUBJECT=mailto:<an address Sarthi reads>
+```
+
+**Prod** (the main API service on Render): the same, with these differences:
+
+```bash
+WHATSAPP_PHONE_NUMBER_ID=1567232076463285        # +91 83569 74862
+WHATSAPP_WABA_ID=2893488351051548                # Restaurant Agent (same account, same templates)
+WHATSAPP_DISPLAY_NUMBER=+91 83569 74862
+WEB_PUSH_PUBLIC_KEY=<a pair of its own>          # generate a new pair for prod (below)
+WEB_PUSH_PRIVATE_KEY=<a pair of its own>
+```
+
+No pharmacy on prod yet. When one goes live it gets a real number in the Pharmacy Agent account and its own
+`store_channels` row. Prod's `store_channels` must never list 1567232076463285, or that row takes the restaurant
+number's messages: check with `select phone_number_id, display_number from store_channels;`.
+
+After changing them on Render, redeploy (Render restarts the service with the new values).
+
+### Where each value comes from
+
+| Variable | How to get it |
+|---|---|
+| `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID` | Already above. To check: developers.facebook.com → your app → WhatsApp → **API Setup**: each number shows its *Phone number ID*, under its *WhatsApp Business Account ID* |
+| `WHATSAPP_ACCESS_TOKEN` | business.facebook.com → Settings → Users → **System users** → pick the Sarthi system user (or *Add* one, role Admin) → *Assign assets*: the app, **Restaurant Agent** and **Pharmacy Agent** (full control) → **Generate new token**: the app, expiry *Never*, permissions `whatsapp_business_messaging` + `whatsapp_business_management`. It is shown once: paste it straight into Render |
+| `WHATSAPP_PHARMACY_TOKEN` | The same token as `WHATSAPP_ACCESS_TOKEN` (it manages both accounts). Locally: `WHATSAPP_PHARMACY_TOKEN=${WHATSAPP_ACCESS_TOKEN}` |
+| `WHATSAPP_APP_SECRET` | developers.facebook.com → your app → App settings → **Basic** → App secret → *Show* |
+| `WHATSAPP_VERIFY_TOKEN` | Any phrase you choose. developers.facebook.com → your app → WhatsApp → **Configuration** → Webhook → *Edit*: the same phrase goes in *Verify token* |
+| `SARVAM_API_KEY` | dashboard.sarvam.ai → API keys. Top up credits under Billing ("No credits available" stops the pharmacy bot) |
+| `GROQ_API_KEY` | console.groq.com → **API Keys** → *Create API key* (the old one has expired) |
+| `WEB_PUSH_PUBLIC_KEY`, `WEB_PUSH_PRIVATE_KEY` | Generate a pair once per server: `.venv/bin/python -c "import base64;from py_vapid import Vapid01;from cryptography.hazmat.primitives import serialization as s;v=Vapid01();v.generate_keys();e=lambda b:base64.urlsafe_b64encode(b).rstrip(b'=').decode();print('WEB_PUSH_PUBLIC_KEY='+e(v.public_key.public_bytes(s.Encoding.X962,s.PublicFormat.UncompressedPoint)));print('WEB_PUSH_PRIVATE_KEY='+e(v.private_key.private_numbers().private_value.to_bytes(32,'big')))"`. Changing the pair later means every phone has to tap *Get alerts on this device* again |
+
+### In Meta, once
+
+- **Webhooks for both accounts:** developers.facebook.com → your app → WhatsApp → API Setup → step "Register your
+  WhatsApp phone number" → **Subscribe webhooks** on for *Restaurant Agent* and for *Pharmacy Agent*.
+- **Allowed recipients (test numbers only):** API Setup → *To* → add each phone you test with, for 7312 and 2349.
+- **Templates:** Restaurant Agent has all of them; Pharmacy Agent has the six a pharmacy's own number sends
+  (submitted 24 Dec, pending review). Check: `python -m app.whatsapp_templates --status` and
+  `python -m app.whatsapp_templates --waba-id 1161961646760138 --status --only pharmacy`.
 
 ## 4. Templates
 

@@ -115,3 +115,22 @@ def test_a_rejected_submission_reports_metas_reason(monkeypatch):
 
     results = whatsapp_templates.submit("WABA1", httpx.Client(transport=httpx.MockTransport(handler)))
     assert all(r.startswith("FAILED 100: Body ends with a variable") for r in results.values())
+
+
+def test_a_pharmacy_account_gets_only_what_a_stores_own_number_sends(monkeypatch):
+    monkeypatch.setenv("WHATSAPP_ACCESS_TOKEN", "t")
+    created = []
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": []})
+        created.append(__import__("json").loads(request.content)["name"])
+        return httpx.Response(200, json={"id": "1", "status": "PENDING"})
+
+    whatsapp_templates.submit("WABA2", httpx.Client(transport=httpx.MockTransport(handler)),
+                              whatsapp_templates.STORE_CHANNEL_KEYS)
+    assert sorted(created) == sorted(notify.TEMPLATES[k] for k in whatsapp_templates.STORE_CHANNEL_KEYS)
+    # every template a store's own number sends is in the pharmacy group
+    import inspect
+    sent = set(__import__("re").findall(r'TEMPLATES\["(\w+)"\]', inspect.getsource(notify)))
+    assert sent - {"order_alert", "rx_alert"} <= set(whatsapp_templates.STORE_CHANNEL_KEYS)
