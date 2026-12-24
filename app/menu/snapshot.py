@@ -46,6 +46,20 @@ def _norm(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", to_roman(text).lower().replace("&", " and ")).split())
 
 
+# Words a dish name can have beyond what the guest said and still be the dish they meant: "thums up" is
+# "Thums Up (300 Ml)". Any other extra word names a different dish: "chicken tikka" is not "Chicken Tikka Nachos"
+# (order XXDUB6, 23 Dec: it went in without asking, and twice more when the agent tried to put it right).
+_SIZE_WORDS = {"ml", "l", "ltr", "litre", "liter", "g", "gm", "gms", "gram", "grams", "kg", "pc", "pcs", "piece",
+               "pieces", "small", "medium", "large", "regular", "half", "full", "plate", "glass", "bottle", "can",
+               "cup", "bowl", "portion", "serves", "nos", "no"}
+
+
+def _only_size_added(said: str, name: str) -> bool:
+    """True when the dish name has nothing beyond what was said except sizes and quantities."""
+    extra = set(name.split()) - set(said.split())
+    return all(w.isdigit() or w in _SIZE_WORDS for w in extra)
+
+
 def _sound(text: str) -> str:
     """A rough sound-alike key, for dish names said in Hindi script: "बटर नान" and "Butter Naan" both
     become "btr nn". Each word keeps its first letter, then only its consonants, with doubled letters,
@@ -185,14 +199,17 @@ class RestaurantMenu:
             return max(contained, key=lambda t: t[0])[1]
         subs = [d for d, n in zip(self.menu, self._norm_names) if q in n]
         if len(subs) == 1:
-            return subs[0]
+            # Part of one dish's name: that dish only if the rest is a size. Otherwise the agent asks (candidates).
+            return subs[0] if _only_size_added(q, _norm(subs[0]["name"])) else None
         if len(subs) > 1:
             return None
         found = process.extract(q, self._norm_names, scorer=fuzz.WRatio, limit=2, score_cutoff=FUZZY_CUTOFF)
         if not found:
             return None
         # rapidfuzz yields (choice, score, index)
-        _, top_score, top_idx = found[0]
+        choice, top_score, top_idx = found[0]
+        if set(q.split()) <= set(choice.split()) and not _only_size_added(q, choice):
+            return None  # every word said, plus a word that makes it another dish: ask, don't guess
         if len(found) == 1 or top_score >= 92 or top_score - found[1][1] >= 6:
             return self.menu[top_idx]
         return None

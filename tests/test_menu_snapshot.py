@@ -43,8 +43,26 @@ def test_dish_name_inside_a_longer_phrase(menu):
     assert menu.find_by_name("two garlic naan please")["id"] == "2"
 
 
-def test_unique_substring(menu):
-    assert menu.find_by_name("dal")["id"] == "5"
+def test_part_of_one_dish_name_is_asked_not_guessed(menu):
+    # "Chicken Tikka" went in as Chicken Tikka Nachos without asking (order XXDUB6, 23 Dec): a dish whose name
+    # adds a word to what was said is offered, not picked.
+    assert menu.find_by_name("dal") is None
+    assert [d["name"] for d in menu.candidates("dal")] == ["Dal Makhani"]
+
+
+def test_a_size_in_the_dish_name_still_matches():
+    menu = RestaurantMenu({"id": "r1", "slug": "r", "name": "R", "menu_version": 1}, [{"name": "Drinks"}],
+                          [dish("t", "Thums Up (300 Ml)", 120, category="Drinks"),
+                           dish("n", "Chicken Tikka Nachos", 610, veg=False, category="Drinks")], 1)
+    assert menu.find_by_name("thums up")["id"] == "t"
+    assert menu.find_by_name("chicken tikka") is None
+    assert menu.find_by_name("chiken tika") is None  # misheard: still not guessed into the nachos
+
+
+def test_add_to_cart_asks_before_adding_the_closest_dish(menu):
+    cart, tools = tool_map(menu)
+    out = tools["add_to_cart"].invoke({"items": [{"name": "dal", "quantity": 1}]})
+    assert cart == [] and "NOT ADDED" in out and "Dal Makhani" in out and "after they say yes" in out
 
 
 def test_ambiguous_returns_none_but_offers_candidates(menu):

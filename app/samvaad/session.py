@@ -219,6 +219,7 @@ class SamvaadSession:
         self._last_adds: dict[tuple, tuple[float, int, str]] = {}  # (dish id, variant) -> (when, how many, its note)
         self._number_refused = False  # a WhatsApp number not in the call transcript was sent back once
         self._readback_refused = False  # checkout already sent back once because the guest never heard the total
+        self._offer_told = False  # the agent was told about the restaurant's phone discount (once per call)
         self._language_heard: str | None = None  # another language reported; the call switches after a few in a row
         self._language_count = 0
         self.resumed_from: str | None = None  # the dropped call whose cart this call picked up
@@ -846,7 +847,30 @@ class SamvaadSession:
         if noted and any(line["note"] for line in lines) and not self.order.spoken:
             tells = {tell_noted(self.menu.find_by_name(line["name"]), line["note"]) for line in lines if line["note"]}
             result += f"\nConfirm the dishes added. {' '.join(sorted(tells))}"
-        return self._reply(result + self._address_hint())
+        return self._reply(result + self._offer_note() + self._address_hint())
+
+    def _offer_note(self) -> str:
+        """The first time dishes go in, the agent learns the restaurant's phone discount. Without it, a guest who asked
+        for a discount at Fusion Kitchen (10% off every phone order) was told "no discount available" while the 10%
+        was in the total all along (order XXDUB6, 23 Dec)."""
+        if self._offer_told:
+            return ""
+        store = self.order.store
+        mode = store.get("discount_mode") or "off"
+        try:
+            pct = float(store.get("discount_percent") or 0)
+        except (TypeError, ValueError):
+            pct = 0.0
+        if mode == "off" or pct <= 0:
+            return ""
+        self._offer_told = True
+        shown = f"{pct:g}"
+        if mode == "always":
+            return (f"\nOFFER: every phone order here gets {shown}% off the food, already in the total. If the guest "
+                    f"asks about a discount, tell them they get {shown}% off on this order. Never promise more, never "
+                    "say there is no discount, and never work out an amount.")
+        return (f"\nOFFER: this restaurant gives {shown}% off when the guest asks. If they ask about a discount or "
+                "offer, call apply_offer and say its sentence. Never say there is no discount.")
 
     def _start_second_order(self) -> str:
         """A dish asked for after the order was placed starts a second order in the same call (QA TC-10-11). Before,

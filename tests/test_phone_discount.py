@@ -56,3 +56,23 @@ def test_owner_cannot_switch_it_on_without_a_percentage():
     with pytest.raises(agent_config.ConfigError):
         agent_config._discount_fields("sometimes", 10, None)
     assert agent_config._discount_fields("always", 10, None) == {"discount_mode": "always", "discount_percent": 10.0}
+
+
+def test_the_agent_learns_the_discount_with_the_first_dishes(api, fake):
+    # Order XXDUB6 (23 Dec): Fusion Kitchen gives 10% off every phone order; the guest asked for a discount and the
+    # agent said there was none, while the 10% was in the total.
+    _discount("always")
+    first = tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])["result"]
+    assert "OFFER: every phone order here gets 10% off" in first and "never say there is no discount" in first.lower()
+    again = tool(api, "add_to_cart", items=[{"name": "Sweet Lassi", "quantity": 1}])["result"]
+    assert "OFFER" not in again  # once is enough
+
+
+def test_on_ask_the_agent_is_told_to_call_apply_offer(api, fake):
+    _discount("on_ask")
+    first = tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])["result"]
+    assert "call apply_offer" in first
+
+
+def test_no_discount_no_offer_note(api, fake):
+    assert "OFFER" not in tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])["result"]
