@@ -266,7 +266,9 @@ class SamvaadSession:
         self.order.collect_contact = True  # name and the bill's number in one question, so one read-back is enough
         self.order.tools(self.cart)  # binds the cart: the order and the tools share one list
         self.returning = self._recognise()
-        self.order.returning_guest = self.returning is not None  # how the discount is said (migration 029)
+        # How the discount is said (migration 029): a regular is a caller with an order here before, not only a
+        # customer row (a call that never ordered can leave one).
+        self.order.returning_guest = bool(self.returning and self.returning.order_count > 0)
         if self.restore:
             self._restore()
         self._tools = {
@@ -905,9 +907,8 @@ class SamvaadSession:
         if mode != "always":
             return (f"\nOFFER: this restaurant gives {shown}% off when the guest asks. Never mention it yourself. If they "
                     "ask about a discount or offer, call apply_offer and say its sentence. Never say there is no discount.")
-        hindi = f"और एक खुशखबरी: यहाँ हर phone order पर {shown}% की छूट मिलती है! तो जो भी मन हो, पूरा order आराम से बता दीजिए।"
-        english = f"And good news: every phone order here gets {shown}% off! So go ahead and order everything you'd like."
-        line = english if self.language == "en" else hindi
+        line = self._offer_announcement(shown)
+        self.order.offer_heard = True  # the read-back then gives the discounted total without saying why again
         rules = (f"\nOFFER: every phone order here gets {shown}% off the food, already in the total. If the guest asks "
                  f"about a discount later, tell them they get {shown}% off on this order. Never promise more, never say "
                  "there is no discount, never announce it again, and never work out an amount.")
@@ -915,6 +916,24 @@ class SamvaadSession:
             self.order.spoken = f"{self.order.spoken} {line}"  # said word for word: the offer goes at its end
             return rules
         return rules + f" Now, right after confirming the dishes, say this sentence: \"{line}\""
+
+    def _offer_announcement(self, shown: str) -> str:
+        """The flat discount, said as made for this caller: their first order with us, or a thank-you to a regular.
+        A regular is known from the number they call from (returning.lookup, at the call's first tool call)."""
+        name = self.returning.name if self.returning else None
+        if self.order.returning_guest:
+            if self.language == "en":
+                who = f"{name}, as" if name else "As"
+                return (f"And good news: {who} one of our regulars ordering by phone, you get {shown}% off! "
+                        "So go ahead and order everything you'd like.")
+            who = f"{name} जी, आप" if name else "आप"
+            return (f"और एक खुशखबरी: {who} हमारे regular customer हैं, और call पर order करने के लिए आपको {shown}% की छूट "
+                    "मिलेगी! तो जो भी मन हो, पूरा order आराम से बता दीजिए।")
+        if self.language == "en":
+            return (f"And good news: since this is your first order with us and you're ordering by phone, you get "
+                    f"{shown}% off! So go ahead and order everything you'd like.")
+        return (f"और एक खुशखबरी: यह आपका पहला order है, और call पर order करने के लिए आपको {shown}% की छूट मिलेगी! "
+                "तो जो भी मन हो, पूरा order आराम से बता दीजिए।")
 
     def _start_second_order(self) -> str:
         """A dish asked for after the order was placed starts a second order in the same call (QA TC-10-11). Before,
