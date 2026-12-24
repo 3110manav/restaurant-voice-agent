@@ -633,6 +633,29 @@ def save_agent_settings(restaurant_id: str, body: AgentSettingsIn, user_id: str 
         raise HTTPException(status_code=422, detail=str(exc)) from None
 
 
+class DeliveryTodayIn(BaseModel):
+    delivery_off: bool
+
+
+@router.get("/restaurants/{restaurant_id}/delivery-today")
+def delivery_today(restaurant_id: str, user_id: str = Depends(current_user_id)) -> dict:
+    """Is delivery on today, or pickup only? Anyone on the team sees it."""
+    return agent_config.delivery_today(_restaurant_for(user_id, restaurant_id))
+
+
+@router.put("/restaurants/{restaurant_id}/delivery-today")
+def set_delivery_today(restaurant_id: str, body: DeliveryTodayIn, user_id: str = Depends(current_user_id)) -> dict:
+    """"Pickup only today": anyone on the team can switch it, since it is whoever is on shift who knows there is
+    no rider. It lasts until 4 am; the agent says it from the next call."""
+    restaurant = _restaurant_for(user_id, restaurant_id)
+    try:
+        result = agent_config.set_delivery_today(restaurant, body.delivery_off)
+    except agent_config.ConfigError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from None
+    logger.info("user %s: delivery %s today for %s", user_id, "off" if body.delivery_off else "on", restaurant_id)
+    return result
+
+
 @router.get("/restaurants/{restaurant_id}/requests")
 def list_requests(restaurant_id: str, user_id: str = Depends(current_user_id)) -> dict:
     _restaurant_for(user_id, restaurant_id)

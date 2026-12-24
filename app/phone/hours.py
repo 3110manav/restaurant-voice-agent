@@ -97,3 +97,20 @@ def parse(text: str) -> list[list[str]]:
         _clock(start), _clock(end)  # raises on a bad time
         spans.append([start, end])
     return spans
+
+
+# ------------------------------------------------------------ pickup only today --
+# The owner's "no delivery today" switch (phone_stores.delivery_off_on, migration 032). A day runs until 4 am, so a
+# late-night store switched off at 11 pm is still off at 12:30.
+DAY_STARTS = timedelta(hours=4)
+
+
+def business_day(now: datetime | None = None):
+    """Today's date for the switch, in Indian time, with the night counted to the day before until 4 am."""
+    return ((now or datetime.now(IST)).astimezone(IST) - DAY_STARTS).date()
+
+
+def delivery_off(store: dict | None, now: datetime | None = None) -> bool:
+    """Has the owner switched delivery off for today? Yesterday's switch has run out."""
+    off = (store or {}).get("delivery_off_on")
+    return bool(off) and str(off)[:10] == business_day(now).isoformat()

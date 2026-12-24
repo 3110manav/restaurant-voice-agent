@@ -40,6 +40,7 @@ import { LoginForm } from "@/components/owner/login-form";
 import { MenuEditor } from "@/components/owner/menu-editor";
 import { OrderAlarm } from "@/components/owner/order-alarm";
 import { OverviewTab } from "@/components/owner/overview-tab";
+import { DeliveryToday } from "@/components/owner/delivery-today";
 import { PhoneAlerts } from "@/components/owner/phone-alerts";
 import { PharmacyReviewTab } from "@/components/owner/pharmacy-review";
 import { SarthiLogo, SarthiMark } from "@/components/brand/sarthi-mark";
@@ -389,6 +390,7 @@ function Console({ id, email }: { id: string; email: string }) {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              {!isPharmacy && <DeliveryToday restaurantId={restaurant.id} />}
               {!isPharmacy && <PhoneAlerts restaurantId={restaurant.id} />}
               {pos && <PosPill pos={pos} />}
             </div>

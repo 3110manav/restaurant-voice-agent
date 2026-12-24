@@ -13,7 +13,7 @@ import os
 import re
 
 from app.menu import repository as menu_repository
-from app.phone import numbers, repository as phone_repository
+from app.phone import hours, numbers, repository as phone_repository
 
 RULES_LIMIT = 2000
 _UPI_ID = re.compile(r"^[A-Za-z0-9._-]{2,256}@[A-Za-z][A-Za-z0-9.-]{1,63}$")
@@ -85,6 +85,8 @@ def view(restaurant: dict) -> dict:
                 # Discount on phone orders (migration 029): off, always, or only when the guest asks about an offer
                 "discount_mode": store.get("discount_mode") or "off",
                 "discount_percent": float(store.get("discount_percent") or 0),
+                # "Pickup only today" (migration 032): back on by itself the next day
+                "delivery_off_today": hours.delivery_off(store),
             }
             if store else None
         ),
@@ -184,3 +186,20 @@ def update(
             restaurant["id"], {"agent_rules": clean_rules(rules), "agent_rules_updated_at": phone_repository.now_iso()}
         )
     return view(restaurant)
+
+
+def delivery_today(restaurant: dict) -> dict:
+    """Is delivery on today? For the switch on the Orders tab."""
+    store = phone_repository.store_for_restaurant(restaurant["slug"])
+    if store is None:
+        return {"available": False, "delivery_off_today": False}
+    return {"available": True, "delivery_off_today": hours.delivery_off(store)}
+
+
+def set_delivery_today(restaurant: dict, off: bool) -> dict:
+    """The owner's "no delivery today" switch. Off lasts for today only (until 4 am); the next call hears it."""
+    store = phone_repository.store_for_restaurant(restaurant["slug"])
+    if store is None:
+        raise ConfigError("This restaurant doesn't take phone orders yet.")
+    phone_repository.update_store(store["id"], {"delivery_off_on": hours.business_day().isoformat() if off else None})
+    return {"available": True, "delivery_off_today": bool(off)}
