@@ -25,6 +25,11 @@ def _order(fake):
     return o
 
 
+def _team(fake, restaurant_id, user_id="u1", role="owner"):
+    fake.tables.setdefault("restaurant_members", []).append(
+        {"restaurant_id": restaurant_id, "user_id": user_id, "role": role})
+
+
 def _clock(monkeypatch, seconds):
     later = datetime.now(timezone.utc) + timedelta(seconds=seconds)
     monkeypatch.setattr(owner_push, "_now", lambda: later)
@@ -33,6 +38,7 @@ def _clock(monkeypatch, seconds):
 def test_a_new_order_is_pushed_every_30_seconds_until_accepted(fake, store, pushes, monkeypatch):
     placed_order(store, fake)
     order = _order(fake)
+    _team(fake, order["restaurant_id"])
     owner_push.subscribe(order["restaurant_id"], "u1", "https://push.example/1", "k", "a")
     assert owner_push.tick() == 1 and pushes[-1].startswith("New delivery order")
     assert owner_push.tick() == 0  # not again within 30 seconds
@@ -46,6 +52,7 @@ def test_a_new_order_is_pushed_every_30_seconds_until_accepted(fake, store, push
 def test_the_food_ready_push_goes_once_per_time_and_again_after_a_snooze(fake, store, pushes, monkeypatch):
     placed_order(store, fake)
     order = _order(fake)
+    _team(fake, order["restaurant_id"])
     owner_push.subscribe(order["restaurant_id"], "u1", "https://push.example/1", "k", "a")
     kitchen.move(order, "accepted", prep_minutes=20)
     assert owner_push.tick() == 0  # not yet
@@ -61,3 +68,14 @@ def test_nothing_is_sent_without_keys(fake, store, monkeypatch):
     monkeypatch.delenv("WEB_PUSH_PUBLIC_KEY", raising=False)
     placed_order(store, fake)
     assert owner_push.tick() == 0
+
+
+def test_sarthi_hq_devices_get_nothing_and_are_removed(fake, store, pushes):
+    # HQ opens any restaurant without being on its team; its browser rang for every restaurant's orders (24 Dec).
+    placed_order(store, fake)
+    order = _order(fake)
+    _team(fake, order["restaurant_id"], "owner-1")
+    owner_push.subscribe(order["restaurant_id"], "owner-1", "https://push.example/owner", "k", "a")
+    owner_push.subscribe(order["restaurant_id"], "hq-1", "https://push.example/hq", "k", "a")
+    assert owner_push.tick() == 1  # the owner's phone only
+    assert [s["user_id"] for s in fake.tables["push_subscriptions"]] == ["owner-1"]

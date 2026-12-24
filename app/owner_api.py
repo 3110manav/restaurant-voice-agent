@@ -516,6 +516,9 @@ def push_subscribe(restaurant_id: str, body: PushSubscriptionIn, request: Reques
                    user_id: str = Depends(current_user_id)) -> dict:
     """This phone or browser gets the restaurant's order alarms as notifications when the dashboard isn't open."""
     restaurant = _restaurant_for(user_id, restaurant_id)
+    if restaurant.get("role") == "hq":
+        # Sarthi HQ looks in on every restaurant: their order alarms are for the restaurant's own team only.
+        raise HTTPException(status_code=403, detail="Order alerts are for the restaurant's team, not Sarthi HQ.")
     if not owner_push.configured():
         raise HTTPException(status_code=503, detail="Phone alerts aren't set up on this server yet.")
     if body.keys is None:
