@@ -1095,15 +1095,22 @@ class SamvaadSession:
                 self._carried.discard(key)
 
     def _address_hint(self) -> str:
-        """Once, after the first dish: a returning guest's address is offered, never asked for. Sent with the tool
-        reply, so it works even when the agent's saved_address variable didn't get filled at call start."""
+        """A returning guest's address is offered, never asked for. Sent with the tool reply, so it works even though
+        the agent's saved_address variable is never filled (start_call doesn't run at call start).
+
+        With every cart change until delivery or pickup is chosen, not once: given only with the first dish, the
+        agent had forgotten it four turns later and asked a regular for their full address (order 4J648E, 24 Dec)."""
         short = self.order.saved_short
-        if self._address_hinted or not short or self.order.order_type or not self.cart or hours.delivery_off(self.store):
+        if not short or self.order.order_type or not self.cart or hours.delivery_off(self.store):
             return ""
+        ask = (f"Shall I send it to {short}, or will you pick it up?" if self.language == "en"
+               else f"{short} वाले पते पर भेज दूँ, या pickup करेंगे?")
+        if self._address_hinted:
+            return f"\n{HINT_PREFIX}saved address {short}. When they finish ordering, ask only: \"{ask}\" Never ask for their address.]"
         self._address_hinted = True
         return (
             f"\n{HINT_PREFIX}this guest has ordered before; their saved address is {short}. When they finish ordering, "
-            f"ask in ONE question: \"{short} वाले पते पर भेज दूँ, या pickup करेंगे?\" Never ask for their address. "
+            f"ask in ONE question: \"{ask}\" Never ask for their address. "
             f"\"हाँ\" or \"yes\" means delivery there: call set_order_details with order_type \"delivery\" and leave address "
             f"empty. If they give a new address, pass it in full.]"
         )
