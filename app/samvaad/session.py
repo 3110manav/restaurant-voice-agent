@@ -877,12 +877,16 @@ class SamvaadSession:
         if noted and any(line["note"] for line in lines) and not self.order.spoken:
             tells = {tell_noted(self.menu.find_by_name(line["name"]), line["note"]) for line in lines if line["note"]}
             result += f"\nConfirm the dishes added. {' '.join(sorted(tells))}"
-        return self._reply(result + self._offer_note() + self._address_hint())
+        return self._reply(result + self._offer_note(before) + self._address_hint())
 
-    def _offer_note(self) -> str:
-        """The first time dishes go in, the agent learns the restaurant's phone discount. Without it, a guest who asked
-        for a discount at Fusion Kitchen (10% off every phone order) was told "no discount available" while the 10%
-        was in the total all along (order XXDUB6, 23 Dec)."""
+    def _offer_note(self, before: dict) -> str:
+        """The restaurant's phone discount, once per call, as soon as the first dish is really in the cart.
+
+        - "always" (Fusion Kitchen, 10% off every phone order): the agent announces it right away, with a line that
+          invites the full order. Before, the agent only learnt it to answer a question, so guests never heard it
+          until the read-back, and one who asked was told "no discount" (order XXDUB6, 23 Dec).
+        - "on_ask": never announced; if the guest asks, the agent calls apply_offer.
+        - "off": nothing."""
         if self._offer_told:
             return ""
         store = self.order.store
@@ -893,14 +897,24 @@ class SamvaadSession:
             pct = 0.0
         if mode == "off" or pct <= 0:
             return ""
+        added = any(line["quantity"] > before.get((line["id"], line.get("variant")), 0) for line in self.cart)
+        if not added:
+            return ""  # nothing went in (not on the menu, a question back): wait for a real dish
         self._offer_told = True
         shown = f"{pct:g}"
-        if mode == "always":
-            return (f"\nOFFER: every phone order here gets {shown}% off the food, already in the total. If the guest "
-                    f"asks about a discount, tell them they get {shown}% off on this order. Never promise more, never "
-                    "say there is no discount, and never work out an amount.")
-        return (f"\nOFFER: this restaurant gives {shown}% off when the guest asks. If they ask about a discount or "
-                "offer, call apply_offer and say its sentence. Never say there is no discount.")
+        if mode != "always":
+            return (f"\nOFFER: this restaurant gives {shown}% off when the guest asks. Never mention it yourself. If they "
+                    "ask about a discount or offer, call apply_offer and say its sentence. Never say there is no discount.")
+        hindi = f"और एक खुशखबरी: यहाँ हर phone order पर {shown}% की छूट मिलती है! तो जो भी मन हो, पूरा order आराम से बता दीजिए।"
+        english = f"And good news: every phone order here gets {shown}% off! So go ahead and order everything you'd like."
+        line = english if self.language == "en" else hindi
+        rules = (f"\nOFFER: every phone order here gets {shown}% off the food, already in the total. If the guest asks "
+                 f"about a discount later, tell them they get {shown}% off on this order. Never promise more, never say "
+                 "there is no discount, never announce it again, and never work out an amount.")
+        if self.order.spoken:
+            self.order.spoken = f"{self.order.spoken} {line}"  # said word for word: the offer goes at its end
+            return rules
+        return rules + f" Now, right after confirming the dishes, say this sentence: \"{line}\""
 
     def _start_second_order(self) -> str:
         """A dish asked for after the order was placed starts a second order in the same call (QA TC-10-11). Before,

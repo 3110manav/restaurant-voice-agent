@@ -58,20 +58,37 @@ def test_owner_cannot_switch_it_on_without_a_percentage():
     assert agent_config._discount_fields("always", 10, None) == {"discount_mode": "always", "discount_percent": 10.0}
 
 
-def test_the_agent_learns_the_discount_with_the_first_dishes(api, fake):
-    # Order XXDUB6 (23 Dec): Fusion Kitchen gives 10% off every phone order; the guest asked for a discount and the
-    # agent said there was none, while the 10% was in the total.
+def test_a_flat_discount_is_announced_with_the_first_dish(api, fake):
+    # Order XXDUB6 (23 Dec): Fusion Kitchen gives 10% off every phone order, yet the guest only heard it at the
+    # read-back, and was told "no discount" when they asked. Now it is announced as soon as the first dish is in.
     _discount("always")
     first = tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])["result"]
     assert "OFFER: every phone order here gets 10% off" in first and "never say there is no discount" in first.lower()
+    assert ('right after confirming the dishes, say this sentence: "और एक खुशखबरी: यहाँ हर phone order पर 10% की छूट '
+            'मिलती है! तो जो भी मन हो, पूरा order आराम से बता दीजिए।"') in first
     again = tool(api, "add_to_cart", items=[{"name": "Sweet Lassi", "quantity": 1}])["result"]
-    assert "OFFER" not in again  # once is enough
+    assert "OFFER" not in again and "खुशखबरी" not in again  # once per call
 
 
-def test_on_ask_the_agent_is_told_to_call_apply_offer(api, fake):
+def test_the_announcement_ends_a_sentence_said_word_for_word(api, fake):
+    # One dish added and one quantity unclear: the agent asks with exact words, and the offer comes at their end.
+    _discount("always")
+    body = tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}, {"name": "Sweet Lassi", "quantity": 0}])
+    assert body["say"].endswith("और एक खुशखबरी: यहाँ हर phone order पर 10% की छूट मिलती है! तो जो भी मन हो, पूरा order आराम से बता दीजिए।")
+    assert "say this sentence" not in body["result"]
+
+
+def test_nothing_is_announced_until_a_dish_is_really_added(api, fake):
+    _discount("always")
+    first = tool(api, "add_to_cart", items=[{"name": "Unicorn Steak Platter", "quantity": 1}])["result"]
+    assert "OFFER" not in first
+    assert "खुशखबरी" in tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])["result"]
+
+
+def test_on_ask_is_never_announced_only_given_when_asked(api, fake):
     _discount("on_ask")
     first = tool(api, "add_to_cart", items=[{"name": "Butter Naan", "quantity": 1}])["result"]
-    assert "call apply_offer" in first
+    assert "call apply_offer" in first and "Never mention it yourself" in first and "खुशखबरी" not in first
 
 
 def test_no_discount_no_offer_note(api, fake):
