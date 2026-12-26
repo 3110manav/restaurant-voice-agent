@@ -56,18 +56,29 @@ export function SarthiMark({
   );
 }
 
-/** The mark with the name beside it, as in the brand's horizontal logo. */
-export function SarthiLogo({ variant = "dark", className }: { variant?: "dark" | "light"; className?: string }) {
+/**
+ * The mark with the name beside it, as in the brand's horizontal logo. `fullName` writes "Sarthi Voice AI", the name
+ * our WhatsApp numbers show: Meta checks it against the public pages. The dashboards keep the shorter one.
+ */
+export function SarthiLogo({
+  variant = "dark",
+  className,
+  fullName = false,
+}: {
+  variant?: "dark" | "light";
+  className?: string;
+  fullName?: boolean;
+}) {
   return (
     <span className={cn("inline-flex items-center gap-2.5", className)}>
       <SarthiMark variant={variant} className="size-8" title="" />
       <span
         className={cn(
-          "font-brand text-[22px] leading-none font-extrabold tracking-[-0.03em]",
+          "font-brand text-[22px] leading-none whitespace-nowrap font-extrabold tracking-[-0.03em]",
           variant === "dark" ? "text-white" : "text-charcoal"
         )}
       >
-        Sarthi <span className="font-normal">AI</span>
+        Sarthi <span className="font-normal">{fullName ? "Voice AI" : "AI"}</span>
       </span>
     </span>
   );

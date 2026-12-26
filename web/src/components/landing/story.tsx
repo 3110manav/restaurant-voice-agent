@@ -31,7 +31,7 @@ export function Story() {
           </Reveal>
           <Reveal delay={0.1}>
             <p className="mt-8 max-w-2xl font-brand text-lg leading-relaxed text-ink-soft sm:text-xl">
-              Krishna was Arjuna&apos;s sarthi: the charioteer who steered the chariot in the right direction. Sarthi AI
+              Krishna was Arjuna&apos;s sarthi: the charioteer who steered the chariot in the right direction. Sarthi Voice AI
               plays that role for small businesses. It answers every customer call and takes the order today, and the
               data from those calls helps owners improve their day-to-day and grow.
             </p>

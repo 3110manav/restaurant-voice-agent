@@ -34,7 +34,7 @@ const STRUCTURED_DATA = {
       "@type": "Organization",
       "@id": ORG_ID,
       name: SITE_NAME,
-      alternateName: "Sarthi",
+      alternateName: ["Sarthi AI", "Sarthi"],
       url: SITE_URL,
       logo: { "@type": "ImageObject", url: `${SITE_URL}/brand/sarthi-icon.png`, width: 1024, height: 1024 },
       description: HOME_DESCRIPTION,

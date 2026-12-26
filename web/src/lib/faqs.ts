@@ -11,8 +11,8 @@ export interface Faq {
 
 export const FAQS: Faq[] = [
   {
-    q: "What is Sarthi AI?",
-    a: "Sarthi AI is an AI phone agent for restaurants, cafés and pharmacies in India. It answers every call on your number, takes the order in Hindi, English or Hinglish, reads it back, and sends the customer their bill on WhatsApp.",
+    q: "What is Sarthi Voice AI?",
+    a: "Sarthi Voice AI is an AI phone agent for restaurants, cafés and pharmacies in India. It answers every call on your number, takes the order in Hindi, English or Hinglish, reads it back, and sends the customer their bill on WhatsApp.",
   },
   {
     q: "Does Sarthi replace my staff?",
