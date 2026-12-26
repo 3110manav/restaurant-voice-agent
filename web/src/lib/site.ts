@@ -1,4 +1,4 @@
-/** Links and contact details for the Sarthi AI landing page (copy follows docs/brand/README.md). */
+/** Links and contact details for the Sarthi Voice AI landing page (copy follows docs/brand/README.md). */
 
 export interface Contact {
   /** Full name, for contact cards and the footer. */
@@ -12,7 +12,7 @@ export interface Contact {
 
 function contact(name: string, digits: string, phoneDisplay: string): Contact {
   const firstName = name.split(" ")[0];
-  const greeting = `Hi ${firstName}, I'd like a live demo of Sarthi AI.`;
+  const greeting = `Hi ${firstName}, I'd like a live demo of Sarthi Voice AI.`;
   return { name, firstName, phoneDisplay, tel: `tel:+${digits}`, whatsapp: `https://wa.me/${digits}?text=${encodeURIComponent(greeting)}` };
 }
 
@@ -21,6 +21,9 @@ export const CONTACTS: Contact[] = [
   contact("Rutvij Doshi", "918976448886", "+91 89764 48886"),
   contact("Manav Doshi", "918369993750", "+91 83699 93750"),
 ];
+
+/** Our own inbox, also shown on our WhatsApp numbers' profiles. */
+export const CONTACT_EMAIL = "founders@sarthivoice.in";
 
 /** The first contact, behind the hero's "Book a live demo". */
 export const FOUNDER = CONTACTS[0];

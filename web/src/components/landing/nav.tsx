@@ -36,11 +36,11 @@ export function LandingNav() {
       )}
     >
       <nav aria-label="Main" className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
-        <Link href="/" aria-label="Sarthi AI home" className="rounded-md focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
-          <SarthiLogo variant="dark" />
+        <Link href="/" aria-label="Sarthi Voice AI home" className="rounded-md focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
+          <SarthiLogo variant="dark" fullName />
         </Link>
 
-        <ul className="hidden items-center gap-1 md:flex">
+        <ul className="hidden items-center gap-1 lg:flex">
           {NAV_LINKS.map((link) => (
             <li key={link.href}>
               <a
@@ -68,7 +68,7 @@ export function LandingNav() {
           </Link>
           <button
             type="button"
-            className="flex size-11 items-center justify-center rounded-full text-white hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none md:hidden"
+            className="flex size-11 items-center justify-center rounded-full text-white hover:bg-white/10 focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none lg:hidden"
             aria-label={open ? "Close menu" : "Open menu"}
             aria-expanded={open}
             aria-controls="mobile-menu"
@@ -83,7 +83,7 @@ export function LandingNav() {
         {open && (
           <motion.div
             id="mobile-menu"
-            className="overflow-hidden border-t border-white/10 md:hidden"
+            className="overflow-hidden border-t border-white/10 lg:hidden"
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}

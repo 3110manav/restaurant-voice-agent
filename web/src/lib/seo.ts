@@ -1,6 +1,6 @@
 /**
  * What search engines, answer engines (ChatGPT, Perplexity, Gemini, Claude) and link previews (WhatsApp, LinkedIn, X)
- * read about Sarthi AI. Copy follows docs/brand/README.md: plain words, only what works today.
+ * read about Sarthi Voice AI. Copy follows docs/brand/README.md: plain words, only what works today.
  */
 import { normaliseDomain } from "@/lib/merchant-host";
 
@@ -15,16 +15,16 @@ function siteUrl(): string {
 }
 
 export const SITE_URL = siteUrl();
-export const SITE_NAME = "Sarthi AI";
+export const SITE_NAME = "Sarthi Voice AI";
 export const TAGLINE = "AI voice agents for MSMEs";
 export const SLOGAN = "Your business, in the right direction.";
 
-export const HOME_TITLE = "Sarthi AI · AI phone ordering agent for restaurants";
+export const HOME_TITLE = "Sarthi Voice AI · AI phone ordering agent for restaurants";
 export const HOME_DESCRIPTION =
-  "Sarthi AI answers every phone order for restaurants, cafés and pharmacies in Hindi, English or Hinglish, reads it back and sends the bill on WhatsApp. Petpooja integration. 14-day free trial.";
+  "Sarthi Voice AI answers every phone order for restaurants, cafés and pharmacies in Hindi, English or Hinglish, reads it back and sends the bill on WhatsApp. Petpooja integration. 14-day free trial.";
 
 /** For link previews: short enough that WhatsApp shows all of it. */
-export const SHARE_TITLE = "Sarthi AI · Every phone order, answered.";
+export const SHARE_TITLE = "Sarthi Voice AI · Every phone order, answered.";
 export const SHARE_DESCRIPTION =
   "An AI phone agent that answers every call, takes the order in Hindi or English and sends the bill on WhatsApp. 14-day free trial.";
 
@@ -42,6 +42,7 @@ export const KEYWORDS = [
   "voice AI for MSMEs",
   "pharmacy phone orders",
   "café phone orders",
+  "Sarthi Voice AI",
   "Sarthi AI",
 ];
 

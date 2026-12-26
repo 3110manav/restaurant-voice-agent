@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 import { LegalContact, LegalList, LegalPage, LegalSection } from "@/components/legal/legal-page";
 
 export const metadata: Metadata = {
-  title: "Terms of Service · Sarthi AI",
-  description: "The terms for using Sarthi AI: the phone-ordering agent, the WhatsApp messages and the owner dashboard.",
+  title: "Terms of Service · Sarthi Voice AI",
+  description: "The terms for using Sarthi Voice AI: the phone-ordering agent, the WhatsApp messages and the owner dashboard.",
   alternates: { canonical: "/terms" },
 };
 
@@ -12,9 +12,17 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of Service"
-      updated="9 December 2026"
-      intro="These terms apply when you use Sarthi AI’s website, owner dashboard, AI phone-ordering agent and WhatsApp messages (the “Service”). By creating an account or using the Service, you agree to them. If you use the Service for a business, you confirm you can agree on its behalf."
+      updated="26 December 2026"
+      intro="These terms apply when you use Sarthi Voice AI’s (“Sarthi AI”, “Sarthi”) website, owner dashboard, AI phone-ordering agent and WhatsApp messages (the “Service”). By creating an account or using the Service, you agree to them. If you use the Service for a business, you confirm you can agree on its behalf."
     >
+      <LegalSection title="Who we are">
+        <p>
+          Sarthi Voice AI is the brand name of our AI phone-ordering service, and this website, sarthivoice.in, is its
+          official website. “Sarthi AI” and “Sarthi” are shorter names for the same service. Sarthi Voice AI is also the
+          name we use on WhatsApp when we message guests for the businesses we work with.
+        </p>
+      </LegalSection>
+
       <LegalSection title="What Sarthi does">
         <p>
           Sarthi gives a business an AI agent that answers its phone orders in Hindi or English, takes the order, and sends the
@@ -43,6 +51,24 @@ export default function TermsPage() {
             "Do not use the Service to break the law, to send spam or misleading messages, to harass anyone, or to harm or overload the Service.",
           ]}
         />
+      </LegalSection>
+
+      <LegalSection title="WhatsApp messages to guests">
+        <LegalList
+          items={[
+            "Guests get messages from Sarthi Voice AI about an order or request they made with a business that uses Sarthi: the order summary, the bill, updates on the order, and replies.",
+            "These messages are part of the order. They are not advertising.",
+            "A guest can stop them at any time by telling the business, contacting us, or blocking the number in WhatsApp. The order itself is not affected.",
+            "The food or product is sold by the business named in the message, not by Sarthi Voice AI, WhatsApp or Meta.",
+          ]}
+        />
+        <p>
+          We use the WhatsApp Business Platform and follow the{" "}
+          <a href="https://business.whatsapp.com/policy" target="_blank" rel="noopener noreferrer" className="underline decoration-saffron-deep underline-offset-2">
+            WhatsApp Business Messaging Policy
+          </a>
+          . Sarthi Voice AI is an independent service. It is not owned or endorsed by WhatsApp or Meta.
+        </p>
       </LegalSection>
 
       <LegalSection title="About the AI">

@@ -82,7 +82,7 @@ export function Hero() {
           </h1>
 
           <motion.p variants={rise} className="mt-5 max-w-xl font-brand text-lg leading-relaxed text-ink-soft">
-            Sarthi AI is the phone agent for restaurants, cafés and pharmacies. It picks up every call, takes the order
+            Sarthi Voice AI is the phone agent for restaurants, cafés and pharmacies. It picks up every call, takes the order
             the way your best staff would, and sends it to you on WhatsApp.
           </motion.p>
 

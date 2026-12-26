@@ -3,8 +3,8 @@ import type { Metadata } from "next";
 import { LegalContact, LegalList, LegalPage, LegalSection } from "@/components/legal/legal-page";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy · Sarthi AI",
-  description: "What Sarthi AI collects when a guest orders by phone or WhatsApp, why, who sees it, and how to ask us to delete it.",
+  title: "Privacy Policy · Sarthi Voice AI",
+  description: "What Sarthi Voice AI collects when a guest orders by phone or WhatsApp, why, who sees it, and how to ask us to delete it.",
   alternates: { canonical: "/privacy" },
 };
 
@@ -12,9 +12,17 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy Policy"
-      updated="9 December 2026"
-      intro="Sarthi AI (“Sarthi”, “we”, “us”) gives restaurants, kirana stores and pharmacies an AI agent that answers their phone orders and messages guests on WhatsApp. This page explains what personal information we handle, why, and what you can ask us to do with it. It applies to guests who order through a business that uses Sarthi, and to the owners and staff who use the Sarthi dashboard."
+      updated="26 December 2026"
+      intro="Sarthi Voice AI (“Sarthi AI”, “Sarthi”, “we”, “us”) gives restaurants, kirana stores and pharmacies an AI agent that answers their phone orders and messages guests on WhatsApp. This page explains what personal information we handle, why, and what you can ask us to do with it. It applies to guests who order through a business that uses Sarthi, and to the owners and staff who use the Sarthi dashboard."
     >
+      <LegalSection title="Who we are">
+        <p>
+          Sarthi Voice AI is the brand name of our AI phone-ordering service, and this website, sarthivoice.in, is its
+          official website. “Sarthi AI” and “Sarthi” are shorter names for the same service. Sarthi Voice AI is also the
+          name we use on WhatsApp when we message guests for the businesses we work with.
+        </p>
+      </LegalSection>
+
       <LegalSection title="Who is responsible for your information">
         <p>
           When you order from a business that uses Sarthi, that business decides what the order is for, and Sarthi handles
@@ -39,6 +47,10 @@ export default function PrivacyPage() {
             <>
               <strong>WhatsApp:</strong> the messages we send you about your order (the bill, accepted, ready, on its way,
               delivered or cancelled) and the replies you send back, such as “DONE” after you pay.
+            </>,
+            <>
+              <strong>Pharmacy orders:</strong> the medicines you ask for and, if the pharmacy needs it, the photo of your
+              prescription that you send on WhatsApp. We pass the photo to the pharmacy so its pharmacist can check it.
             </>,
             <>
               <strong>Payments:</strong> we do not take or store card or bank details. If a business takes payment by UPI,
@@ -66,6 +78,26 @@ export default function PrivacyPage() {
           ]}
         />
         <p>We do not sell your personal information, and we do not use it to advertise to you.</p>
+      </LegalSection>
+
+      <LegalSection title="WhatsApp messages from Sarthi Voice AI">
+        <LegalList
+          items={[
+            "We message you only about your own order or request: when you order by phone or WhatsApp, ask for a call back, or write to us first.",
+            "The messages are your order summary and bill, updates such as accepted, ready, on its way, delivered or cancelled, and replies to your questions. After a delivery we may ask how it went.",
+            "We do not send promotional messages, and we do not sell or rent phone numbers or share them for anyone’s marketing.",
+            "We will never ask you on WhatsApp for a card number, PIN, password or one-time code.",
+            "To stop these messages, tell the business, contact us using the details below, or block the number in WhatsApp.",
+          ]}
+        />
+        <p>
+          Messages travel over the WhatsApp Business Platform, which is run by Meta. Meta handles them under its own terms and
+          the{" "}
+          <a href="https://www.whatsapp.com/legal/privacy-policy" target="_blank" rel="noopener noreferrer" className="underline decoration-saffron-deep underline-offset-2">
+            WhatsApp Privacy Policy
+          </a>
+          .
+        </p>
       </LegalSection>
 
       <LegalSection title="Who else sees it">
@@ -115,9 +147,17 @@ export default function PrivacyPage() {
         </p>
       </LegalSection>
 
+      <LegalSection title="How to ask us to delete your information">
+        <p>
+          Email us with the subject “Delete my data”, or call or message us using the details below, and tell us the phone
+          number you ordered from. Once we have confirmed the number is yours, we delete or anonymise your information and
+          tell you when it is done. If the law requires us to keep something, we will tell you what and why.
+        </p>
+      </LegalSection>
+
       <LegalSection title="How we protect it">
         <p>
-          Connections to our website and dashboard use encryption. Each business can see only its own data. Access
+          Connections to our website and dashboard use encryption. Businesses sign in to see their own data. Access
           credentials for a business’s connected systems are stored encrypted. No system is perfectly secure, but we limit who
           can reach your information and we review access.
         </p>
