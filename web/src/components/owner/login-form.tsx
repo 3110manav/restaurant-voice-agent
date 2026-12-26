@@ -108,8 +108,8 @@ export function LoginForm() {
 
       <main className="flex min-h-dvh flex-col px-4 py-5 sm:px-8">
         <div className="flex items-center justify-between">
-          <Link href="/" aria-label="Sarthi AI home" className="rounded-md focus-visible:ring-2 focus-visible:ring-saffron-deep focus-visible:outline-none lg:invisible">
-            <SarthiLogo variant="light" />
+          <Link href="/" aria-label="Sarthi Voice AI home" className="rounded-md focus-visible:ring-2 focus-visible:ring-saffron-deep focus-visible:outline-none lg:invisible">
+            <SarthiLogo variant="light" fullName />
           </Link>
           <Link
             href="/"
@@ -257,7 +257,7 @@ export function LoginForm() {
           </p>
         </div>
 
-        <p className="text-center text-xs text-ink-muted lg:text-left">© 2026 Sarthi AI · Your business, in the right direction.</p>
+        <p className="text-center text-xs text-ink-muted lg:text-left">© 2026 Sarthi Voice AI · Your business, in the right direction.</p>
       </main>
     </div>
   );
@@ -276,8 +276,8 @@ function BrandPanel() {
         className="absolute top-1/3 left-1/3 -z-10 size-[480px] rounded-full bg-[radial-gradient(circle,rgb(245_165_36/0.16),transparent_65%)] blur-2xl"
       />
 
-      <Link href="/" aria-label="Sarthi AI home" className="w-fit rounded-md focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
-        <SarthiLogo variant="dark" />
+      <Link href="/" aria-label="Sarthi Voice AI home" className="w-fit rounded-md focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
+        <SarthiLogo variant="dark" fullName />
       </Link>
 
       <div className="mt-auto max-w-lg">

@@ -93,7 +93,7 @@ export function IntroProvider({ children }: { children: React.ReactNode }) {
                 animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
                 transition={{ delay: 0.85, duration: 0.6, ease: EASE_OUT }}
               >
-                Sarthi <span className="font-normal">AI</span>
+                Sarthi <span className="font-normal">Voice AI</span>
               </motion.p>
             </motion.div>
           </motion.div>
