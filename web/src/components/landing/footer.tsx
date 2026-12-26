@@ -3,7 +3,7 @@ import Link from "next/link";
 
 import { SarthiLogo } from "@/components/brand/sarthi-mark";
 import { DEMO_STORES } from "@/lib/demo";
-import { CONTACTS, DASHBOARD_URL, FOUNDER, NAV_LINKS, SIGNUP_URL } from "@/lib/site";
+import { CONTACTS, CONTACT_EMAIL, DASHBOARD_URL, FOUNDER, NAV_LINKS, SIGNUP_URL } from "@/lib/site";
 
 const linkClass =
   "rounded-sm font-brand text-sm text-ink-soft transition-colors hover:text-white focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none";
@@ -19,7 +19,7 @@ export function LandingFooter() {
       <div className="mx-auto w-full max-w-6xl px-4 pt-20 pb-10 sm:px-6">
         <div className="grid gap-12 lg:grid-cols-[1.4fr_1fr_1fr_1.3fr]">
           <div>
-            <SarthiLogo variant="dark" />
+            <SarthiLogo variant="dark" fullName />
             <p className="mt-5 max-w-xs font-brand text-sm leading-relaxed text-ink-soft">
               AI voice agents for MSMEs. Every phone order, answered.
             </p>
@@ -70,6 +70,11 @@ export function LandingFooter() {
                   Message us on WhatsApp
                 </a>
               </li>
+              <li>
+                <a href={`mailto:${CONTACT_EMAIL}`} className={linkClass}>
+                  {CONTACT_EMAIL}
+                </a>
+              </li>
             </ul>
           </nav>
 
@@ -98,7 +103,7 @@ export function LandingFooter() {
         </div>
 
         <div className="mt-16 flex flex-col gap-3 border-t border-charcoal-line pt-8 sm:flex-row sm:items-center sm:justify-between">
-          <p className="font-brand text-xs text-ink-soft">© 2026 Sarthi AI. All rights reserved.</p>
+          <p className="font-brand text-xs text-ink-soft">© 2026 Sarthi Voice AI. All rights reserved.</p>
           <nav aria-label="Legal" className="flex gap-5 font-brand text-xs text-ink-soft">
             <Link href="/privacy" className="rounded-sm hover:text-white focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
               Privacy Policy

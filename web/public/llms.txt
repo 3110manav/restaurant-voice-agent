@@ -1,6 +1,6 @@
-# Sarthi AI
+# Sarthi Voice AI
 
-> Sarthi AI is an AI phone agent for restaurants, cafés and pharmacies in India. It answers every call on the business's number, takes the order in Hindi, English or Hinglish, reads it back before placing it, and sends the customer their bill on WhatsApp. Orders go straight into Petpooja. Tagline: AI voice agents for MSMEs.
+> Sarthi Voice AI is an AI phone agent for restaurants, cafés and pharmacies in India. It answers every call on the business's number, takes the order in Hindi, English or Hinglish, reads it back before placing it, and sends the customer their bill on WhatsApp. Orders go straight into Petpooja. Tagline: AI voice agents for MSMEs.
 
 Sarthi is built for owners who miss phone orders in the rush, write orders on paper and retype them into the POS, or spend the day answering the same questions. It takes the phone calls so the team can focus on the guests in front of them; it does not replace staff.
 
@@ -24,6 +24,7 @@ A 14-day free trial: Sarthi is set up with the business's menu, the owner tries 
 
 ## Contact
 
+- Email: founders@sarthivoice.in
 - Rutvij Doshi, founder: +91 89764 48886
 - Manav Doshi, founder: +91 83699 93750
 

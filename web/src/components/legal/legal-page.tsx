@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 
 import { SarthiLogo } from "@/components/brand/sarthi-mark";
 import { LandingFooter } from "@/components/landing/footer";
-import { CONTACTS } from "@/lib/site";
+import { CONTACTS, CONTACT_EMAIL } from "@/lib/site";
 
 /** One numbered section of a legal page: a heading, then paragraphs and lists as children. */
 export function LegalSection({ title, children }: { title: string; children: ReactNode }) {
@@ -25,12 +25,18 @@ export function LegalList({ items }: { items: ReactNode[] }) {
   );
 }
 
-/** How to reach us, shown at the end of both pages. The numbers are the ones on the landing page. */
+/** How to reach us, shown at the end of both pages. The details are the ones on the landing page. */
 export function LegalContact() {
   return (
     <LegalSection title="Contact us">
-      <p>For any question about this page, or to use any of the rights above, call or message us:</p>
+      <p>For any question about this page, or to use any of the rights above, email, call or message Sarthi Voice AI:</p>
       <ul className="space-y-1">
+        <li>
+          <span className="font-semibold">Email</span>:{" "}
+          <a href={`mailto:${CONTACT_EMAIL}`} className="underline decoration-saffron-deep underline-offset-2">
+            {CONTACT_EMAIL}
+          </a>
+        </li>
         {CONTACTS.map((c) => (
           <li key={c.tel}>
             <span className="font-semibold">{c.name}</span>:{" "}
@@ -60,8 +66,8 @@ export function LegalPage({
     <div className="flex flex-1 flex-col bg-ivory font-brand text-ink selection:bg-saffron selection:text-charcoal">
       <header className="border-b border-black/10">
         <div className="mx-auto flex w-full max-w-3xl items-center justify-between px-4 py-4 sm:px-6">
-          <Link href="/" aria-label="Sarthi AI home" className="rounded-sm focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
-            <SarthiLogo variant="light" />
+          <Link href="/" aria-label="Sarthi Voice AI home" className="rounded-sm focus-visible:ring-2 focus-visible:ring-saffron focus-visible:outline-none">
+            <SarthiLogo variant="light" fullName />
           </Link>
           <nav aria-label="Legal" className="flex gap-5 text-sm">
             <Link href="/privacy" className="underline-offset-4 hover:underline">
